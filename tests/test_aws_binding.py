@@ -239,22 +239,38 @@ async def test_binding_build_session_unchanged(env, monkeypatch):
 
 
 # 구조 시험 - features/ 에서 배포의 세션은 판정 함수(서비스 services_deploy_session)로만 만든다. 서버 세션·위임 세션·boto3 세션을 직접 만드는 곳은 accounts/services.py 뿐이다
-# 호출 모양이 아니라 이름 참조를 본다 (import ... as 별칭, fn=X.method 로 옮겨 담기도 잡힌다)
+# 호출 모양이 아니라 이름 참조를 본다 (import ... as 별칭, fn=X.method 로 옮겨 담기, boto3.session.Session, from boto3 import session, c=boto3.client 별칭도 잡힌다)
+# 잡지 못하는 것: getattr(module, "client") 같은 문자열 이름, importlib.import_module("boto3"), 그 반환값을 거친 호출 - 실수를 막는 장치이지 악의적 우회까지 막는 증명은 아니다
 SESSION_ONLY_ACCOUNTS=("get_aws_session", "get_assumed_session", "services_aws_account_build_session")
 SESSION_FOR_DEPLOY_USERS=("accounts/services.py", "deploys/services.py")
-BOTO3_BUILDERS=("Session", "client", "resource")
+BOTO3_BUILDERS=("Session", "client", "resource", "setup_default_session", "get_session")
+AWS_SDK_ROOTS=("boto3", "botocore")
 
 
-# 한 파일에서 금지된 이름 참조를 모은다 - 이름·속성·import 이름·boto3 별칭 호출
+# 한 파일에서 금지된 이름 참조를 모은다 - 이름·속성·import 이름·boto3(botocore) 별칭과 session 모듈 별칭 (타입 표기 안의 boto3.Session 은 제외)
 def find_session_violations(source:str, name:str) -> list[str]:
     import ast
     tree=ast.parse(source)
     found=[]
-    boto3_names={"boto3"}
+    sdk_names=set()
+    session_modules=set()
+    annotation_ids=set()
 
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            boto3_names|={alias.asname or alias.name for alias in node.names if alias.name == "boto3"}
+            for alias in node.names:
+                root, _, rest=alias.name.partition(".")
+                if root in AWS_SDK_ROOTS and not rest:
+                    sdk_names.add(alias.asname or alias.name)
+                elif root in AWS_SDK_ROOTS and rest == "session":
+                    if alias.asname:
+                        session_modules.add(alias.asname)
+                    else:
+                        sdk_names.add(root)
+        elif isinstance(node, ast.ImportFrom) and node.module in AWS_SDK_ROOTS:
+            session_modules|={alias.asname or alias.name for alias in node.names if alias.name == "session"}
+        for annotated in ([node.annotation] if isinstance(node, (ast.arg, ast.AnnAssign)) and node.annotation else []) + ([node.returns] if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.returns else []):
+            annotation_ids|={id(child) for child in ast.walk(annotated)}
 
     for node in ast.walk(tree):
         referenced=[]
@@ -264,7 +280,8 @@ def find_session_violations(source:str, name:str) -> list[str]:
             referenced=[node.attr]
         elif isinstance(node, ast.ImportFrom):
             referenced=[alias.name for alias in node.names]
-            found+=[f"{name}: from boto3 import {alias.name}" for alias in node.names if node.module == "boto3" and alias.name in BOTO3_BUILDERS]
+            if node.module in AWS_SDK_ROOTS or node.module in ("boto3.session", "botocore.session"):
+                found+=[f"{name}: from {node.module} import {alias.name}" for alias in node.names if alias.name in BOTO3_BUILDERS or alias.name == "session"]
 
         for reference in referenced:
             if reference in SESSION_ONLY_ACCOUNTS and name != "accounts/services.py":
@@ -272,9 +289,12 @@ def find_session_violations(source:str, name:str) -> list[str]:
             if reference == "services_aws_account_session_for_deploy" and name not in SESSION_FOR_DEPLOY_USERS:
                 found.append(f"{name}: {reference}")
 
-        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in BOTO3_BUILDERS
-                and isinstance(node.func.value, ast.Name) and node.func.value.id in boto3_names):
-            found.append(f"{name}: boto3.{node.func.attr}()")
+        if isinstance(node, ast.Attribute) and node.attr in BOTO3_BUILDERS and id(node) not in annotation_ids:
+            owner=node.value
+            direct=isinstance(owner, ast.Name) and (owner.id in sdk_names or owner.id in session_modules)
+            nested=isinstance(owner, ast.Attribute) and owner.attr == "session" and isinstance(owner.value, ast.Name) and owner.value.id in sdk_names
+            if direct or nested:
+                found.append(f"{name}: boto3.{node.attr}")
 
     return found
 
@@ -289,7 +309,7 @@ def test_no_direct_deploy_session_build():
     assert violations == [], violations
 
 
-# 구조 시험이 실제로 우회를 잡는지 - 별칭 import·옮겨 담기·boto3 세션 직접 생성은 걸리고, 타입 표기와 비슷한 이름은 안 걸린다
+# 구조 시험이 실제로 우회를 잡는지 - 별칭 import·옮겨 담기·boto3 세션 직접 생성(session 모듈 경유 포함)은 걸리고, 타입 표기와 비슷한 이름은 안 걸린다
 @pytest.mark.parametrize("code, expected", [
     ("from shared.aws_session import get_aws_session as g\ng()", 1),
     ("from shared.aws_session import get_assumed_session\n", 1),
@@ -298,6 +318,13 @@ def test_no_direct_deploy_session_build():
     ("import boto3 as b\nb.Session()", 1),
     ("import boto3\nboto3.client('ecs')", 1),
     ("from boto3 import Session as S", 1),
+    ("import boto3\nboto3.session.Session()", 1),
+    ("import boto3.session\nboto3.session.Session()", 1),
+    ("from boto3 import session\nsession.Session()", 2),
+    ("import botocore.session as bs\nbs.get_session()", 1),
+    ("import boto3\nc=boto3.client\nc('ecs')", 1),
+    ("import boto3\nboto3.setup_default_session()", 1),
+    ("class Fake:\n    def client(self): return 1\nFake().client()", 0),
     ("import boto3\ndef f(session:boto3.Session): return pipeline_get_aws_session", 0),
 ])
 def test_session_structure_check_catches_bypass(code, expected):
