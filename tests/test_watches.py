@@ -12,6 +12,8 @@ from httpx import AsyncClient, ASGITransport
 from shared.database import Base, async_engine, AsyncSessionLocal
 
 from features.deploys.crud import Deploy_Crud
+from features.deploys.services import Deploy_Service, Deploy_Aws_Blocked
+from features.accounts.services import Aws_Binding_Error
 from features.watches.services import Watch_Service
 from features.watches import services as watches_module
 
@@ -302,3 +304,72 @@ async def test_watch_webhook_endpoint_rejects_bad_signature(client, monkeypatch)
     })
 
     assert response.status_code == 401
+
+
+# 막힌 자동 재배포 - AWS 연결이 풀려 409 가 나면 배포 로그에 warn 한 줄이 남는다 (같은 문구는 연달아 한 번만)
+async def blocked_redeploy(db, d_id):
+    raise Deploy_Aws_Blocked(status_code=409, detail="연결이 해제됐습니다")
+
+
+async def warn_lines(d_id:int) -> list[str]:
+    async with AsyncSessionLocal() as db:
+        logs=await Deploy_Crud.crud_deploy_log_get_after(db, d_id, 0)
+    return [log.message for log in logs if log.level == "warn"]
+
+
+async def test_watch_poll_blocked_auto_redeploy_leaves_warn_once(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "branch": "main"})).json()["d_id"]
+    monkeypatch.setattr(watches_module.Repo_Service, "services_repo_commit_sha", staticmethod(lambda url, branch, token: "b" * 40))
+    monkeypatch.setattr(watches_module.Deploy_Service, "services_deploy_redeploy", staticmethod(blocked_redeploy))
+
+    await Watch_Service.services_watch_poll_deploy(fake_deploy(d_id=d_id, commit_sha="a" * 40, auto_redeploy=True))
+    await Watch_Service.services_watch_poll_deploy(fake_deploy(d_id=d_id, commit_sha="a" * 40, auto_redeploy=True))
+
+    lines=await warn_lines(d_id)
+    assert len(lines) == 1
+    assert "자동 재배포" in lines[0] and "연결이 해제됐습니다" in lines[0]
+
+
+async def test_watch_debounce_blocked_auto_redeploy_leaves_warn(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "branch": "main"})).json()["d_id"]
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running", "auto_redeploy": True})
+        await db.commit()
+
+    monkeypatch.setattr(watches_module.settings, "watch_debounce_seconds", 0.01)
+    monkeypatch.setattr(watches_module.Deploy_Service, "services_deploy_redeploy", staticmethod(blocked_redeploy))
+
+    Watch_Service.services_watch_debounce_schedule(d_id)
+    await asyncio.sleep(0.2)
+
+    assert len(await warn_lines(d_id)) == 1
+
+
+# 진행 중이라 막힌 것(같은 409)은 연결 문제가 아니므로 기록하지 않는다
+async def test_watch_poll_in_progress_conflict_leaves_no_warn(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "branch": "main"})).json()["d_id"]
+    monkeypatch.setattr(watches_module.Repo_Service, "services_repo_commit_sha", staticmethod(lambda url, branch, token: "b" * 40))
+
+    async def in_progress(db, target_id):
+        raise HTTPException(status_code=409, detail="이미 진행 중인 배포입니다")
+    monkeypatch.setattr(watches_module.Deploy_Service, "services_deploy_redeploy", staticmethod(in_progress))
+
+    await Watch_Service.services_watch_poll_deploy(fake_deploy(d_id=d_id, commit_sha="a" * 40, auto_redeploy=True))
+
+    assert await warn_lines(d_id) == []
+
+
+# 실제 다시 배포의 연결 검사 409 는 Deploy_Aws_Blocked 로 올라온다
+async def test_redeploy_binding_block_raises_blocked(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "branch": "main"})).json()["d_id"]
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running"})
+        await db.commit()
+
+    async def blocked_check(db, deploy, cleanup=False):
+        raise Aws_Binding_Error("연결이 해제됐습니다")
+    monkeypatch.setattr(Deploy_Service, "services_deploy_binding_check", staticmethod(blocked_check))
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(Deploy_Aws_Blocked):
+            await Deploy_Service.services_deploy_redeploy(db, d_id)

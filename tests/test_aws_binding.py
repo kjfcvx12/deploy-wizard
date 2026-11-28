@@ -238,27 +238,67 @@ async def test_binding_build_session_unchanged(env, monkeypatch):
     assert env.calls == ["server"]
 
 
-# 구조 시험 - features/ 에서 배포의 세션은 판정 함수(서비스 services_deploy_session)로만 만든다. build_session·서버 세션 직접 호출은 accounts/services.py 에만 있다
+# 구조 시험 - features/ 에서 배포의 세션은 판정 함수(서비스 services_deploy_session)로만 만든다. 서버 세션·위임 세션·boto3 세션을 직접 만드는 곳은 accounts/services.py 뿐이다
+# 호출 모양이 아니라 이름 참조를 본다 (import ... as 별칭, fn=X.method 로 옮겨 담기도 잡힌다)
+SESSION_ONLY_ACCOUNTS=("get_aws_session", "get_assumed_session", "services_aws_account_build_session")
+SESSION_FOR_DEPLOY_USERS=("accounts/services.py", "deploys/services.py")
+BOTO3_BUILDERS=("Session", "client", "resource")
+
+
+# 한 파일에서 금지된 이름 참조를 모은다 - 이름·속성·import 이름·boto3 별칭 호출
+def find_session_violations(source:str, name:str) -> list[str]:
+    import ast
+    tree=ast.parse(source)
+    found=[]
+    boto3_names={"boto3"}
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            boto3_names|={alias.asname or alias.name for alias in node.names if alias.name == "boto3"}
+
+    for node in ast.walk(tree):
+        referenced=[]
+        if isinstance(node, ast.Name):
+            referenced=[node.id]
+        elif isinstance(node, ast.Attribute):
+            referenced=[node.attr]
+        elif isinstance(node, ast.ImportFrom):
+            referenced=[alias.name for alias in node.names]
+            found+=[f"{name}: from boto3 import {alias.name}" for alias in node.names if node.module == "boto3" and alias.name in BOTO3_BUILDERS]
+
+        for reference in referenced:
+            if reference in SESSION_ONLY_ACCOUNTS and name != "accounts/services.py":
+                found.append(f"{name}: {reference}")
+            if reference == "services_aws_account_session_for_deploy" and name not in SESSION_FOR_DEPLOY_USERS:
+                found.append(f"{name}: {reference}")
+
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in BOTO3_BUILDERS
+                and isinstance(node.func.value, ast.Name) and node.func.value.id in boto3_names):
+            found.append(f"{name}: boto3.{node.func.attr}()")
+
+    return found
+
+
 def test_no_direct_deploy_session_build():
     root=Path(__file__).resolve().parent.parent / "features"
-    deploy_pattern=re.compile(r"services_aws_account_build_session\(\s*db\s*,\s*[A-Za-z_]*deploy\.")
-    accounts_services=(root / "accounts" / "services.py").resolve()
-
-    direct_deploy=[]
-    direct_build=[]
-    direct_server=[]
+    violations=[]
 
     for path in root.rglob("*.py"):
-        source=path.read_text(encoding="utf-8")
-        name=path.relative_to(root).as_posix()
+        violations+=find_session_violations(path.read_text(encoding="utf-8"), path.relative_to(root).as_posix())
 
-        if deploy_pattern.search(source):
-            direct_deploy.append(name)
-        if "services_aws_account_build_session(" in source and path.resolve() != accounts_services:
-            direct_build.append(name)
-        if re.search(r"(?<![A-Za-z_])get_aws_session\(", source) and path.resolve() != accounts_services:
-            direct_server.append(name)
+    assert violations == [], violations
 
-    assert direct_deploy == [], direct_deploy
-    assert direct_build == [], direct_build
-    assert direct_server == [], direct_server
+
+# 구조 시험이 실제로 우회를 잡는지 - 별칭 import·옮겨 담기·boto3 세션 직접 생성은 걸리고, 타입 표기와 비슷한 이름은 안 걸린다
+@pytest.mark.parametrize("code, expected", [
+    ("from shared.aws_session import get_aws_session as g\ng()", 1),
+    ("from shared.aws_session import get_assumed_session\n", 1),
+    ("fn=Aws_Account_Service.services_aws_account_build_session\nfn(db, None)", 1),
+    ("x=Aws_Account_Service.services_aws_account_session_for_deploy", 1),
+    ("import boto3 as b\nb.Session()", 1),
+    ("import boto3\nboto3.client('ecs')", 1),
+    ("from boto3 import Session as S", 1),
+    ("import boto3\ndef f(session:boto3.Session): return pipeline_get_aws_session", 0),
+])
+def test_session_structure_check_catches_bypass(code, expected):
+    assert len(find_session_violations(code, "features/x/services.py")) == expected

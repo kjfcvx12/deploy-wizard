@@ -245,7 +245,7 @@ class Aws_Account_Service:
         raise Aws_Binding_Error(MESSAGE_SERVER_AWS_DENIED)
 
 
-    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤, 연결이 있으면 위임 세션 없으면 서버 세션(build_session 이 만든다). 배포의 세션은 모두 여기로 모은다 (build_session 은 계정 화면·session_end 의 개발 계정 점검용으로 그대로 둔다)
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤 연결이 있으면 위임 세션, 없으면 서버 세션 (배포의 세션은 모두 여기로 모은다)
     @staticmethod
     async def services_aws_account_session_for_deploy(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> boto3.Session:
         await Aws_Account_Service.services_aws_account_binding_check(db, aws_account_id, aws_binding, u_id, cleanup)

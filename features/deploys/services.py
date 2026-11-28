@@ -34,6 +34,11 @@ DEPLOY_CHANGED_DETAIL="복구 중에 배포가 변경되어 기록을 반영하�
 LIVE_STATUSES=frozenset(PROGRESS_STATUSES) | {'running', 'needs_input'}
 
 
+# AWS 연결·서버 계정 허락 때문에 막힌 409 - 진행 중이라 막힌 같은 409 와 구분하려고 따로 둔다 (HTTPException 이라 라우터 동작은 그대로)
+class Deploy_Aws_Blocked(HTTPException):
+    pass
+
+
 class Deploy_Service:
 
     # 전 배포 조회 - u_id 를 주면 그 사용자 것만 (라우터가 현재 사용자를 넘긴다)
@@ -148,8 +153,7 @@ class Deploy_Service:
         return await Deploy_Crud.crud_deploy_unlink_github_installations(db, g_ids)
 
 
-    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 함수를 거친다 (끊긴 연결·허락 없는 서버 계정이면 Aws_Binding_Error). cleanup 은 요금을 줄이는 동작(멈춤·삭제·작업 종료)만
-    # 배포의 세션은 모두 여기서 만든다 (tests/test_aws_binding.py 의 구조 시험이 지킨다)
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정을 거친다 (막히면 Aws_Binding_Error, cleanup 은 멈춤·삭제·작업 종료만). 구조 시험이 이 길만 쓰는지 지킨다
     @staticmethod
     async def services_deploy_session(db:AsyncSession, deploy:Deploy, cleanup:bool=False):
         return await Aws_Account_Service.services_aws_account_session_for_deploy(db, deploy.aws_account_id, deploy.aws_binding, deploy.u_id, cleanup)
@@ -167,7 +171,31 @@ class Deploy_Service:
         try:
             await Deploy_Service.services_deploy_binding_check(db, deploy)
         except Aws_Binding_Error as e:
-            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+            raise Deploy_Aws_Blocked(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+
+
+    # 자동 재배포가 AWS 연결 때문에 막힌 것을 배포 로그에 warn 한 줄로 남긴다 - 직전 줄이 같은 문구면 다시 쓰지 않는다 (폴링이 계속 재시도해도 로그가 불어나지 않게)
+    @staticmethod
+    async def services_deploy_log_auto_redeploy_blocked(db:AsyncSession, d_id:int, reason:str) -> bool:
+        message=mask_text(f"자동 재배포를 하지 못했습니다 - {reason}")[:2000]
+
+        try:
+            deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+            if deploy is None:
+                return False
+
+            tail=await Deploy_Crud.crud_deploy_log_get_tail(db, d_id, 1)
+            if tail and tail[0].level == 'warn' and tail[0].message == message:
+                return False
+
+            await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": deploy.status, "level": "warn", "message": message}])
+            await db.commit()
+            return True
+
+        except Exception:
+            await db.rollback()
+            logger.warning("자동 재배포 막힘 기록 실패 d_id=%s", d_id)
+            return False
 
 
     # 그 AWS 계정을 쓰는 배포 중 AWS 리소스가 남은 것의 수 - accounts 기능이 계정 연결을 뗄 때 확인한다
