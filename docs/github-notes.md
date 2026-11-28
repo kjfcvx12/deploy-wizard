@@ -71,6 +71,7 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 3. G4c: 설치 목록에 있다는 것은 "접근 가능"이지 "설치자"가 아니다. 계획의 소유권 규칙을 "목록에 있고 + 그 `installation_id`가 서명된 우리 state 로 이 사용자에게 묶여 있음"으로 쓰는 편이 안전하다 (소유자 결정 필요).
 4. G5 확인됨 → 계획대로 `finally`에서 폐기 호출을 넣는다. G7 확인됨 → 갱신 불필요.
 5. G3d·G3f 때문에 교환 코드는 HTTP 상태와 상관없이 본문 `error`를 먼저 보고, `code`를 재시도하지 않는다.
+6. (구현됨, 보안 관문 Task 3) 위 2번의 길로 만들었다: 설치 중 OAuth 요청은 끄고 Setup URL(`/api/accounts/github/callback`)에서 서명 `gh_claim` state 를 실어 authorize 로 보내며, 돌아오는 `/api/accounts/github/oauth-callback` 이 `code`·`state`(G10b)로 `GET /user/installations`(G4)를 확인해 저장한다. 확인 안 됨으로 남은 G1b·G2·G6·G10c·G4c·G4d·G3d·G3f·G9b 는 모두 `github_unverified`/`github_error` 로 **닫히는** 쪽으로 쓰였고 P4(실제 GitHub 연결)에서 눈으로 확인한다.
 
 ## 실제로 본 것
 
