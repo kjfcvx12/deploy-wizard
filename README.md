@@ -89,11 +89,12 @@ python scripts/migrate_login.py backup                 # 2. 백업 (경로를 �
 python scripts/migrate_login.py status                 # 3. 열마다 평문 수, 주인 없는 행 수 (읽기 전용)
 python scripts/migrate_login.py encrypt --yes          # 4. 열·인덱스 보정 → 기기 토큰 인덱스 채우기·중복 정리 → 평문 암호화 → 옛 값 지우기 (두 번 실행해도 안전)
 uvicorn main:app --port=8081                           # 5. 서버를 켜고, 주인이 될 Google 계정으로 웹 /login 에서 한 번 로그인한다 (아래 "Google 로그인과 켜는 순서")
-python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6. 주인 없는 행만 그 사용자로 (이미 주인 있는 행은 그대로)
+python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6. 주인 없는 행만 그 사용자로 (이미 주인 있는 행은 그대로) + 그 사용자에게 서버 AWS 계정 사용 허락 (같은 트랜잭션)
 #                                                        7. AUTH_ENABLED=true 로 켜기 전에 assign-owner 를 한 번 더 실행하세요 (멱등, 그 사이 만들어진 주인 없는 행을 채웁니다)
 #                                                           .env 에 AUTH_ENABLED=true 를 넣고 서버를 다시 켠다
 ```
 
+- **서버 AWS 계정 허락과 관문 점검** (보안 관문 계획 Task 6): 로그인을 켜면 AWS 계정을 연결하지 않은 배포는 소유자가 허락한 사용자만 서버 자신의 AWS 계정으로 돌릴 수 있다. `assign-owner --yes`(위 6)가 주인 지정과 함께 그 사용자의 허락도 켠다(소유자 개발 배포가 그대로 돈다). 이미 `assign-owner`를 돌렸다면 다시 돌려도 허락만 더해진다. 다른 사용자는 기본이 "허락 안 함"이고 소유자가 `python scripts/migrate_login.py server-aws --email <주소> --allow --yes`로 주고 `--deny --yes`로 거둔다(`--yes` 없이는 보기만, 쓰기 전 백업). `status` 끝의 "보안 관문 점검"은 개수만 보고한다: 확인 안 된 GitHub 설치(`claim_verified_at` 없음 — 이 변경 전에 저장된 옛 설치는 그대로 쓴다), 서버 계정 배포, 연결이 끊긴 배포(지워진 배포는 세지 않는다). **순서 (P3)**: 병합 → 서버 끄기 → `backup` → `encrypt --yes`(새 열 `users.server_aws_allowed`·`deploys.aws_binding`·`github_installations.claim_verified_at`을 더한다) → 서버 켜고 한 번 로그인 → `status`로 점검 → `assign-owner --email <본인> --yes` → `AUTH_ENABLED=true`.
 - **쓰기 전 확인**: `:8081` 검사는 IPv4 `127.0.0.1:8081` 에 접속해 보는 것뿐이다. 다른 포트의 서버, `deploy_cli.py`, `session_end.py` 처럼 DB 에 쓰는 다른 프로그램은 검사하지 못하니 직접 멈춘 뒤 실행한다(쓰는 중이면 "다른 프로그램이 DB 에 쓰는 중" 오류로 멈춘다).
 - **실패했을 때**: 값 변경(암호화·키 회전·주인 지정)은 한 번에 되돌려진다. 열·인덱스 더하기(표 만들기·`ADD COLUMN`·`CREATE INDEX`)는 바로 반영되지만 여러 번 해도 안전하니 같은 명령을 다시 실행하면 된다. `encrypt --yes`는 지금 키로 못 읽는 값이 있으면(키가 틀렸거나 옛 키를 잃은 것) 아무것도 쓰지 않고 거절한다 — `status`의 "지금 키로 못 읽는 값"이 0건이 되도록 `SECRET_KEY`·`SECRET_KEYS_OLD`부터 맞춘다. **못 읽는 값이 남아 거절될 때**(암호문 모양인데 지금 키로 풀리지 않음 = 키가 틀렸거나 잃음): ① 이 DB 를 암호화한 올바른 키를 `.env`에 되돌린다(예전 키는 `SECRET_KEYS_OLD`에 쉼표로 이어 둔다). ② 옛 키를 정말 잃었다면 먼저 `backup`을 한 뒤, `status`가 보여 주는 열 이름으로 해당 행의 값을 직접 `NULL`로 만들거나 행을 지우고(그 값은 되살릴 수 없다 - 연결 계정은 화면에서 다시 연결) `encrypt --yes`를 다시 실행한다. 암호화는 끝났는데 "옛 값 지우기(VACUUM)에 실패했습니다"가 나오면 변경은 저장된 상태이고 옛 값이 파일 빈 공간에 남아 있을 수 있다 — 원인을 해결하고 같은 `encrypt --yes`를 다시 실행하면 바꿀 것이 없어도 지우기만 다시 한다. `rotate-keys --yes`에서 같은 문구가 나오면 사정이 다르다 — 다시 실행하면 옛 키 암호문을 모두 새로 암호화하고 백업도 하나 더 만든다(값이 이미 새 키로 바뀌었어도 그렇다).
 - **되돌리기**: 서버를 끄고 `python scripts/migrate_login.py restore --from data/backups/wizard-….db --yes`. 지금 파일도 먼저 백업한 뒤 되돌린다.
@@ -102,7 +103,7 @@ python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6
   1. 합친 뒤 `AUTH_ENABLED=false` 그대로 웹·앱이 이전과 같은지 본다 (개발자 도구 네트워크에 `Authorization` 이 없다).
   2. `.env`에 `AUTH_JWT_KEY`·`BLIND_INDEX_KEY`·`AUTH_ALLOWED_EMAILS=<본인>`·`GOOGLE_CLIENT_ID_WEB`(Google Cloud 웹 클라이언트, 승인된 JavaScript 원본 `http://localhost:5173`; 앱 웹 번들을 쓰면 `http://localhost:8082`도, 그때는 `CORS_ORIGINS`에도). 위 "로그인 이전" 1~4(서버 끄기 → `backup` → `status` → `encrypt --yes`) 뒤 서버를 켠다 (아직 끔 모드).
   3. 웹 `/login`에서 Google 로그인 → 사용자 행이 생긴다. 허용 목록 밖 계정은 `로그인이 허용된 계정이 아닙니다`.
-  4. `python scripts/migrate_login.py assign-owner --email <본인> --yes` → `status`에서 주인 없는 행 0.
+  4. `python scripts/migrate_login.py assign-owner --email <본인> --yes` → `status`에서 주인 없는 행 0 (본인에게 서버 AWS 계정 사용 허락도 켜진다).
   5. 웹 `내 정보` → `개인 토큰 (MCP)`에서 토큰을 만들어 MCP 의 `WIZARD_API_TOKEN`에 넣는다 (끔 모드에서는 서버가 무시한다).
   6. (선택) 앱 개발 빌드로 로그인·푸시 다시 등록 확인 - 안드로이드 OAuth 클라이언트와 EAS 설정이 먼저 필요하다 (`app/README.md` "로그인").
   7. 남이 쓰기 전에는 반드시 정한다: GitHub 설치 소유 증명, AWS 계정 없는 배포의 서버 세션 대체 (`docs/milestones.md` "소유자가 할 일" 3·4). 소유자 혼자 쓰면 그대로 둬도 된다.

@@ -16,7 +16,7 @@ from shared.migrate import (migrate_db_path, migrate_readonly_engine, migrate_ba
                             migrate_bootstrap, migrate_schema_pending, migrate_value_counts, migrate_plaintext_count,
                             migrate_encrypt_plaintext, migrate_rotate, migrate_owner_tables, migrate_ownerless_count,
                             migrate_user_find_by_email, migrate_assign_owner, migrate_connection_owner_mismatch, migrate_scrub,
-                            migrate_unreadable_count)
+                            migrate_unreadable_count, migrate_server_aws_set, migrate_gate_counts)
 
 # 모델을 import 해야 Base.metadata 가 암호화 열·u_id 열을 안다 (하나라도 빠지면 그 표를 건너뛴다)
 from features.deploys import models as deploy_models
@@ -34,7 +34,8 @@ from features.auth import models as auth_models
 # python scripts/migrate_login.py backup                              백업만 만든다
 # python scripts/migrate_login.py status                              열마다 평문 수, 주인 없는 행 수 (읽기 전용)
 # python scripts/migrate_login.py encrypt [--yes]                     평문 암호화 + 기기 토큰 인덱스 채우기 (서버를 끈 뒤)
-# python scripts/migrate_login.py assign-owner --email <주소> [--yes]  주인 없는 행을 그 사용자로 (그 계정으로 한 번 로그인한 뒤)
+# python scripts/migrate_login.py assign-owner --email <주소> [--yes]  주인 없는 행을 그 사용자로 + 서버 AWS 계정 사용 허락 (그 계정으로 한 번 로그인한 뒤)
+# python scripts/migrate_login.py server-aws --email <주소> (--allow|--deny) [--yes]  그 사용자의 서버 AWS 계정 사용 허락을 주거나 거둔다
 # python scripts/migrate_login.py rotate-keys [--yes]                 SECRET_KEYS_OLD 의 옛 키 암호문을 SECRET_KEY 로 (서버를 끈 뒤)
 # python scripts/migrate_login.py restore --from <백업> [--yes]        백업으로 파일을 되돌린다 (서버를 끈 뒤)
 
@@ -54,6 +55,12 @@ MESSAGE_SCRUB_FAILED=("{done} 끝났지만 옛 값 지우기(VACUUM)에 실패�
 RETRY_NOTES={
     "encrypt --yes": " (바꿀 것이 없으면 지우기만 다시 합니다)",
     "rotate-keys --yes": " (옛 키 암호문을 모두 다시 새로 암호화하고 백업도 하나 더 만듭니다)",
+}
+# status 의 보안 관문 점검 줄 이름 - 지워진 배포는 세지 않는다
+MESSAGE_GATE_LABELS={
+    "github_unverified": "확인 안 된 GitHub 설치 (claim_verified_at 없음)",
+    "deploys_server": "서버 계정 배포 (aws_binding server 또는 NULL·계정 없음)",
+    "deploys_unlinked": "연결이 끊긴 배포 (aws_binding account·계정 없음)",
 }
 MESSAGE_VERIFY_FAILED=("{done} 끝났지만 DB 파일 검사(integrity_check)에 실패했습니다 :{error}\n"
                        "다음: 파일을 더 쓰지 말고 백업({backup})으로 restore --from 할지 확인하세요")
@@ -129,6 +136,7 @@ def command_status(db_path:Path) -> int:
             ownerless=migrate_ownerless_count(conn)
             _, missing=migrate_owner_tables(conn)
             mismatch=migrate_connection_owner_mismatch(conn)
+            gates=migrate_gate_counts(conn)
     finally:
         engine.dispose()
 
@@ -142,6 +150,7 @@ def command_status(db_path:Path) -> int:
         print(f"아직 없는 열 (encrypt --yes 가 먼저 더한다): {', '.join(not_yet)}")
     print_counts("주인 없는 행 (assign-owner --yes 로 정한다)", ownerless)
     print_counts("블록과 주인이 다른 연결 (보고만)", mismatch)
+    print_counts("보안 관문 점검 (보고만)", {MESSAGE_GATE_LABELS[key]: count for key, count in gates.items()})
     return 0
 
 
@@ -219,12 +228,14 @@ def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> 
         with engine.connect() as conn:
             left=sum(migrate_plaintext_count(conn).values())
             _, missing=migrate_owner_tables(conn)
-            u_id=None if left or missing else migrate_user_find_by_email(conn, email)
+            flag_missing="users.server_aws_allowed" in migrate_schema_pending(conn)
+            u_id=None if left or missing or flag_missing else migrate_user_find_by_email(conn, email)
             planned=migrate_assign_owner(conn, u_id, dry_run=True) if u_id is not None else {}
+            grant=migrate_server_aws_set(conn, u_id, True, dry_run=True) if u_id is not None else False
     finally:
         engine.dispose()
 
-    if left or missing:
+    if left or missing or flag_missing:
         print("아직 암호화(이전) 전입니다. 먼저 서버를 끄고 encrypt --yes 를 실행하세요.")
         return 1
     if u_id is None:
@@ -238,10 +249,12 @@ def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> 
         print_counts(f"사용자 u_id={u_id} 로 넘길 행 (보기만 - 실제로 하려면 --yes)", work)
         if skipped:
             print_counts("건너뛸 행 (그 사용자 줄이 이미 있음)", skipped)
+        print(f"서버 AWS 계정 사용 허락: u_id={u_id} ({'허락할 예정' if grant else '이미 허락됨'})")
         return 0
 
+    # 주인 지정과 서버 계정 허락은 같은 트랜잭션 - 하나라도 실패하면 둘 다 되돌린다
     done={}
-    if any(work.values()):
+    if any(work.values()) or grant:
         backup=migrate_backup(db_path, backup_dir)
         print(f"백업 (integrity_check ok): {backup}")
 
@@ -249,10 +262,11 @@ def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> 
         try:
             with engine.begin() as conn:
                 done=migrate_assign_owner(conn, u_id, dry_run=False)
+                migrate_server_aws_set(conn, u_id, True, dry_run=False)
         finally:
             engine.dispose()
     else:
-        print("주인을 정할 행이 없습니다 (백업도 만들지 않았습니다).")
+        print("주인을 정할 행이 없고 서버 AWS 계정 사용도 이미 허락돼 있습니다 (백업도 만들지 않았습니다).")
 
     # 블록 일관성은 읽기 전용으로 확인만 한다
     engine=migrate_readonly_engine(db_path)
@@ -267,11 +281,55 @@ def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> 
         if any(key.endswith(".skipped") for key in done):
             print_counts("건너뛴 행 (그 사용자 줄이 이미 있음)", {key: count for key, count in done.items() if key.endswith(".skipped")})
 
+    print(f"서버 AWS 계정 사용 허락: u_id={u_id} ({'허락했습니다' if grant else '이미 허락돼 있습니다'})")
+
     if any(mismatch.values()):
         print_counts("주의 - 블록과 주인이 다른 연결 (자동으로 고치지 않습니다)", mismatch)
     else:
         print("연결 블록의 주인이 모두 맞습니다.")
     print("이제 .env 에 AUTH_ENABLED=true 를 넣고 서버를 다시 켜세요.")
+    return 0
+
+
+# 서버 AWS 계정 허락 - 이메일로 사용자를 찾아 users.server_aws_allowed 를 주거나 거둔다. 보기만 / --yes 면 백업 먼저 (assign-owner 처럼 서버가 켜져 있어도 된다 - 한 칸만 바꾼다)
+def command_server_aws(db_path:Path, backup_dir:Path, email:str, allow:bool, yes:bool) -> int:
+    engine=migrate_readonly_engine(db_path)
+    try:
+        with engine.connect() as conn:
+            left=sum(migrate_plaintext_count(conn).values())
+            _, missing=migrate_owner_tables(conn)
+            flag_missing="users.server_aws_allowed" in migrate_schema_pending(conn)
+            u_id=None if left or missing or flag_missing else migrate_user_find_by_email(conn, email)
+            changes=migrate_server_aws_set(conn, u_id, allow, dry_run=True) if u_id is not None else False
+    finally:
+        engine.dispose()
+
+    if left or missing or flag_missing:
+        print("아직 암호화(이전) 전입니다. 먼저 서버를 끄고 encrypt --yes 를 실행하세요.")
+        return 1
+    if u_id is None:
+        print("그 이메일로 로그인한 사용자가 없습니다. 먼저 그 계정으로 한 번 로그인하세요.")
+        return 1
+
+    action="허락" if allow else "거두기"
+    if not changes:
+        print(f"서버 AWS 계정 사용 {action}: u_id={u_id} - 이미 그 상태입니다 (바꿀 것이 없고 백업도 만들지 않았습니다).")
+        return 0
+    if not yes:
+        print(f"서버 AWS 계정 사용 {action}: u_id={u_id} (보기만 - 실제로 하려면 --yes)")
+        return 0
+
+    backup=migrate_backup(db_path, backup_dir)
+    print(f"백업 (integrity_check ok): {backup}")
+
+    engine=writable_engine(db_path)
+    try:
+        with engine.begin() as conn:
+            migrate_server_aws_set(conn, u_id, allow, dry_run=False)
+    finally:
+        engine.dispose()
+
+    print(f"서버 AWS 계정 사용 {action}을 반영했습니다: u_id={u_id}")
     return 0
 
 
@@ -350,7 +408,7 @@ def command_restore(db_path:Path, backup_dir:Path, source:Path, yes:bool) -> int
 
 # 인자 - 명령과 공통 옵션 (--db 는 기본이 DB_URL 의 파일)
 def build_parser() -> argparse.ArgumentParser:
-    parser=argparse.ArgumentParser(description="로그인 이전 - 백업 → 암호화 → 주인 지정 (기본은 보기만, --yes 일 때만 쓴다)")
+    parser=argparse.ArgumentParser(description="로그인 이전 - 백업 → 암호화 → 주인 지정·서버 AWS 계정 허락 (기본은 보기만, --yes 일 때만 쓴다)")
     common=argparse.ArgumentParser(add_help=False)
     common.add_argument("--db", help="DB 파일 (기본: DB_URL)")
     common.add_argument("--backup-dir", help="백업 폴더 (기본: DB 파일 옆 backups/)")
@@ -363,6 +421,12 @@ def build_parser() -> argparse.ArgumentParser:
     owner=commands.add_parser("assign-owner", parents=[common], help="주인 없는 행을 그 사용자로")
     owner.add_argument("--email", required=True, help="한 번 로그인한 계정의 이메일 (출력에 싣지 않는다)")
     owner.add_argument("--yes", action="store_true", help="실제로 바꾼다 (먼저 백업)")
+    server_aws=commands.add_parser("server-aws", parents=[common], help="사용자의 서버 AWS 계정 사용 허락을 주거나 거둔다")
+    server_aws.add_argument("--email", required=True, help="한 번 로그인한 계정의 이메일 (출력에 싣지 않는다)")
+    choice=server_aws.add_mutually_exclusive_group(required=True)
+    choice.add_argument("--allow", action="store_true", help="서버 AWS 계정 사용을 허락한다")
+    choice.add_argument("--deny", action="store_true", help="허락을 거둔다")
+    server_aws.add_argument("--yes", action="store_true", help="실제로 바꾼다 (먼저 백업)")
     rotate=commands.add_parser("rotate-keys", parents=[common], help="옛 키 암호문을 새 키로")
     rotate.add_argument("--yes", action="store_true", help="실제로 바꾼다 (먼저 백업)")
     restore=commands.add_parser("restore", parents=[common], help="백업으로 파일을 되돌린다")
@@ -394,6 +458,8 @@ def main(argv:list[str] | None=None) -> int:
             return command_encrypt(db_path, backup_dir, args.yes)
         if args.command == "assign-owner":
             return command_assign_owner(db_path, backup_dir, args.email, args.yes)
+        if args.command == "server-aws":
+            return command_server_aws(db_path, backup_dir, args.email, args.allow, args.yes)
         if args.command == "rotate-keys":
             return command_rotate(db_path, backup_dir, args.yes)
         return command_restore(db_path, backup_dir, Path(args.source).resolve(), args.yes)

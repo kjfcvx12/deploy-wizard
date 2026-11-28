@@ -388,6 +388,48 @@ def migrate_connection_owner_mismatch(conn) -> dict[str, int]:
     return result
 
 
+# 서버 AWS 계정 사용 허락 - users.server_aws_allowed 를 allowed 로. 바뀌는 사용자면 True (dry_run 이면 쓰지 않고 알리기만, 이미 같은 값이면 False)
+# 열이 아직 없거나 사용자가 없으면 ValueError (한국어, 값 없음)
+def migrate_server_aws_set(conn, u_id:int, allowed:bool, dry_run:bool=True) -> bool:
+    if not migrate_present(conn, [("users", "server_aws_allowed")]):
+        raise ValueError("users.server_aws_allowed 열이 아직 없습니다. 서버를 끄고 python scripts/migrate_login.py encrypt --yes 를 먼저 실행하세요")
+
+    row=conn.execute(text("SELECT server_aws_allowed FROM users WHERE u_id=:u_id"), {"u_id": u_id}).first()
+    if row is None:
+        raise ValueError(f"사용자 u_id={u_id} 가 없습니다")
+
+    changes=bool(row[0]) != bool(allowed)
+    if changes and not dry_run:
+        conn.execute(text("UPDATE users SET server_aws_allowed=:allowed WHERE u_id=:u_id"), {"allowed": 1 if allowed else 0, "u_id": u_id})
+
+    return changes
+
+
+# 보안 관문 점검 (보고만) - github_unverified: 확인 표시(claim_verified_at)가 없는 GitHub 설치 / deploys_server: 서버 계정을 쓰는 배포(aws_binding server, 또는 묶음 NULL 에 계정 없음) / deploys_unlinked: 연결이 끊긴 배포(aws_binding account 인데 계정 없음)
+# 지워진(deleted) 배포는 세지 않는다. 열이 아직 없는 옛 DB 도 읽는다 (확인 표시 열이 없으면 모든 설치가 확인 안 됨, 묶음 열이 없으면 계정 없는 배포가 서버 계정 배포, 끊긴 배포는 0)
+def migrate_gate_counts(conn) -> dict[str, int]:
+    result={"github_unverified": 0, "deploys_server": 0, "deploys_unlinked": 0}
+    tables=set(inspect(conn).get_table_names())
+
+    if "github_installations" in tables:
+        has_claim=bool(migrate_present(conn, [("github_installations", "claim_verified_at")]))
+        where=" WHERE claim_verified_at IS NULL" if has_claim else ""
+        result["github_unverified"]=conn.execute(text(f"SELECT COUNT(*) FROM github_installations{where}")).scalar()
+
+    if "deploys" in tables:
+        has_binding=bool(migrate_present(conn, [("deploys", "aws_binding")]))
+        not_deleted="status <> 'deleted'"
+        if has_binding:
+            server=f"{not_deleted} AND (aws_binding = 'server' OR (aws_binding IS NULL AND aws_account_id IS NULL))"
+            unlinked=f"{not_deleted} AND aws_binding = 'account' AND aws_account_id IS NULL"
+            result["deploys_unlinked"]=conn.execute(text(f"SELECT COUNT(*) FROM deploys WHERE {unlinked}")).scalar()
+        else:
+            server=f"{not_deleted} AND aws_account_id IS NULL"
+        result["deploys_server"]=conn.execute(text(f"SELECT COUNT(*) FROM deploys WHERE {server}")).scalar()
+
+    return result
+
+
 # 못 읽는 값 수 - 암호화 열마다 암호문 모양인데 지금 키로 안 풀리는 행 수 (0 인 열은 뺀다)
 def migrate_unreadable_count(conn) -> dict[str, int]:
     return {key: counts["unreadable"] for key, counts in migrate_value_counts(conn).items() if counts["unreadable"]}
