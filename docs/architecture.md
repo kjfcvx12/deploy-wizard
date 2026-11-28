@@ -85,11 +85,13 @@ ui/         → 같은 기능의 api.js, shared/ui, 다른 기능의 ui 컴포�
 
   | `aws_account_id` | `aws_binding` | 켬 모드 결과 |
   |---|---|---|
-  | 있음 | 무엇이든 | 그 계정의 위임 세션 |
+  | 있음 | 무엇이든 | 그 계정의 위임 세션 - 켬 모드에서는 계정이 `verified` 일 때만. 아니면 새 작업(만들기·갱신·템플릿·자동 복구·증거 수집)은 `MESSAGE_AWS_NOT_VERIFIED` 로 거절, 멈춤·삭제·작업 종료는 역할이 남고 `last_verified_at` 이 있는 계정만 |
   | 없음 | `account` (연결이 끊김) | 항상 실패(`MESSAGE_AWS_UNLINKED`) — 멈춤·삭제·작업 종료도 서버 세션으로 내리지 않고, 리소스는 자동으로 지우지 않는다(하드 규칙 3) |
   | 없음 | `server` 또는 `null` | `users.server_aws_allowed` 가 참인 사용자만 서버 세션(소유자는 `assign-owner` 가 켠다). 아니면 만들기·갱신은 `MESSAGE_SERVER_AWS_DENIED`. 멈춤·삭제·작업 종료(요금을 줄이는 동작)는 허락이 없어도 서버 세션으로 한다. 주인 없는 행(`u_id` 없음)은 만들기·갱신 거절, 정리만. **`null` 은 옛 행이다**: 이 변경 전에 AWS 계정 연결이 끊긴 배포도 `aws_binding NULL`·계정 없음이라 "처음부터 서버 계정"과 구별되지 않아 서버 계정 배포로 읽힌다(허락된 소유자의 다시 배포는 서버 계정으로 돈다, `status` 의 "서버 계정 배포" 개수에도 섞인다). 소유자 혼자 쓰는 동안은 영향이 없다 |
 
   요청이 들어올 때의 거절(`POST /api/deploys` 400, `start`·`redeploy`·`env/continue` 409)과 AWS 계정 연결 해제 409(리소스가 남은 배포, D5)는 [`api-spec.md`](./api-spec.md) "AWS 묶음 검사". MCP 의 `GET /api/accounts/server-aws` 확인은 일찍 알려 주는 편의일 뿐 경계가 아니고 진짜 관문은 서버의 400·409 이다. 확인된 것은 가짜 세션·가짜 HTTP 로 한 시험뿐이고 실제 AWS 로는 확인하지 않았다.
+
+  **알려진 한계 (옛 행)**: 켬 모드의 역할 등록은 이제 관문을 못 거친 역할을 저장하지 않지만, 이전 버전의 실패 분기가 이미 저장한 행 - `verified` 가 아니면서 검증을 거치지 않은 `role_arn` 이 있고 `last_verified_at` 도 찍힌 계정 - 은 멈춤·삭제·작업 종료(cleanup)의 `usable` 판정을 통과해 그 역할로 assume 한다(새 작업에는 쓰이지 않는다). 동작은 바꾸지 않았다. 실제 DB 에 이런 행이 있는지는 `python scripts/migrate_login.py status` 의 "확인 안 된 상태인데 역할이 남고 last_verified_at 이 있는 AWS 계정" 줄(개수만, 읽기 전용)로 본다. 0건이면 이 한계는 해당 없고, 1건 이상이면 소유자가 그 계정을 다시 확인(`reverify`)하거나 연결을 정리할지 정한다.
 - **소유자가 직접 돌리는 스크립트는 사용자별로 나뉘지 않는다 (여러 사용자에게 열기 전 알아 둘 것, 스크립트는 아직 그대로)**: `session_end.py`·`cleanup.py` 는 서버 프로세스 밖에서 소유자가 돌리며 모든 사용자의 배포·`managed-by` 태그 리소스를 다룬다. `session_end.py` 의 계정 점검은 확인된 모든 사용자 AWS 계정에서 위임 역할로 `cf-templates` 파일을 지우고, `cleanup.py` 는 리소스를 지운 뒤에도 DB 의 `service_arn` 을 비우지 않아 낡은 값이 남는다(개발 계정만 다루며 태그로만 찾는다 — 하드 규칙 8). 사용자 계정 안의 리소스는 그 사용자 것이므로, 다른 사람에게 서버를 열면 이 두 스크립트를 쓰기 전에 대상 범위(사용자·계정)를 좁히는 방법을 정해야 한다.
 - **`AUTH_ENABLED` 전환 순서** (실제 DB 는 아직 하지 않았다 - `docs/milestones.md` "소유자가 할 일"): 키 준비(`SECRET_KEY`·`BLIND_INDEX_KEY`·`AUTH_JWT_KEY`, 백업) → `.env` 에 `AUTH_ALLOWED_EMAILS`·`GOOGLE_CLIENT_ID_*` → 이전(`scripts/migrate_login.py`: backup → status → encrypt --yes → 서버 켜고 주인이 한 번 로그인 → assign-owner --email --yes) → `assign-owner` 한 번 더 → `AUTH_ENABLED=true`. 로그인 화면은 로그인 화면 계획에서 생겼고(첫 로그인은 끔 모드에서도 웹 `/login`), 켜기는 소유자가 한다 (루트 `README.md`의 "Google 로그인과 켜는 순서"). 보안 관문 두 개는 코드에서 닫혔다(위 "GitHub 설치 연결"·"서버 AWS 계정 대신 쓰기 막기"). 소유자가 남에게 열기 전에 할 일: 실제 GitHub 로 한 번 연결해 보는 P4(아래 실제 확인 안 된 항목 포함), 그리고 열린 결정 D7 — GitHub 설치 소유 확인은 "접근 권한 있음"까지이고 설치자 증명이 아니며 `state` 를 브라우저에 묶지 않았다(G4c·G11, 위 "GitHub 설치 연결" 참고).
 - 로그인한 사용자가 지우는 것·남기는 것(`DELETE /api/me`)은 [`api-spec.md`](./api-spec.md) "DELETE /api/me" — DB 기록만 지우고 AWS·GitHub 는 부르지 않는다 (하드 규칙 3).
