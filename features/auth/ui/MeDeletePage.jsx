@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom'
 
 import { useAuth } from './AuthProvider.jsx'
 import DeleteAccountCard from './DeleteAccountCard.jsx'
-import MeGuard, { MeBackLink } from './MeGuard.jsx'
+import MeGuard from './MeGuard.jsx'
 import { deleteResultView } from './authLogic.js'
 
 const ECR_GUIDE_TEXT = 'AWS 콘솔의 ECR 에서 직접 지워 주세요. 요금이 나갈 수 있습니다.'
@@ -39,10 +39,7 @@ export default function MeDeletePage() {
           </div>
         </section>
       ) : (
-        <>
-          <MeBackLink />
-          <DeleteAccountCard onDeleted={(response) => setDeleted(deleteResultView(response))} />
-        </>
+        <DeleteAccountCard onDeleted={(response) => setDeleted(deleteResultView(response))} />
       )}
     </MeGuard>
   )
