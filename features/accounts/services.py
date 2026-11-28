@@ -71,7 +71,7 @@ AWS_BINDING_SERVER="server"
 AWS_BINDING_ACCOUNT="account"
 MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
 MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
-MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요"
+MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요. 서버 운영자라면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 서버 계정 사용을 허락하세요"
 
 # 역할 등록 관문 (최종 수정 I2) - 켬 모드에서만. 서버 자격증명으로 assume 되는 역할이 사용자 배포에 쓰이면 서버 계정 허락 플래그를 우회한다
 MESSAGE_ROLE_NO_EXTERNAL_ID="이 역할은 ExternalId 를 요구하지 않아 연결할 수 없습니다. 역할의 신뢰 정책(Trust policy)이 sts:ExternalId 조건으로 화면이 보여준 ExternalId 를 요구해야 합니다. 배포 마법사 템플릿으로 만든 역할을 쓰세요"

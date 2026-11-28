@@ -114,6 +114,12 @@ async def test_binding_unlinked_fails_closed_on_mode(env, monkeypatch):
     assert env.calls == []
 
 
+# 거절 문구는 서버 운영자가 할 일(허락 명령)을 알려 준다 (최종 수정 m5)
+def test_server_aws_denied_message_points_to_operator_fix():
+    assert "server-aws --email" in MESSAGE_SERVER_AWS_DENIED and "--allow --yes" in MESSAGE_SERVER_AWS_DENIED
+    assert "AWS 계정을 연결한 블록을 골라 주세요" in MESSAGE_SERVER_AWS_DENIED
+
+
 # 켬 모드에서 서버 계정은 허락 플래그가 있는 사용자만 - 플래그 거짓은 거절, 참이면 서버 세션. binding NULL 도 같다. 없는 사용자·탈퇴한 사용자는 거절
 @pytest.mark.asyncio
 async def test_binding_server_requires_flag_on_mode(env, monkeypatch):
