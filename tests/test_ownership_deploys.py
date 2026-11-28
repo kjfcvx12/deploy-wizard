@@ -38,7 +38,7 @@ async def client(monkeypatch):
         calls.append(("pipeline", d_id))
         return True
 
-    async def fake_build(db, aws_account_id):
+    async def fake_build(db, aws_account_id, cleanup=False):
         calls.append(("aws_session", aws_account_id))
         return "FAKE_SESSION"
 
@@ -86,7 +86,7 @@ async def accounts_make(u_id:int|None, installation_id:int=111) -> tuple[int, in
     from features.accounts.models import Aws_Account, Github_Installation
 
     async with AsyncSessionLocal() as db:
-        account=Aws_Account(label="mine", external_id_encrypted="x", u_id=u_id)
+        account=Aws_Account(label="mine", external_id_encrypted="x", u_id=u_id, status="verified")
         installation=Github_Installation(installation_id=installation_id, account_login="someone", u_id=u_id)
         db.add_all([account, installation])
         await db.commit()

@@ -159,7 +159,7 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 
 켬 모드(`AUTH_ENABLED=true`)에서 역할을 등록·재확인할 때 `get_assumed_session` 을 **틀린 난수 ExternalId** 로 한 번 더 부른다 (`services_aws_account_role_gate`). 새 AWS 호출은 없다 - 이미 쓰는 `sts:AssumeRole` 과 `sts:GetCallerIdentity`(서버 계정 id 비교)뿐이고 `ExternalId` 는 AssumeRole 의 표준 파라미터다.
 - 이 시험이 성공하면 역할의 신뢰 정책이 `sts:ExternalId` 를 요구하지 않는다는 뜻이다(AWS 는 필요 없는 ExternalId 를 무시한다) - 서버 자격증명으로 assume 되는 임의의 역할이 사용자 배포에 쓰이는 것을 막으려고 거절한다.
-- 코드는 `AccessDenied`/`AccessDeniedException` 만 "ExternalId 를 본다"의 증거로 본다. 다른 오류(스로틀·네트워크)는 확인 실패로 닫는다(503, 상태 변경 없음).
+- 코드는 `AccessDenied`/`AccessDeniedException` 만 "ExternalId 를 본다"의 증거로 본다. 다른 오류(스로틀·네트워크)는 확인 실패로 닫는다(503, 상태 변경 없음). 첫 assume 의 확정 아닌 오류도 같다 - 붙인 역할을 저장하지 않는다.
 - [ ] 실제 AWS 에서 ExternalId 조건이 있는 역할에 틀린 ExternalId 로 assume 하면 `ClientError` 코드가 `AccessDenied` 인가 — 문서상 그렇지만 이 계정에서 한 번도 확인하지 않았다. 다른 코드가 오면 정상 역할이 503 으로 막힌다(안전한 쪽)
 
 ### 운영 복구 (2026-11-10, 실제 AWS 미검증)

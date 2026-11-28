@@ -79,6 +79,9 @@ MESSAGE_ROLE_SERVER_ACCOUNT="이 역할은 서버 자신의 AWS 계정에 있어
 MESSAGE_ROLE_SERVER_UNKNOWN="서버 AWS 계정을 확인하지 못해 역할을 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
 MESSAGE_ROLE_PROBE_FAILED="역할이 ExternalId 를 요구하는지 확인하지 못해 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
 ROLE_ASSUME_DENIED_CODES=("AccessDenied", "AccessDeniedException")
+MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
+# 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
+MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
 
 
 # 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
@@ -208,9 +211,20 @@ class Aws_Account_Service:
                                 detail=f"AWS 계정 등록 실패 :{e}")
 
 
-    # 파이프라인이 쓸 세션 - 연결된 계정 없으면 개발 세션 그대로 (M1~M5 동작 유지). HTTPException 은 던지지 않는다
+    # 계정을 써도 되는가 (켬 모드, 다중 방어) - verified 면 항상. 아니면 cleanup(멈춤·삭제)이고 역할이 남아 있고 전에 확인된 적(last_verified_at)이 있을 때만. 끔 모드는 상태를 보지 않는다(지금처럼)
+    # 확인된 적 없는 계정(관문을 못 거친 역할이 저장된 옛 행 포함)은 멈춤·삭제여도 쓰지 않는다
     @staticmethod
-    async def services_aws_account_build_session(db:AsyncSession, aws_account_id:int|None) -> boto3.Session:
+    def services_aws_account_usable(account, cleanup:bool=False) -> bool:
+        if not settings.auth_enabled or account.status == "verified":
+            return True
+
+        return cleanup and bool(account.role_arn) and account.last_verified_at is not None
+
+
+    # 파이프라인이 쓸 세션 - 연결된 계정 없으면 개발 세션 그대로 (M1~M5 동작 유지). HTTPException 은 던지지 않는다
+    # 켬 모드에서 verified 가 아닌 계정은 거절(cleanup=True 인 멈춤·삭제·작업 종료만 위 예외)
+    @staticmethod
+    async def services_aws_account_build_session(db:AsyncSession, aws_account_id:int|None, cleanup:bool=False) -> boto3.Session:
         if aws_account_id is None:
             return get_aws_session()
 
@@ -218,6 +232,9 @@ class Aws_Account_Service:
 
         if not account or not account.role_arn:
             raise ValueError("AWS 계정 연결이 완료되지 않았습니다")
+
+        if not Aws_Account_Service.services_aws_account_usable(account, cleanup):
+            raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
 
         external_id=decrypt_secret(account.external_id_encrypted)
         return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
@@ -240,7 +257,17 @@ class Aws_Account_Service:
     # 연결 있음 -> 통과 / 끔 모드 -> 통과(지금처럼 서버 세션) / 켬 모드: 끊긴 연결(없음+account)은 cleanup 이어도 실패, 서버 계정(없음+server·NULL)은 cleanup 이거나 허락된 사용자만
     @staticmethod
     async def services_aws_account_binding_check(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> None:
-        if aws_account_id is not None or not settings.auth_enabled:
+        if not settings.auth_enabled:
+            return
+
+        # 연결이 있으면 그 계정이 쓸 수 있는 상태인지만 본다 - verified 가 아니면 새 작업은 거절, 멈춤·삭제는 build_session 이 판정한다 (AWS 는 부르지 않는다)
+        if aws_account_id is not None:
+            if not cleanup:
+                account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
+
+                if account is not None and not Aws_Account_Service.services_aws_account_usable(account):
+                    raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
+
             return
 
         if aws_binding == AWS_BINDING_ACCOUNT:
@@ -256,6 +283,11 @@ class Aws_Account_Service:
     @staticmethod
     async def services_aws_account_session_for_deploy(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> boto3.Session:
         await Aws_Account_Service.services_aws_account_binding_check(db, aws_account_id, aws_binding, u_id, cleanup)
+
+        # cleanup 은 True 일 때만 인자로 넘긴다 - 다른 호출·시험의 호출 모양을 바꾸지 않는다
+        if cleanup and aws_account_id is not None:
+            return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id, cleanup=True)
+
         return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
 
 
@@ -269,6 +301,9 @@ class Aws_Account_Service:
 
         if not account or not account.role_arn:
             raise ValueError("AWS 계정 연결이 완료되지 않았습니다")
+
+        if not Aws_Account_Service.services_aws_account_usable(account):
+            raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
 
         prefix=account.role_arn.rsplit("/", 1)[0]
         return f"{prefix}/{CFN_EXECUTION_ROLE_NAME}", f"{prefix}/{CFN_INFRASTRUCTURE_ROLE_NAME}"
@@ -305,12 +340,14 @@ class Aws_Account_Service:
 
 
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
-    # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified - 확정 거절이면 invalid 로 두고 역할·계정 id 를 비운다(배포가 이 연결을 못 쓰게)
+    # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified. 실패한 역할은 저장하지 않고(같은 ARN 의 재확인이면 invalid 표시만), 확인 못 한 일시 오류는 503 으로 아무것도 안 바꾼다
     @staticmethod
     async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
         try:
             account=await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
             external_id=decrypt_secret(account.external_id_encrypted)
+            # 켬 모드에서 실패를 적어도 되는 경우 - 저장된 역할이 없거나 지금 확인하는 역할과 같을 때. 다른 ARN 의 실패는 이미 잘 연결된 역할을 건드리지 않는다
+            may_record=account.role_arn is None or account.role_arn == role_arn
 
             try:
                 session=await asyncio.to_thread(get_assumed_session, role_arn, external_id)
@@ -322,13 +359,9 @@ class Aws_Account_Service:
                     raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=message)
 
                 if message:
-                    await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
-                        "role_arn": None,
-                        "aws_account_id": None,
-                        "status": "invalid",
-                        "last_error": message,
-                    })
-                    await db.commit()
+                    if may_record:
+                        await Aws_Account_Crud.crud_aws_account_update(db, a_id, {"status": "invalid", "last_error": message})
+                        await db.commit()
                     raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
 
                 updated=await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
@@ -341,6 +374,19 @@ class Aws_Account_Service:
 
             except (ClientError, ParamValidationError) as e:
                 masked=mask_text(str(e))
+
+                if settings.auth_enabled:
+                    # 켬 모드 - 붙인 역할은 관문을 거치기 전에는 저장하지 않는다. 확정 거절(AccessDenied·형식 오류)이 아니면(스로틀·만료·5xx) 확인 못 한 것이라 아무것도 바꾸지 않는다
+                    definite=isinstance(e, ParamValidationError) or e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES
+                    if not definite:
+                        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MESSAGE_ROLE_ASSUME_UNKNOWN)
+
+                    if may_record:
+                        await Aws_Account_Crud.crud_aws_account_update(db, a_id, {"status": "invalid", "last_error": masked})
+                        await db.commit()
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                        detail=f"AWS 역할을 확인하지 못했습니다 :{masked}")
+
                 updated=await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
                     "role_arn": role_arn,
                     "status": "invalid",

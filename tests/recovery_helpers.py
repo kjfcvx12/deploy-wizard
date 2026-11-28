@@ -47,7 +47,7 @@ def notified(monkeypatch):
 
 @pytest.fixture
 def aws_session(monkeypatch):
-    async def fake_build(db, aws_account_id):
+    async def fake_build(db, aws_account_id, cleanup=False):
         return "FAKE_SESSION"
 
     monkeypatch.setattr(Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build))

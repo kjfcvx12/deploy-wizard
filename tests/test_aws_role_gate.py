@@ -16,6 +16,7 @@ from auth_helpers import make_user, auth_header
 # (a) 서버 자신의 AWS 계정에 있는 역할은 허락 플래그가 있는 사용자만 (b) 틀린 ExternalId 로도 assume 되는 역할(ExternalId 를 안 보는 역할)은 거절. AWS 는 가짜
 
 ROLE_ARN="arn:aws:iam::333333333333:role/DeployWizardCrossAccountRole"
+ROLE_ARN_OTHER="arn:aws:iam::333333333333:role/SomeOtherRole"
 SERVER_ACCOUNT="999999999999"
 USER_ACCOUNT="333333333333"
 
@@ -31,6 +32,7 @@ class Fake_Aws:
     def __init__(self):
         self.role_account=USER_ACCOUNT
         self.checks_external_id=True
+        self.ignoring=set()
         self.assume_error=None
         self.server_error=None
         self.assumed=[]
@@ -44,7 +46,7 @@ class Fake_Aws:
         self.assumed.append(external_id)
         if self.assume_error:
             raise self.assume_error
-        if self.checks_external_id and external_id != self.good_external_id:
+        if self.checks_external_id and role_arn not in self.ignoring and external_id != self.good_external_id:
             raise access_denied()
         return f"ROLE_SESSION:{self.role_account}"
 
@@ -155,7 +157,7 @@ async def test_role_gate_server_account_needs_flag(aws, monkeypatch):
     assert response.json()["status"] == "verified" and response.json()["aws_account_id"] == SERVER_ACCOUNT
 
 
-# 다시 확인도 같은 관문 - 처음엔 ExternalId 를 보던 역할이 안 보게 바뀌면 invalid 로 떨어지고 연결이 비워진다
+# 다시 확인도 같은 관문 - 처음엔 ExternalId 를 보던 역할이 안 보게 바뀌면 invalid 로 떨어진다(새 배포에 못 씀, 멈춤·삭제는 가능)
 @pytest.mark.asyncio
 async def test_role_gate_reverify_rejects_later_change(aws, monkeypatch):
     u_id=await user_on(monkeypatch)
@@ -169,7 +171,9 @@ async def test_role_gate_reverify_rejects_later_change(aws, monkeypatch):
 
     assert response.status_code == 400 and "ExternalId" in response.json()["detail"]
     row=await account_row(a_id)
-    assert row["status"] == "invalid" and row["role_arn"] is None and row["aws_account_id"] is None
+    # 같은 ARN 의 재확인 거절 - invalid 로 두되 역할은 남긴다(이미 떠 있는 리소스를 멈춤·삭제로 내릴 수 있게). 새 배포에는 못 쓴다
+    assert row["status"] == "invalid" and row["role_arn"] == ROLE_ARN and "ExternalId" in row["last_error"]
+    assert await session_try(a_id) == "refused" and await session_try(a_id, cleanup=True) == f"ROLE_SESSION:{USER_ACCOUNT}"
 
 
 # 확인 자체가 안 되면(서버 계정 조회 실패·시험 assume 의 AccessDenied 아닌 오류) 닫힌다 - 503, 아무것도 바꾸지 않는다(이전 연결 유지)
@@ -215,3 +219,127 @@ async def test_role_gate_off_mode_unchanged(aws):
 
     assert response.status_code == 200 and response.json()["status"] == "verified"
     assert aws.assumed == [aws.good_external_id] and aws.server_session_calls == 0
+
+
+# 서비스의 세션 만들기를 직접 불러 본다 - 쓸 수 있으면 세션, 거절이면 "refused"
+async def session_try(a_id:int, cleanup:bool=False, roles:bool=False) -> str:
+    from features.accounts.services import Aws_Account_Service
+
+    async with AsyncSessionLocal() as db:
+        try:
+            if roles:
+                return str(await Aws_Account_Service.services_aws_account_role_arns(db, a_id))
+            if cleanup:
+                return await Aws_Account_Service.services_aws_account_build_session(db, a_id, cleanup=True)
+            return await Aws_Account_Service.services_aws_account_build_session(db, a_id)
+        except ValueError:
+            return "refused"
+
+
+# I-1: 첫 assume 이 확정 아닌 오류(스로틀 등)로 실패 - 503, 붙인 역할은 저장하지 않고, 이어서 서버 계정 역할이 배포에 쓰이지 못한다
+@pytest.mark.asyncio
+async def test_role_gate_first_assume_transient_failure_stores_nothing(aws, monkeypatch):
+    aws.role_account=SERVER_ACCOUNT
+    aws.ignoring={ROLE_ARN}
+    u_id=await user_on(monkeypatch)
+    a_id=await account_create(aws, u_id)
+    before=await account_row(a_id)
+    aws.assume_error=ClientError({"Error": {"Code": "Throttling", "Message": "rate"}}, "AssumeRole")
+
+    response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN}, headers=auth_header(u_id))
+    assert response.status_code == 503 and "다시" in response.json()["detail"]
+    assert await account_row(a_id) == before
+
+    # 블립이 지난 뒤에도 그 계정으로는 세션이 만들어지지 않는다
+    aws.assume_error=None
+    assert await session_try(a_id) == "refused" and await session_try(a_id, roles=True) == "refused"
+
+
+# 첫 assume 이 확정 거절(AccessDenied)인 새 ARN - 400, 이미 잘 연결된 역할은 그대로 (끔 모드의 옛 동작은 따로 시험)
+@pytest.mark.asyncio
+async def test_role_gate_first_assume_denied_keeps_existing_link(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    a_id=await account_create(aws, u_id)
+    good=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN}, headers=auth_header(u_id))
+    assert good.status_code == 200
+    before=await account_row(a_id)
+
+    aws.assume_error=access_denied()
+    response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN_OTHER}, headers=auth_header(u_id))
+
+    assert response.status_code == 400 and "확인하지 못했습니다" in response.json()["detail"]
+    assert await account_row(a_id) == before and before["status"] == "verified"
+
+
+# M-1: 새로 붙인 ARN 이 관문에 거절돼도 이미 잘 연결된 역할은 지워지지 않는다
+@pytest.mark.asyncio
+async def test_role_gate_rejected_new_arn_keeps_existing_link(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    a_id=await account_create(aws, u_id)
+    good=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN}, headers=auth_header(u_id))
+    assert good.status_code == 200
+    before=await account_row(a_id)
+
+    aws.ignoring={ROLE_ARN_OTHER}
+    response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN_OTHER}, headers=auth_header(u_id))
+
+    assert response.status_code == 400 and "ExternalId" in response.json()["detail"]
+    assert await account_row(a_id) == before
+    assert await session_try(a_id) == f"ROLE_SESSION:{USER_ACCOUNT}"
+
+
+# 다중 방어: 켬 모드의 세션 만들기·역할 ARN·요청 시점 판정은 verified 가 아닌 계정을 거절한다. 멈춤·삭제(cleanup)는 전에 확인된 적 있고 역할이 남은 계정만
+@pytest.mark.asyncio
+async def test_unverified_account_refused_for_new_work_on_mode(aws, monkeypatch):
+    from datetime import datetime
+    from features.accounts.models import Aws_Account
+    from features.accounts.services import Aws_Account_Service, Aws_Binding_Error
+    from shared.secrets import encrypt_secret
+
+    u_id=await user_on(monkeypatch)
+    aws.good_external_id="ext"
+
+    async def account_with(last_verified_at, status="invalid", role_arn=ROLE_ARN) -> int:
+        async with AsyncSessionLocal() as db:
+            account=Aws_Account(label="x", external_id_encrypted=encrypt_secret("ext"), u_id=u_id, role_arn=role_arn,
+                                aws_account_id=USER_ACCOUNT, status=status, last_verified_at=last_verified_at)
+            db.add(account)
+            await db.commit()
+            return account.a_id
+
+    never=await account_with(None)
+    earlier=await account_with(datetime(2026, 11, 1))
+    verified=await account_with(None, status="verified")
+    no_role=await account_with(datetime(2026, 11, 1), role_arn=None)
+
+    for a_id in (never, earlier, no_role):
+        assert await session_try(a_id) == "refused" and await session_try(a_id, roles=True) == "refused"
+    assert await session_try(never, cleanup=True) == "refused" and await session_try(no_role, cleanup=True) == "refused"
+    assert await session_try(earlier, cleanup=True) == f"ROLE_SESSION:{USER_ACCOUNT}"
+    assert await session_try(verified) == f"ROLE_SESSION:{USER_ACCOUNT}" and await session_try(verified, roles=True) != "refused"
+
+    async with AsyncSessionLocal() as db:
+        for a_id in (never, earlier):
+            with pytest.raises(Aws_Binding_Error):
+                await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id)
+            await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
+        await Aws_Account_Service.services_aws_account_binding_check(db, verified, None, u_id)
+
+    # 끔 모드는 지금과 같다 - 상태를 보지 않는다
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    assert await session_try(never) == f"ROLE_SESSION:{USER_ACCOUNT}"
+
+
+# 끔 모드의 첫 assume 실패는 옛 동작 그대로 - 붙인 ARN 을 invalid 로 저장하고 400
+@pytest.mark.asyncio
+async def test_role_gate_off_mode_first_assume_failure_unchanged(aws):
+    created=await aws.client.post("/api/accounts/aws", json={"label": "mine"})
+    a_id=created.json()["a_id"]
+    aws.good_external_id=created.json()["external_id"]
+    aws.assume_error=access_denied()
+
+    response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN})
+
+    assert response.status_code == 400
+    row=await account_row(a_id)
+    assert row["status"] == "invalid" and row["role_arn"] == ROLE_ARN

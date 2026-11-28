@@ -38,7 +38,7 @@ def fail(*_a, **_kw):
 
 
 # 계정 연결 없이 개발 세션을 쓰는 것처럼 - AWS를 실제로 부르지 않는다
-async def fake_build_session(db, aws_account_id):
+async def fake_build_session(db, aws_account_id, cleanup=False):
     return object()
 
 
@@ -148,7 +148,7 @@ async def test_pipeline_passes_connected_aws_account_id(client, monkeypatch):
                         repository_name="deploy-wizard/r-1")
 
     seen=[]
-    async def spy_build_session(db, aws_account_id):
+    async def spy_build_session(db, aws_account_id, cleanup=False):
         seen.append(aws_account_id)
         return object()
 
