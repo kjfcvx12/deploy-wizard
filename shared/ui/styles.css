@@ -66,7 +66,12 @@ code, pre { font-family: var(--mono); }
 }
 .brand { font-weight: 700; color: var(--text); text-decoration: none; }
 .brand-mark { color: var(--accent); }
-.topbar-note { color: var(--muted); font-size: 13px; }
+.topbar nav { min-width: 0; }
+/* 상단 바 오른쪽 끝의 이름(내 정보 링크) + [로그아웃] - 긴 이름은 줄을 바꿔 다 보인다 */
+.topbar-user { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; max-width: 100%; }
+.topbar-name { min-width: 0; overflow-wrap: anywhere; }
+button.topbar-logout { padding: 4px 10px; font-size: 13px; }
+.page-tagline { margin: 0 0 12px; font-size: 13px; }
 .topbar-link { color: var(--text); font-size: 13px; text-decoration: none; font-weight: 600; }
 .topbar-link:hover { color: var(--accent); }
 .page { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
@@ -333,7 +338,6 @@ details.env-group > summary { font-size: 14px; }
 
 @media (max-width: 640px) {
   .topbar nav { display: contents; }
-  .topbar-note { flex: 1 1 100%; }
   .account-boxes { grid-template-columns: 1fr; }
   .steps { flex-wrap: wrap; gap: 8px 4px; }
   .step { flex: 1 0 calc(25% - 3px); min-width: 0; font-size: 11px; overflow-wrap: anywhere; word-break: keep-all; }
@@ -554,7 +558,15 @@ details.env-group > summary { font-size: 14px; }
 .me-id { min-width: 0; }
 .me-name { font-weight: 700; overflow-wrap: anywhere; }
 .me-email { overflow-wrap: anywhere; }
-.me-link { display: inline-flex; align-items: center; min-height: 40px; font-weight: 600; }
+/* 내 정보 메뉴 - 줄마다 누르면 그 화면으로 (터치 48px) */
+.me-menu { padding: 0; }
+.me-menu-item {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px;
+  padding: 8px 20px; color: var(--text); text-decoration: none; font-weight: 600; overflow-wrap: anywhere;
+}
+.me-menu-item + .me-menu-item { border-top: 1px solid var(--border); }
+.me-menu-item:hover { color: var(--accent); }
+.me-menu-arrow { color: var(--muted); flex: none; }
 .me-result p { overflow-wrap: anywhere; }
 .me-leftovers { list-style: none; margin: 8px 0; padding: 0; }
 .me-leftovers li { margin: 6px 0; min-width: 0; }

@@ -39,6 +39,8 @@ export default function DeployListPage() {
 
   return (
     <>
+      <p className="page-tagline muted">GitHub 주소 하나로 HTTPS 주소까지</p>
+
       <DeployForm />
 
       {deploys?.filter((deploy) => deploy.open_incident_id).map((deploy) => <ProblemBanner key={deploy.d_id} deploy={deploy} />)}

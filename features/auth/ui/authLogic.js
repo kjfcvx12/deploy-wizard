@@ -162,16 +162,41 @@ export function authNavLinkView({ config, status, path }) {
   return null
 }
 
-// 내 정보 화면이 무엇을 보일지 - ended(끝난 뒤 결과 화면)는 세션이 없어도 보이고, hold 는 로그아웃 중 이동을 기다린다
-export function meViewState({ config, configError, status, ended, hold }) {
+const DISPLAY_NAME_FALLBACK = '내 정보'
+
+// 상단 바에 보일 이름 - 이름, 없으면 이메일의 @ 앞부분, 그것도 없으면 '내 정보' (비어 있지 않게)
+export function userDisplayName(user) {
+  const name = typeof user?.name === 'string' ? user.name.trim() : ''
+  if (name) return name
+  const email = typeof user?.email === 'string' ? user.email.trim() : ''
+  const local = email.split('@')[0].trim()
+  return local || DISPLAY_NAME_FALLBACK
+}
+
+// 상단 바 오른쪽 끝 - 로그인했으면 이름(내 정보 링크)과 로그아웃, 로그인할 수 있으면 로그인 링크, 아니면 없음
+export function topbarUserView({ config, status, path, user }) {
+  const link = authNavLinkView({ config, status, path })
+  if (!link) return null
+  if (status === 'signed_in') return { kind: 'user', name: userDisplayName(user), to: link.to }
+  return { kind: 'login', label: link.label, to: link.to }
+}
+
+// 내 정보 화면들(/me, /me/tokens, /me/delete)이 무엇을 보일지 - ended(끝난 뒤 결과 화면)는 세션이 없어도 보이고, hold 는 로그아웃 중 이동을 기다린다
+export function meViewState({ config, configError, status, ended, hold, path = ME_PATH }) {
   if (ended) return { kind: 'ended' }
   if (hold) return { kind: 'hold' }
   if (configError) return { kind: 'error' }
   if (!config || status === 'unknown') return { kind: 'loading' }
   if (status === 'signed_in') return { kind: 'ready' }
   // 로그인할 수 없는 끄기 모드에서는 내 정보가 없으니 처음 화면으로
-  return { kind: 'redirect', to: config.auth_required || config.login_available ? loginPathFor(ME_PATH) : '/' }
+  return { kind: 'redirect', to: config.auth_required || config.login_available ? loginPathFor(path) : '/' }
 }
+
+// 상단 바 로그아웃이 서버에서 못 끝났을 때 /me 로 넘기는 주소 상태 - /me 가 로그아웃 실패 화면을 보인다
+export const LOGOUT_FAILED_STATE = Object.freeze({ logoutFailed: true })
+
+// 주소 상태가 로그아웃 실패 화면을 뜻하는지
+export const logoutFailedFromState = (state) => !!state && typeof state === 'object' && state.logoutFailed === true
 
 // 로그아웃한 뒤 갈 곳 - 로그인이 필요한 서버는 로그인 화면, 끈 모드는 처음 화면
 export function afterLogoutPath(config) {
@@ -205,6 +230,18 @@ export async function runMeLogout({ signOut, leave, showFailed, release }) {
   } finally {
     if (!left) release()
   }
+}
+
+// 어디서든 쓰는 로그아웃 (주입) - 붙들고(보호된 화면이 /login?next= 로 튕기지 않게) 로그아웃한 뒤, 떠나거나 실패 화면을 띄우고 나서야 붙들기를 푼다
+export async function runLogout({ hold, signOut, leave, showFailed, release }) {
+  hold()
+  await runMeLogout({
+    signOut,
+    // 떠난 뒤 같은 차례에 푼다 - 이동과 풀기가 한 번에 그려진다
+    leave: () => { leave(); release() },
+    showFailed,
+    release,
+  })
 }
 
 // 로그아웃 실패 화면의 [다시 로그아웃] (주입) - 다시 로그인한 상태면 하지 않고(그 로그인의 쿠키를 지우지 않게), 화면이 사라졌으면 이동하지 않는다. skipped | done | failed

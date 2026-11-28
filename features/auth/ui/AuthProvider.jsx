@@ -141,9 +141,12 @@ export function AuthProvider({ children }) {
     clearUserScopedStorage()
   }, [])
 
+  // 로그아웃 중 - 세션이 지워져도 보호된 화면이 /login?next=… 로 먼저 튕기지 않게 떠날 때까지 붙든다 (useLogout 이 켜고 끈다)
+  const [logoutHold, setLogoutHold] = useState(false)
+
   const value = useMemo(() => ({
-    config, configError, status, user, retryConfig: boot, signInWithCredential, signOut, forgetAfterDelete,
-  }), [config, configError, status, user, boot, signInWithCredential, signOut, forgetAfterDelete])
+    config, configError, status, user, retryConfig: boot, signInWithCredential, signOut, forgetAfterDelete, logoutHold, setLogoutHold,
+  }), [config, configError, status, user, boot, signInWithCredential, signOut, forgetAfterDelete, logoutHold])
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
