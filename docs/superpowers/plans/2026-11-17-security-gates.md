@@ -51,7 +51,7 @@
 **Interfaces:**
 - Produces: `docs/github-notes.md` — `docs/aws-notes.md` 형식(검증 출처·날짜, "API" 표, "확인됨 / 확인 안 됨" 표, "실제로 본 것" 빈 절, "함정"). 아래 사실마다 출처 URL(docs.github.com)과 확인한 문장 요약.
 
-- [ ] **Step 1:** docs.github.com 에서 아래 사실을 하나씩 확인해 표에 `확인됨`/`확인 안 됨`/`다름(실제 내용)`으로 적는다. 기억으로 채우지 않는다(WebFetch 로 읽은 쪽만).
+- [x] **Step 1:** docs.github.com 에서 아래 사실을 하나씩 확인해 표에 `확인됨`/`확인 안 됨`/`다름(실제 내용)`으로 적는다. 기억으로 채우지 않는다(WebFetch 로 읽은 쪽만).
   - G1 "Request user authorization (OAuth) during installation"을 켜면 설치 뒤 Setup URL 대신 **Callback URL** 로 돌아오고, 쿼리에 `code`·`installation_id`·`setup_action`이 온다. Setup URL 은 쓸 수 없게 되는가.
   - G2 설치 주소 `https://github.com/apps/<slug>/installations/new?state=<값>`의 `state`가 이 경우에도 콜백에 그대로 돌아오는가.
   - G3 코드 교환: `POST https://github.com/login/oauth/access_token`, 본문 `client_id`·`client_secret`·`code`(`redirect_uri` 필요 여부), `Accept: application/json` → `access_token`. 실패가 HTTP 200 + `error`(`bad_verification_code` 등)로 오는가. code 유효 시간과 1회용 여부.
@@ -61,8 +61,9 @@
   - G7 사용자 토큰 만료(expiring user tokens)가 켜져 있으면 응답에 `refresh_token`·`expires_in`이 더 오는 것 말고 다른가.
   - G8 Callback URL 이 여러 개 등록돼 있을 때 교환에 `redirect_uri`를 보내야 하는가.
   - G9 Client ID 형식·Client secret 만드는 화면 (P1·P2 안내용).
-- [ ] **Step 2: 멈춤 규칙.** G1·G3·G4 중 하나라도 `확인 안 됨`/`다름`이면 Task 2 로 가지 않고 controller 에 보고한다(소유자에게 묻는 것은 controller). G2 만 `다름`이면 대안 설계를 그대로 쓴다: 콜백이 `code` 없이 오면 서명된 새 state(`typ="gh_claim"`, `u`, `c`, `i`=installation_id, 15분)를 실어 `https://github.com/login/oauth/authorize?client_id=…&state=…`로 다시 보내고, 돌아온 `code`+`gh_claim` state 로 Task 3 의 확인을 한다(이때 authorize 주소의 인자도 G-표에 넣고 확인). G5 가 `확인 안 됨`이면 폐기 호출은 빼고(토큰은 그냥 버린다) `Ruling:`으로 남긴다. G6·G7·G8 은 확인한 대로 Task 3 분기를 맞춘다.
-- [ ] **Step 3:** 커밋 `docs: GitHub 사용자 인증 확인 메모`.
+- [x] **Step 2: 멈춤 규칙.** G1·G3·G4 중 하나라도 `확인 안 됨`/`다름`이면 Task 2 로 가지 않고 controller 에 보고한다(소유자에게 묻는 것은 controller). G2 만 `다름`이면 대안 설계를 그대로 쓴다: 콜백이 `code` 없이 오면 서명된 새 state(`typ="gh_claim"`, `u`, `c`, `i`=installation_id, 15분)를 실어 `https://github.com/login/oauth/authorize?client_id=…&state=…`로 다시 보내고, 돌아온 `code`+`gh_claim` state 로 Task 3 의 확인을 한다(이때 authorize 주소의 인자도 G-표에 넣고 확인). G5 가 `확인 안 됨`이면 폐기 호출은 빼고(토큰은 그냥 버린다) `Ruling:`으로 남긴다. G6·G7·G8 은 확인한 대로 Task 3 분기를 맞춘다.
+  - **Task 1 결과 (2026-11-28, `docs/github-notes.md`):** G1a·G1c·G3a-c·G3e·G4a·G4b·G5·G7·G8·G9a/c 확인됨. **G1b(콜백 쿼리의 `installation_id`·`setup_action`) 확인 안 됨, G2(`state` 돌아옴) 다름(현행 문서 미기재·GHES 3.2 문서는 "not returned"), G3d(오류 HTTP 상태)·G3f(code 1회용)·G4c(비관리자 구성원)·G4d·G6·G9b 확인 안 됨.** 멈춤 규칙에 따라 Task 2 로 가지 않고 controller 에 보고. 설계 영향은 노트의 "설계에 영향을 주는 것" 참고.
+- [x] **Step 3:** 커밋 (메시지는 `docs: 보안 게이트 Task 1 - GitHub 문서 확인 (G1-G9)`로 바꿔 커밋함).
 
 ### Task 2: 설정과 GitHub 사용자 인증 클라이언트
 
