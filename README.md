@@ -106,7 +106,7 @@ python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6
   5. 웹 `내 정보` → `개인 토큰 (MCP)`에서 토큰을 만들어 MCP 의 `WIZARD_API_TOKEN`에 넣는다 (끔 모드에서는 서버가 무시한다).
   6. (선택) 앱 개발 빌드로 로그인·푸시 다시 등록 확인 - 안드로이드 OAuth 클라이언트와 EAS 설정이 먼저 필요하다 (`app/README.md` "로그인").
   7. 남이 쓰기 전에는 반드시 정한다: GitHub 설치 소유 증명, AWS 계정 없는 배포의 서버 세션 대체 (`docs/milestones.md` "소유자가 할 일" 3·4). 소유자 혼자 쓰면 그대로 둬도 된다.
-  8. `assign-owner --yes`를 한 번 더(멱등) → `.env`에 `AUTH_ENABLED=true` → 서버 재시작 → 웹 새로고침이 `/login`으로 가지 않고 조용히 유지되는지, MCP 가 개인 토큰으로 동작하는지 확인. 되돌리기: `AUTH_ENABLED=false`로 재시작 (데이터 변화 없음, 화면은 자동으로 끔 모드로 돌아간다).
+  8. `assign-owner --yes`를 한 번 더(멱등) → `.env`에 `AUTH_ENABLED=true` → 서버 재시작 → 웹 새로고침이 `/login`으로 가지 않고 조용히 유지되는지, MCP 가 개인 토큰으로 동작하는지 확인. 두 탭 확인은 `localhost`나 https 로 연다 (`http://<LAN-IP>`에서는 탭 사이 잠금이 없어 동시 갱신이 둘 다 로그아웃시킬 수 있다). 되돌리기: `AUTH_ENABLED=false`로 재시작 (데이터 변화 없음, 열린 화면은 새로고침해야 끔 모드가 된다).
 - **작업 종료 전에**: 이 브랜치에서 다음 "작업 종료"를 하기 전에 위 이전(`encrypt --yes`)을 먼저 실행한다 — 안 하면 `session_end.py`가 연결 계정 쪽 서비스를 멈추지 못하고 경고와 함께 2로 끝난다.
 - **키 회전**: 새 키를 `SECRET_KEY`에, 예전 키를 `SECRET_KEYS_OLD`에 넣고 `rotate-keys --yes`. 되돌리는 명령은 없다 — 되돌리려면 `restore --from`과 예전 `.env` 키로. `status`로 못 읽는 값이 0건인지 본 뒤 `SECRET_KEYS_OLD`를 지운다.
 - ⚠️ **키 백업**: `SECRET_KEY`(와 `SECRET_KEYS_OLD`)·`BLIND_INDEX_KEY`를 잃으면 암호화된 값은 되살릴 수 없다. `.env`를 DB 백업과 따로, 안전한 곳에 함께 보관한다. 백업 파일에는 암호화 전 값이 그대로 있으니 이전을 확인한 뒤 안전한 곳에 두거나 지운다.
