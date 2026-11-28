@@ -120,18 +120,18 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | GET | `/api/deploys/{d_id}/health` | 공개 주소에 GET을 보내 본다 (AWS 권한 불필요) | 200 `Deploy_Health` |
 | GET | `/api/deploys/{d_id}/health-history?hours=24` | 서버가 1분마다 남긴 헬스체크 이력 - 최근 `hours`시간(1~168), 최신 1440건을 오래된 것부터 | 200 `Health_Check_Read[]` |
 | PATCH | `/api/deploys/{d_id}/settings` | 배포별 설정 변경 - 보낸 항목만 바뀐다 (아래 "Settings") | 200 `Deploy_Read` |
-| POST | `/api/deploys/{d_id}/redeploy` | 다시 배포. 서비스가 있으면 새 이미지로 갱신 | 200 `Deploy_Read` |
-| POST | `/api/deploys/{d_id}/env/continue` | 이어서 배포 - 환경변수 입력을 마친 `needs_input` 배포를 `deploying` 단계부터 다시 돌린다 (아래 "Env"). `needs_input`이 아니면 409 → `queued` | 200 `Deploy_Read` |
+| POST | `/api/deploys/{d_id}/redeploy` | 다시 배포. 서비스가 있으면 새 이미지로 갱신. 켬 모드에서 AWS 연결이 끊겼거나 서버 계정 허락이 없으면 409 (아래 "AWS 묶음 검사", 상태는 그대로) | 200 `Deploy_Read` |
+| POST | `/api/deploys/{d_id}/env/continue` | 이어서 배포 - 환경변수 입력을 마친 `needs_input` 배포를 `deploying` 단계부터 다시 돌린다 (아래 "Env"). `needs_input`이 아니면 409 → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/advice` | 배포 전 분석 - 레포를 읽기만 하고 사양 수준·필요한 것·확신도를 돌려준다. 배포 기록·AWS 호출 없음 (아래 "Advice") | 200 `Deploy_Advice` |
-| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → `stopped` | 200 `Deploy_Read` |
-| POST | `/api/deploys/{d_id}/start` | 다시 켜기 - 남겨 둔 이미지로 배포 단계만 다시. `stopped`만 가능(아니면 409) → `queued` | 200 `Deploy_Read` |
-| DELETE | `/api/deploys/{d_id}` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능) | 200 `{message, deleted[]}` |
+| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → `stopped`. 켬 모드에서 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (서버 계정 배포는 허락이 없어도 멈출 수 있다) | 200 `Deploy_Read` |
+| POST | `/api/deploys/{d_id}/start` | 다시 켜기 - 남겨 둔 이미지로 배포 단계만 다시. `stopped`만 가능(아니면 409) → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
+| DELETE | `/api/deploys/{d_id}` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능). 지울 AWS 리소스가 없으면 AWS 를 부르지 않고 `deleted`. 켬 모드에서 리소스가 남았는데 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (기록 그대로 - 그 AWS 계정 콘솔에서 직접 정리) | 200 `{message, deleted[]}` |
 
 | 상태 코드 | 언제 |
 |-----------|------|
-| 400 | 레포 주소·브랜치 형식이 틀림, 레포 조회 실패, 설정 변경 본문이 비어 있음 |
+| 400 | 레포 주소·브랜치 형식이 틀림, 레포 조회 실패, 설정 변경 본문이 비어 있음 / **켬 모드에서 `aws_account_id` 없이 만들려는데 서버 계정 허락이 없음** (`이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요`, 배포 행이 생기지 않는다) |
 | 404 | 없는 `d_id`, 이미 삭제된 배포, **남의 배포**(인증 켬) / 본문·쿼리의 `aws_account_id`·`github_installation_id`가 없거나 남의 것 (`해당 id의 AWS 계정이 없습니다` / `해당 id의 GitHub 설치가 없습니다`) |
-| 409 | 진행 중인 배포에 다시 배포·삭제 요청 |
+| 409 | 진행 중인 배포에 다시 배포·삭제 요청 / 켬 모드 AWS 묶음 검사 실패 (아래) |
 | 500 | AWS 삭제 실패 등 |
 | 501 | 시크릿 종류 환경변수에 값을 보냄 (저장 미지원 - 아래 "Env") |
 
@@ -144,13 +144,27 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 - `repo_url`: `https://github.com/소유자/레포` 형식만. 끝의 `/`와 `.git`은 허용.
 - `branch`: 생략하면 레포의 기본 브랜치.
 - `aws_account_id`(M6, 선택): 생략하면 개발 세션으로 배포(M1~M5 동작). `/api/accounts/aws`로 연결한 계정의 `a_id`.
-- 응답의 `aws_binding`(보안 관문 Task 4, 읽기 전용): 만들 때 `aws_account_id` 가 없으면 `server`, 있으면 `account`. 그 계정 연결을 떼도 `account` 로 남는다(`aws_account_id` 만 `null`) - 연결이 끊긴 배포와 처음부터 서버 계정인 배포를 구분한다. `null` 은 이 열이 생기기 전의 배포(연결 있으면 account, 없으면 server 로 읽는다). 켬 모드에서 이 값으로 서버 세션 사용을 막는 것은 Task 5 가 붙인다(지금은 판정 함수만 있다).
+- 응답의 `aws_binding`(보안 관문 Task 4, 읽기 전용): 만들 때 `aws_account_id` 가 없으면 `server`, 있으면 `account`. 그 계정 연결을 떼도 `account` 로 남는다(`aws_account_id` 만 `null`) - 연결이 끊긴 배포와 처음부터 서버 계정인 배포를 구분한다. `null` 은 이 열이 생기기 전의 배포(연결 있으면 account, 없으면 server 로 읽는다). 켬 모드에서는 이 값으로 서버 세션 사용을 막는다 (아래 "AWS 묶음 검사").
 - `github_installation_id`(M6, 선택): 넣으면 클론·브랜치 조회에 그 설치의 토큰을 쓴다 (private 레포 가능). 생략하면 지금까지처럼 public 클론.
 - 비용 확인용 옵션(모두 선택, 생략하면 지금까지처럼 기본 사양·증설 없음·계획 없음). 타입은 엄격하다 - 정수 칸에 글자·불리언·소수를 넣으면 422:
   - `cpu`·`memory`(문자열): `GET /api/pricing/options`의 사양 프리셋 조합이어야 한다. 둘 다 생략하거나 둘 다 보낸다 (한쪽만·프리셋이 아닌 조합은 400 `사양이 올바르지 않습니다 ...`).
   - `planned_hours`(숫자): 0보다 크고 8760 이하의 유한한 수 (아니면 400 `예정 사용 시간은 ...`).
   - `min_tasks`·`max_tasks`(정수)·`scale_metric`(`AVERAGE_CPU`|`AVERAGE_MEMORY`|`REQUEST_COUNT_PER_TARGET`)·`scale_target`(정수, CPU·메모리는 1~100, 요청 수는 1~100000): 자동 증설. 4개를 모두 보내거나 모두 생략한다. `1 ≤ min ≤ max ≤ MAX_TASKS_CAP`(기본 4). 위반하면 400 + 한국어 `detail`. 4개가 다 있을 때만 Express 서비스를 만들 때 `scalingTarget`으로 보낸다.
   - 이 값들은 서비스를 **처음 만들 때** 적용된다. 이미 떠 있는 서비스를 다시 배포(`redeploy`)할 때는 사양·증설을 바꾸지 않는다.
+
+### AWS 묶음 검사 (켬 모드, 보안 관문 Task 5)
+
+배포가 쓰는 AWS 세션은 만드는 곳마다 하나의 판정을 거친다 (`Aws_Account_Service.services_aws_account_session_for_deploy`). **끔 모드(`AUTH_ENABLED=false`)는 지금과 같다** - 연결이 없거나 끊겨도 서버 세션을 쓴다.
+
+| `aws_account_id` | `aws_binding` | 켬 모드 결과 |
+|---|---|---|
+| 있음 | 무엇이든 | 그 계정의 위임 세션 |
+| 없음 | `account` (연결이 끊김) | 항상 실패 - `MESSAGE_AWS_UNLINKED` (`이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요`). 멈춤·삭제·작업 종료여도 서버 세션으로 내리지 않는다 |
+| 없음 | `server` 또는 `null` | 서버 세션 - 사용자의 `server_aws_allowed` 가 참일 때만. 아니면 `MESSAGE_SERVER_AWS_DENIED`. **멈춤·삭제·작업 종료(요금을 줄이는 동작)는 허락이 없어도** 서버 세션으로 한다 (서버 계정에 떠 있는 것은 서버 계정에서만 내릴 수 있다). 주인 없는 행(`u_id` 없음)은 만들기·갱신이 거절되고 정리만 된다 |
+
+- 요청 시점: `POST /api/deploys` 는 400(위 표), `redeploy`·`start`·`env/continue` 는 **상태를 `queued` 로 바꾸기 전에** 검사해 409 (상태 그대로, 파이프라인 시작 없음), `stop`·`delete` 는 409 (끊긴 연결만).
+- 파이프라인(자동 재배포·다시 켜기·이어서 배포 포함)은 시작 직후(클론 전)에 같은 판정을 하고, 막히면 AWS 를 부르지 않고 `failed` + 위 한국어 문구(`error_msg`). 자동 복구(재시작·되돌리기)도 같아서 시도가 `failed`, 인시던트는 `needs_action`.
+- 연결이 끊긴 배포는 자동으로 지우지 않는다 - 남은 리소스는 그 AWS 계정의 콘솔에서 직접 정리하라고 안내만 한다. 서버는 끊긴 배포의 기록을 지우는 길도 열지 않는다 (소유자 결정 D4: 안내만).
 
 ### `Deploy_Read`
 
@@ -495,16 +509,17 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | POST | `/api/accounts/connections` | 빈 블록 생성 (`{label}`) | 201 `Connection_Read` |
 | POST | `/api/accounts/connections/{c_id}/aws` | 블록의 AWS 연결 시작 - 블록 이름으로 계정을 만들어 잇고 external_id 발급. 이미 있으면 409 | 201 `Aws_Account_Setup` |
 | PATCH | `/api/accounts/connections/{c_id}` | 블록에 이미 연결한 AWS 계정(`{aws_account_id}`)·GitHub 설치(`{github_installation_id}`)를 잇거나 뗀다(`null`). 보내지 않은 쪽은 그대로. 여러 블록이 같은 계정·설치를 가리킬 수 있다. 없는 id는 404 | 200 `Connection_Read` |
-| DELETE | `/api/accounts/connections/{c_id}` | 블록 삭제 - 그 블록의 AWS 계정 연결도 삭제(다른 블록이 같이 쓰는 계정은 남긴다), GitHub 설치는 남긴다 | 200 `dict` |
+| DELETE | `/api/accounts/connections/{c_id}` | 블록 삭제 - 그 블록의 AWS 계정 연결도 삭제(다른 블록이 같이 쓰는 계정은 남긴다), GitHub 설치는 남긴다. 켬 모드에서 그 계정에 리소스가 남은 배포가 있으면 `DELETE /aws/{a_id}` 와 같은 409 (블록도 남는다) | 200 `dict` |
 | POST | `/api/accounts/aws` | AWS 계정 연결 시작 - external_id 발급 (화면은 블록 경로를 쓴다) | 201 `Aws_Account_Setup` |
 | GET | `/api/accounts/aws` | 전 AWS 계정 조회 | 200 `Aws_Account_Read[]` |
+| GET | `/api/accounts/server-aws` | 이 사용자가 서버의 AWS 계정으로 연결 없이 배포해도 되는가 (`users.server_aws_allowed`). 끔 모드는 항상 `true`. 로그인(또는 개인 토큰) 필요 - 토큰 없으면 401. 새 배포 폼·MCP 가 "연결 없음" 선택지를 미리 막는 데 쓴다 | 200 `{"allowed": bool}` |
 | GET | `/api/accounts/aws/template` | CloudFormation 템플릿 다운로드 | 200 yaml 파일 |
 | GET | `/api/accounts/aws/{a_id}` | 특정 AWS 계정 조회 | 200 `Aws_Account_Read` |
 | PATCH | `/api/accounts/aws/{a_id}/role-arn` | 역할 ARN 등록 + 검증 (`sts:AssumeRole`) | 200 `Aws_Account_Read` |
 | POST | `/api/accounts/aws/{a_id}/reverify` | 저장된 role_arn 으로 다시 검증 | 200 `Aws_Account_Read` |
 | GET | `/api/accounts/aws/{a_id}/template-status` | 사용자 계정 스택의 템플릿 버전(위임 역할의 `template-version` 태그)과 최신 버전 비교. 역할 미등록·조회 실패 400 | 200 `Aws_Account_Template_Status` |
 | DELETE | `/api/accounts/aws/{a_id}/template-files` | 사용자 계정 S3(`cf-templates-*`)에 남은 `deploy_wizard_role.yaml`만 삭제. 역할 미등록 400, 역할에 권한 없음(옛 템플릿 스택) 403 | 200 `{message, deleted}` |
-| DELETE | `/api/accounts/aws/{a_id}` | 연결 삭제 (쓰던 배포는 연결만 해제) | 200 `dict` |
+| DELETE | `/api/accounts/aws/{a_id}` | 연결 삭제 (쓰던 배포는 연결만 해제, `aws_binding` 은 `account` 로 남는다). **켬 모드에서 그 계정을 쓰는 (`deleted` 가 아닌) 배포에 `service_arn` 또는 `repository_name` 이 남아 있으면 409** `이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요` (끊으면 우리가 그 리소스를 내릴 수 없어 요금이 계속 나간다 - 소유자 결정 D5). 끔 모드는 지금처럼 | 200 `dict` |
 | GET | `/api/accounts/github/install-url` | GitHub App 설치 화면 주소. 주소에 언제나 서명된 `state`(HS256 JWT, `typ="gh_state"`, `u`=현재 사용자(끔 모드 `null`), `c`=`?c_id=`(없으면 `null`), 15분)가 붙고, 콜백이 그 사용자에게 설치를 주고 그 블록에 잇는다. 서명 키는 `AUTH_JWT_KEY`, 없으면(끔 모드) `SECRET_KEY`에서 HMAC-SHA256(용도 이름 `deploy-wizard:github-install-state`)으로 파생한 키 — 새 환경변수 없이 동작. 둘 다 없으면 503. 남의 `c_id` 404. 운영자가 앱을 등록하지 않았으면(`GITHUB_APP_SLUG` 없음) 503. **켬 모드에서 `GITHUB_APP_CLIENT_ID`·`GITHUB_APP_CLIENT_SECRET` 가 없으면 503** `GitHub 연결 확인 설정이 없습니다. 서비스 운영자가 GitHub App 의 Client ID·Client secret 을 서버 .env 의 GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET 에 넣어야 합니다.` (끔 모드는 필요 없다) | 200 `{"url": str}` |
 | GET | `/api/accounts/github/callback` | GitHub 설치 콜백 = **Setup URL 레그** (공개, `installation_id`·`state`·`setup_action` 쿼리, `installation_id` 는 없어도 받아 `github_error` 로 돌린다). **끔 모드: 지금과 같다** - `state` 서명·만료·종류를 확인해 설치를 `u`에게 저장하고 `c`가 그 사용자 블록이면 잇는다(`claim_verified_at` 은 NULL, `code` 는 무시). **켬 모드: 저장하지 않는다.** `state`(`gh_state`) 확인 → `setup_action=request`(조직 관리자 승인 대기)면 `github_requested` → `installation_id` 없음 `github_error`, `GITHUB_APP_CLIENT_ID`·`SECRET` 없음 `github_unverified` → 이미 남의 설치면 `github_taken`(GitHub 를 부르기 전) → 아니면 `installation_id` 를 `u`·`c` 에 묶은 새 서명 `state`(HS256 JWT, `typ="gh_claim"`, `u`·`c`·`i`, 15분, `gh_state` 와 같은 키)를 만들어 **GitHub `https://github.com/login/oauth/authorize?client_id=…&state=…`(+설정에 `GITHUB_APP_OAUTH_REDIRECT_URI` 가 있으면 `redirect_uri`)로 리다이렉트**한다(이 레그는 GitHub 를 부르지 않는다). 아래는 끔 모드 기준 설명이다. 서명 불량·만료·옛 숫자 형식 `state` → 저장 없이 `/accounts?connected=github_error`. 이미 다른 사용자(또는 주인 없는 옛 설치)의 `installation_id`면 바꾸지 않고 `/accounts?connected=github_taken`(GitHub 조회 전). 같은 새 `installation_id`를 두 콜백이 동시에 처음 저장하려 해도 500 이 아니다 - 진 쪽은 유일 제약에 걸리면 되돌리고 다시 읽어, 같은 사용자면 `github`, 다른 사용자면 `github_taken`. `state` 없음은 끔 모드에서만 받는다(GitHub 쪽에서 설치를 바꾸고 돌아온 경우, 블록 없이 저장); 켬 모드는 `github_error` - 단 `setup_action=update`(GitHub 가 설치 변경 뒤 돌려보낸 요청)면 오류 없이 아무것도 저장하지 않고 `/accounts` 로 보낸다. GitHub 연결에는 `AUTH_ENABLED=false` 에서도 `SECRET_KEY` 또는 `AUTH_JWT_KEY` 가 필요하다(없으면 install-url 이 503). 우리 화면으로 가는 리다이렉트 주소에 `state`·`code`·토큰을 싣지 않는다 (GitHub authorize 로 가는 주소의 `gh_claim` `state` 만 예외) | 302 → `/accounts?connected=github` (끔 모드) / GitHub authorize (켬 모드) |
 | GET | `/api/accounts/github/oauth-callback` | **GitHub 사용자 인증 콜백 = OAuth Callback URL 레그** (공개, 쿼리 `code`·`state`; 쿼리의 `installation_id` 는 받지도 않는다). 켬 모드에서만 일한다 - **끔 모드는 아무것도 하지 않고** `github_error`, GitHub 호출 0번. 순서: `gh_claim` `state`(서명·만료·종류·`u`·`i` 정수) 확인, 아니면 `github_error`(호출 0번) → `u` 가 지금 active 사용자가 아니면(그 사이 탈퇴·삭제) `github_error`(호출 0번) → `code` 없음(사용자가 승인을 거절한 경우 포함)·Client ID/secret 없음 `github_unverified` → 이미 남의 설치(`i`)면 `github_taken`(GitHub 호출 0번) → `code` 를 사용자 토큰으로 교환(한 번만, 재시도 없음) → `GET /user/installations` 로 사용자가 접근할 수 있는 이 앱의 설치 목록(100개씩 최대 10쪽) → **`state` 의 `i` 가 목록에 있을 때만** 앱 설치 정보를 조회해 `i` 를 `u` 에게 저장(`github_installations.claim_verified_at`=지금)하고 `c` 가 그 사용자 블록이면 잇는다 → `github`. 교환 실패·목록 실패·목록에 없음 → 저장 없이 `github_unverified`(500 아님). 확인 뒤 앱 설치 조회·저장이 실패해도 JSON 500 이 아니라 `github_error`(저장 없음). 토큰은 메모리에서만 쓰고 교환에 성공했다면 어떤 결과든 `finally` 에서 `DELETE /applications/{client_id}/token` 으로 폐기한다(실패해도 무시). 같은 `gh_claim` `state` 는 15분 안에 새 `code` 와 함께 다시 쓸 수 있고 같은 사용자에게 같은 행을 다시 확인하는 것이라 해가 없다. **한계**: 목록에 있다는 것은 "이 사용자에게 그 설치의 접근 권한이 있다"이지 "설치한 사람"의 증명이 아니다(`docs/github-notes.md` G4c). 서명 `state` 가 `installation_id` 를 이 사용자(`u`)에게 묶어 두는 것이 추가 장치다. 또 OAuth 콜백은 브라우저 리다이렉트라 로그인 토큰이 없고 서명 `state` 는 가진 사람이 쓰는 토큰이다 - 공격자가 자기 `state` 로 만든 authorize 주소를 피해자가 열기만 해도 피해자가 접근할 수 있는 설치가 공격자에게 묶일 수 있다 - 우리는 토큰만 폐기하고 사용자의 앱 승인은 그대로 두므로 이미 앱을 승인한 적 있는 피해자는 GitHub 가 승인 화면 없이 바로 돌려보낼 수 있다(이 동작은 `docs/github-notes.md` G11 에서 확인 안 됨, P4 에서 확인). 대상은 우리 서비스에서 아직 아무도 연결하지 않은 설치뿐이고(이미 연결된 것은 `github_taken`) 한 번의 `state` 는 15분 안에서만 통한다. 완화인 브라우저 쿠키 nonce 는 아직 넣지 않았다 - 소유자 결정 D7, 소유자 외 사용자에게 열기 전에 정한다. GitHub 의 거절 쿼리(G10c)·`setup_action` 값(G6)·Setup URL 의 `state` 반환(G2) 은 `docs/github-notes.md` 에서 확인 안 됨 - 모두 `github_unverified`/`github_error` 로 닫힌다 | 302 → `/accounts?connected=github` / `github_unverified` / `github_taken` / `github_error` |
