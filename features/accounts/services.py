@@ -73,6 +73,13 @@ MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니�
 MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
 MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요"
 
+# 역할 등록 관문 (최종 수정 I2) - 켬 모드에서만. 서버 자격증명으로 assume 되는 역할이 사용자 배포에 쓰이면 서버 계정 허락 플래그를 우회한다
+MESSAGE_ROLE_NO_EXTERNAL_ID="이 역할은 ExternalId 를 요구하지 않아 연결할 수 없습니다. 역할의 신뢰 정책(Trust policy)이 sts:ExternalId 조건으로 화면이 보여준 ExternalId 를 요구해야 합니다. 배포 마법사 템플릿으로 만든 역할을 쓰세요"
+MESSAGE_ROLE_SERVER_ACCOUNT="이 역할은 서버 자신의 AWS 계정에 있어 연결할 수 없습니다. 본인의 AWS 계정에 템플릿으로 만든 역할을 쓰세요"
+MESSAGE_ROLE_SERVER_UNKNOWN="서버 AWS 계정을 확인하지 못해 역할을 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
+MESSAGE_ROLE_PROBE_FAILED="역할이 ExternalId 를 요구하는지 확인하지 못해 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
+ROLE_ASSUME_DENIED_CODES=("AccessDenied", "AccessDeniedException")
+
 
 # 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
 class Aws_Binding_Error(ValueError):
@@ -267,7 +274,38 @@ class Aws_Account_Service:
         return f"{prefix}/{CFN_EXECUTION_ROLE_NAME}", f"{prefix}/{CFN_INFRASTRUCTURE_ROLE_NAME}"
 
 
+    # 역할 등록 관문 (켬 모드만) - 반환: (거절 문구, 확정 거절인가). 통과면 (None, False)
+    # (a) 서버 자신의 계정 id 와 같으면 허락 플래그가 있는 사용자만 (b) 틀린 ExternalId 로 한 번 더 assume - 되면 역할이 ExternalId 를 안 본다는 뜻이라 거절. AccessDenied 만 "안 보인다"의 증거다
+    # 확인 자체가 안 되면(서버 계정 조회 실패, AccessDenied 아닌 오류) 확정 거절이 아니라 닫힌 실패 - 호출자가 상태를 바꾸지 않는다
+    @staticmethod
+    async def services_aws_account_role_gate(db:AsyncSession, u_id:int|None, role_arn:str, verified_account_id:str) -> tuple[str|None, bool]:
+        if not settings.auth_enabled:
+            return None, False
+
+        try:
+            server_account_id=await asyncio.to_thread(lambda: get_account_id(get_aws_session()))
+        except Exception:
+            return MESSAGE_ROLE_SERVER_UNKNOWN, False
+
+        if verified_account_id == server_account_id and not await Aws_Account_Service.services_aws_account_server_allowed(db, u_id):
+            return MESSAGE_ROLE_SERVER_ACCOUNT, True
+
+        try:
+            await asyncio.to_thread(get_assumed_session, role_arn, py_secrets.token_urlsafe(24))
+
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
+                return None, False
+            return MESSAGE_ROLE_PROBE_FAILED, False
+
+        except Exception:
+            return MESSAGE_ROLE_PROBE_FAILED, False
+
+        return MESSAGE_ROLE_NO_EXTERNAL_ID, True
+
+
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
+    # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified - 확정 거절이면 invalid 로 두고 역할·계정 id 를 비운다(배포가 이 연결을 못 쓰게)
     @staticmethod
     async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
         try:
@@ -277,6 +315,21 @@ class Aws_Account_Service:
             try:
                 session=await asyncio.to_thread(get_assumed_session, role_arn, external_id)
                 verified_account_id=await asyncio.to_thread(get_account_id, session)
+
+                message, rejected=await Aws_Account_Service.services_aws_account_role_gate(db, account.u_id, role_arn, verified_account_id)
+
+                if message and not rejected:
+                    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=message)
+
+                if message:
+                    await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
+                        "role_arn": None,
+                        "aws_account_id": None,
+                        "status": "invalid",
+                        "last_error": message,
+                    })
+                    await db.commit()
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
 
                 updated=await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
                     "role_arn": role_arn,
