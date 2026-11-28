@@ -1,4 +1,4 @@
-import { AppState, StyleSheet } from 'react-native'
+import { Alert, AppState, StyleSheet } from 'react-native'
 import { render, screen, fireEvent, act } from '@testing-library/react-native'
 import { deployApi, notificationApi } from '../api'
 import DeployList from '../../app/index'
@@ -24,7 +24,7 @@ jest.mock('expo-router', () => {
 })
 jest.mock('../api', () => ({ deployApi: { getAll: jest.fn() }, notificationApi: { getUnreadCount: jest.fn() } }))
 // 로그인 상태 - 칩 줄의 내 정보·로그인 (기본은 로그인을 쓰지 않는 서버)
-const mockAuth = { status: 'signed_out', config: { login_available: false } }
+const mockAuth = { status: 'signed_out', user: null, config: { login_available: false } }
 jest.mock('../auth/AuthProvider', () => ({ useAuth: () => mockAuth }))
 
 const deploys = [
@@ -37,6 +37,7 @@ beforeEach(() => {
   jest.useFakeTimers()
   mockPush.mockClear()
   mockAuth.status = 'signed_out'
+  mockAuth.user = null
   mockAuth.config = { login_available: false }
   mockHeader.show = false
   mockFocus.effect = null
@@ -170,17 +171,56 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     expect(mockPush).toHaveBeenCalledWith('/notification-settings')
   })
 
-  test('로그인한 상태면 칩 줄에 내 정보가 있고 누르면 내 정보 화면으로 간다 (로그인 칩은 없다)', async () => {
+  test('로그인한 상태면 이름 줄(이름 + 로그아웃)이 있고 이름을 누르면 내 정보 화면으로 간다 (내 정보·로그인 칩은 없다)', async () => {
     mockAuth.status = 'signed_in'
     mockAuth.config = { login_available: true }
+    mockAuth.user = { u_id: 1, name: '김마법', email: 'me@example.com' }
     deployApi.getAll.mockResolvedValue(deploys)
     await render(<DeployList />)
     await screen.findByText('acme/api')
     expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
-    const chip = screen.getByRole('button', { name: '내 정보' })
-    expect(StyleSheet.flatten(chip.props.style).minHeight).toBeGreaterThanOrEqual(44)
-    await fireEvent.press(chip)
+    expect(screen.queryByRole('button', { name: '내 정보' })).toBeNull()
+    expect(screen.getByRole('button', { name: '로그아웃' })).toBeTruthy()
+    const name = screen.getByRole('button', { name: '김마법' })
+    expect(StyleSheet.flatten(name.props.style).minHeight).toBeGreaterThanOrEqual(44)
+    expect(StyleSheet.flatten(screen.getByRole('button', { name: '로그아웃' }).props.style).minHeight).toBeGreaterThanOrEqual(44)
+    await fireEvent.press(name)
     expect(mockPush).toHaveBeenCalledWith('/me')
+  })
+
+  test('이름이 없으면 이메일의 @ 앞, 그것도 없으면 내 정보가 이름 자리에 보인다', async () => {
+    mockAuth.status = 'signed_in'
+    deployApi.getAll.mockResolvedValue(deploys)
+    mockAuth.user = { u_id: 1, name: null, email: 'only.mail@example.com' }
+    const view = await render(<DeployList />)
+    await screen.findByText('acme/api')
+    expect(screen.getByRole('button', { name: 'only.mail' })).toBeTruthy()
+    mockAuth.user = { u_id: 1, name: null, email: null }
+    await view.rerender(<DeployList />)
+    expect(screen.getByRole('button', { name: '내 정보' })).toBeTruthy()
+  })
+
+  test('긴 이름도 줄을 바꿔 다 보인다 (줄 수를 자르지 않는다)', async () => {
+    mockAuth.status = 'signed_in'
+    const longName = '가나다라마바사아자차카타파하'.repeat(6)
+    mockAuth.user = { u_id: 1, name: longName, email: 'me@example.com' }
+    deployApi.getAll.mockResolvedValue(deploys)
+    await render(<DeployList />)
+    await screen.findByText('acme/api')
+    expect(screen.getByText(longName).props.numberOfLines).toBeUndefined()
+  })
+
+  test('로그아웃을 누르면 확인 창이 뜬다 (취소가 먼저)', async () => {
+    mockAuth.status = 'signed_in'
+    mockAuth.user = { u_id: 1, name: '김마법', email: 'me@example.com' }
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    deployApi.getAll.mockResolvedValue(deploys)
+    await render(<DeployList />)
+    await screen.findByText('acme/api')
+    await fireEvent.press(screen.getByRole('button', { name: '로그아웃' }))
+    const [, message, buttons] = Alert.alert.mock.calls[0]
+    expect(message).toContain('로그아웃할까요?')
+    expect(buttons[0].text).toBe('취소')
   })
 
   test('로그인하지 않았고 서버가 로그인을 열어 두었으면 로그인 칩이 있고 누르면 로그인 화면으로 간다', async () => {
