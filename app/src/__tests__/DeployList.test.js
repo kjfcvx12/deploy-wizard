@@ -406,6 +406,23 @@ describe('배포 목록 화면 - 알림 종 버튼과 안 읽은 수 배지', ()
     expect(await screen.findByText('99+')).toBeTruthy()
   })
 
+  test('알림 아이콘은 이모지가 아니라 그린 단색 종이고, 글자색(테마)을 따른다', async () => {
+    deployApi.getAll.mockResolvedValue(deploys)
+    await render(<DeployList />)
+    await screen.findByText('acme/api')
+    expect(screen.queryByText('🔔')).toBeNull()
+    // 접근성에서 숨긴 요소라 숨은 요소도 찾게 한다
+    const icon = screen.getByTestId('bell-icon', { includeHiddenElements: true })
+    expect(icon).toBeTruthy()
+    // 접근성 트리에서는 버튼 라벨만 읽히게 아이콘 자체는 숨긴다
+    expect(icon.props.importantForAccessibility).toBe('no-hide-descendants')
+    // 종 윗부분(둥근 모서리 + 글자색 테두리)이 화면 요소로 그려진다
+    const parts = [].concat(icon.props.children).map((child) => StyleSheet.flatten(child.props.style))
+    const dome = parts.find((style) => style.borderTopLeftRadius === 7)
+    expect(dome).toBeTruthy()
+    expect(typeof dome.borderColor).toBe('string')
+  })
+
   test('0 이면 배지가 없고 라벨은 알림', async () => {
     deployApi.getAll.mockResolvedValue(deploys)
     await render(<DeployList />)
