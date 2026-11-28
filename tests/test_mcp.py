@@ -1334,6 +1334,35 @@ async def test_mcp_deploy_server_aws_check_401_shows_token_message():
     assert len(store.tokens) == 0
 
 
+# 허락 확인이 5xx 이거나 연결 오류여도 허락으로 넘기지 않고 막는다 (404 만 옛 서버로 본다) - 토큰 0, /api/deploys 요청 0
+@pytest.mark.asyncio
+@pytest.mark.parametrize("kind", ["status_500", "connect_error"])
+async def test_mcp_deploy_server_aws_check_errors_block(kind):
+    posts:list[str]=[]
+
+    def handler(request:httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts.append(request.url.path)
+        if request.url.path == "/api/deploys" and request.method == "GET":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/accounts/server-aws":
+            if kind == "connect_error":
+                raise httpx.ConnectError("refused", request=request)
+            return httpx.Response(500, json={"detail":"서버 오류"})
+        return httpx.Response(404, json={"detail":"없음"})
+
+    client=make_client(handler)
+    store=Confirm_Store(300)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO)
+    finally:
+        await client.aclose()
+    assert "연결 블록 없이 배포할 수 없습니다" not in exc_info.value.message
+    assert len(store.tokens) == 0
+    assert posts == []
+
+
 # 연결이 끊긴 배포의 다시 켜기·다시 배포 409 는 REST detail 그대로 보이고 토큰 문자열은 없다
 @pytest.mark.asyncio
 @pytest.mark.parametrize("name, call", [
