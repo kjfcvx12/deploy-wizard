@@ -1,4 +1,4 @@
-import { Link, Navigate } from 'react-router-dom'
+import { Navigate } from 'react-router-dom'
 
 import { useAuth } from './AuthProvider.jsx'
 import { meViewState } from './authLogic.js'
@@ -24,9 +24,4 @@ export default function MeGuard({ path, ended = false, children }) {
   }
 
   return children
-}
-
-// 내 정보 하위 화면 맨 위의 되돌아가기 링크
-export function MeBackLink() {
-  return <p className="small back-link"><Link to="/me">← 내 정보</Link></p>
 }

@@ -110,22 +110,15 @@ describe('알림 설정 - 처음 값', () => {
     expect(notificationApi.patchSettings).not.toHaveBeenCalled()
   })
 
-  test('불러오기 실패: 서버 메시지와 [다시 시도] [돌아가기], 다시 시도하면 화면이 나온다', async () => {
+  test('불러오기 실패: 서버 메시지와 [다시 시도]만 있고 (화면 안의 돌아가기 버튼은 없다 - 되돌아가기는 헤더가 맡는다), 다시 시도하면 화면이 나온다', async () => {
     notificationApi.getSettings.mockRejectedValueOnce(new Error('서버에 연결할 수 없습니다'))
     await render(<NotificationSettings />)
     expect(await screen.findByText('서버에 연결할 수 없습니다')).toBeTruthy()
-    await fireEvent.press(screen.getByRole('button', { name: '돌아가기' }))
-    expect(mockBack).toHaveBeenCalledTimes(1)
+    expect(screen.queryByRole('button', { name: '돌아가기' })).toBeNull()
     await fireEvent.press(screen.getByRole('button', { name: '다시 시도' }))
     expect(await screen.findByRole('switch', { name: '메일 받기' })).toBeTruthy()
-  })
-
-  test('돌아갈 화면이 없으면 목록으로', async () => {
-    mockCanGoBack = false
-    notificationApi.getSettings.mockRejectedValueOnce(new Error('x'))
-    await render(<NotificationSettings />)
-    await fireEvent.press(await screen.findByRole('button', { name: '돌아가기' }))
-    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockBack).not.toHaveBeenCalled()
+    expect(mockReplace).not.toHaveBeenCalled()
   })
 
   test('가려진 사이에 닫히면 늦게 온 응답을 버린다', async () => {

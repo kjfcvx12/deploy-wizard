@@ -1,18 +1,19 @@
-import { Alert, Platform } from 'react-native'
+import { Platform, StyleSheet } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as SecureStore from 'expo-secure-store'
 import * as Notifications from 'expo-notifications'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
+import { render, screen, fireEvent, waitFor } from '@testing-library/react-native'
 import { authApi, deviceApi } from '../api'
-import { googleSignOut } from '../auth/google'
-import { getSessionStatus, resetSessionForTest, setSession } from '../auth/session'
+import { resetSessionForTest, setSession } from '../auth/session'
 import { installRefresher } from '../auth/AuthProvider'
 import RootLayout from '../../app/_layout'
 
-// 지금 경로의 세그먼트 - Stack 자리에 내 정보 화면을 그린다
+// 지금 경로의 세그먼트·주소 인자 - Stack 자리에 내 정보 화면을 그린다
 let mockSegments = ['me']
+let mockParams = {}
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+const mockSetParams = jest.fn()
 const mockCanDismiss = jest.fn()
 const mockDismissAll = jest.fn()
 const mockSegmentListeners = new Set()
@@ -28,7 +29,8 @@ jest.mock('expo-router', () => {
     DefaultTheme: { colors: {} },
     ThemeProvider: ({ children }) => children,
     Stack,
-    useRouter: () => ({ push: mockPush, replace: mockReplace, canDismiss: mockCanDismiss, dismissAll: mockDismissAll }),
+    useRouter: () => ({ push: mockPush, replace: mockReplace, setParams: mockSetParams, canDismiss: mockCanDismiss, dismissAll: mockDismissAll }),
+    useLocalSearchParams: () => mockParams,
     useSegments: () => require('react').useSyncExternalStore(
       (fn) => { mockSegmentListeners.add(fn); return () => mockSegmentListeners.delete(fn) },
       () => mockSegments,
@@ -51,19 +53,10 @@ const ON = { auth_required: true, login_available: true, platforms: ['web', 'and
 const OFF = { ...ON, auth_required: false }
 const USER = { u_id: 1, email: 'me@example.com', name: '김마법', picture_url: 'https://lh3.example.com/photo.png' }
 const TOKEN = { access_token: 'acc_SECRET_1', refresh_token: 'dwr_SECRET_1', token_type: 'bearer', expires_in: 900, user: USER }
-const LOGOUT_TEXT = '로그아웃할까요? 이 기기의 푸시 알림 등록도 해제됩니다.'
 const LOGOUT_FAILED = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
+const MCP_NOTE = 'MCP 개인 토큰은 웹의 내 정보에서 만듭니다.'
 const httpError = (status, message) => Object.assign(new Error(message), { status })
-const deferred = () => {
-  let resolve, reject
-  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
-  return { promise, resolve, reject }
-}
 
-// 호출 순서를 적는다 (목의 호출 순서 기록)
-let order
-// Google 로그아웃을 부른 순간의 저장소 상태
-let atGoogle
 let consoleSpies
 beforeEach(async () => {
   resetSessionForTest()
@@ -72,26 +65,16 @@ beforeEach(async () => {
   await AsyncStorage.clear()
   jest.replaceProperty(Platform, 'OS', 'android')
   mockSegments = ['me']
+  mockParams = {}
   mockReplace.mockReset()
   mockPush.mockReset()
+  mockSetParams.mockReset()
   mockCanDismiss.mockReset().mockReturnValue(false)
   mockDismissAll.mockReset()
-  order = []
   authApi.getConfig.mockReset().mockResolvedValue(ON)
   authApi.refresh.mockReset().mockRejectedValue(httpError(401, '다시 로그인해 주세요'))
-  authApi.logout.mockReset().mockImplementation(async () => { order.push('logout'); return { message: 'ok' } })
-  deviceApi.remove.mockReset().mockImplementation(async () => { order.push('unregister'); return null })
-  atGoogle = null
-  googleSignOut.mockReset().mockImplementation(async () => {
-    // 이 시점의 저장소 상태를 적어 둔다 (여기서 던지면 로그아웃이 삼키므로 테스트가 나중에 확인한다)
-    order.push('google')
-    atGoogle = {
-      secure: SecureStore.__items().has('dw-refresh'),
-      picked: await AsyncStorage.getItem('dw-picked-block'),
-      device: await AsyncStorage.getItem('dw-push-device'),
-    }
-  })
-  SecureStore.deleteItemAsync.mockImplementation(async (key) => { order.push('secure-clear'); SecureStore.__items().delete(key) })
+  authApi.logout.mockReset().mockResolvedValue({ message: 'ok' })
+  deviceApi.remove.mockReset().mockResolvedValue(null)
   Notifications.addNotificationResponseReceivedListener.mockReset().mockImplementation(() => ({ remove: jest.fn() }))
   Notifications.getLastNotificationResponse.mockReset().mockReturnValue(null)
   consoleSpies = ['log', 'info', 'warn', 'error', 'debug'].map((k) => jest.spyOn(console, k))
@@ -103,13 +86,10 @@ afterEach(() => {
   expect(noisy).toEqual([])
 })
 
-// 로그인한 상태로 시작한다 - 보안 저장소에 리프레시, 기기 번호·고른 블록을 저장해 둔다
+// 로그인한 상태로 시작한다
 async function signedInStart(config = ON, user = USER) {
   authApi.getConfig.mockResolvedValue(config)
   await setSession({ ...TOKEN, user })
-  await AsyncStorage.setItem('dw-push-device', '5')
-  await AsyncStorage.setItem('dw-picked-block', '3')
-  await AsyncStorage.setItem('dw-push-card-dismissed', '1')
   await render(<RootLayout />)
 }
 
@@ -127,16 +107,12 @@ function findHost(node, test) {
   return findHost(node.children, test)
 }
 
-// 확인 창의 버튼을 누른다
-const alertButtons = () => Alert.alert.mock.calls[0][2]
-const pressAlert = async (text) => act(async () => { alertButtons().find((b) => b.text === text).onPress?.() })
-
-describe('내 정보 화면', () => {
-  test('이름·이메일과 https 사진(장식)을 보인다, 알림 설정·MCP 안내·로그아웃·계정 삭제가 있다', async () => {
+describe('내 정보 화면 - 짧은 메뉴', () => {
+  test('프로필(https 사진은 장식·이름·이메일)과 메뉴 두 줄, MCP 안내가 있고 로그아웃 버튼은 없다', async () => {
     await signedInStart()
     expect(await screen.findByText('김마법')).toBeTruthy()
     expect(screen.getByText('me@example.com')).toBeTruthy()
-    expect(screen.getByText('MCP 개인 토큰은 웹의 내 정보에서 만듭니다.')).toBeTruthy()
+    expect(screen.getByText(MCP_NOTE)).toBeTruthy()
     const json = JSON.stringify(screen.toJSON())
     expect(json).toContain('https://lh3.example.com/photo.png')
     // 사진은 장식 - 접근성 라벨이 없다
@@ -145,9 +121,20 @@ describe('내 정보 화면', () => {
     expect(photo.props.accessibilityLabel).toBeUndefined()
     expect(photo.props.alt).toBeUndefined()
     expect(photo.props.accessible).toBe(false)
-    expect(screen.getByRole('button', { name: '로그아웃' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '알림 설정' })).toBeTruthy()
     expect(screen.getByRole('button', { name: '계정 삭제' })).toBeTruthy()
+    // 로그아웃은 목록 화면의 이름 줄로 옮겼다
+    expect(screen.queryByRole('button', { name: /로그아웃/ })).toBeNull()
     for (const secret of ['SECRET', 'dwr_']) expect(json).not.toContain(secret)
+  })
+
+  test('메뉴 줄은 44pt 이상이고, 우리 화면 안에는 되돌아가기 버튼이 없다', async () => {
+    await signedInStart()
+    await screen.findByText('김마법')
+    for (const name of ['알림 설정', '계정 삭제']) {
+      expect(StyleSheet.flatten(screen.getByRole('button', { name }).props.style).minHeight).toBeGreaterThanOrEqual(44)
+    }
+    expect(screen.queryByText(/돌아가기|← |‹ 내 정보/)).toBeNull()
   })
 
   test('이름이 없으면 이메일만, https 가 아닌 사진 주소는 그리지 않는다', async () => {
@@ -155,6 +142,15 @@ describe('내 정보 화면', () => {
     expect(await screen.findByText('me@example.com')).toBeTruthy()
     expect(screen.queryByText('김마법')).toBeNull()
     expect(JSON.stringify(screen.toJSON())).not.toContain('insecure.example.com')
+  })
+
+  test('아주 긴 이름·이메일도 줄을 바꿔 다 보인다 (줄 수를 자르지 않는다)', async () => {
+    const longName = '가나다라마바사아자차카타파하'.repeat(6)
+    const longEmail = `${'a'.repeat(60)}@${'b'.repeat(40)}.example.com`
+    await signedInStart(ON, { u_id: 1, email: longEmail, name: longName, picture_url: null })
+    const name = await screen.findByText(longName)
+    const email = screen.getByText(longEmail)
+    for (const node of [name, email]) expect(node.props.numberOfLines).toBeUndefined()
   })
 
   test('알림 설정 → /notification-settings, 계정 삭제 → /delete-account', async () => {
@@ -165,158 +161,58 @@ describe('내 정보 화면', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/delete-account')
   })
 
-  test('로그아웃: 확인 창은 취소가 먼저이고 취소하면 아무것도 하지 않는다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+  test('로그인한 상태에서 열면 로그아웃 실패 인자가 있어도 메뉴를 보이고 인자는 지운다', async () => {
+    mockParams = { logout: 'failed' }
     await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    const [title, message, buttons] = Alert.alert.mock.calls[0]
-    expect(`${title} ${message}`).toContain(LOGOUT_TEXT)
-    expect(buttons[0].text).toBe('취소')
-    expect(buttons[0].style).toBe('cancel')
-    await pressAlert('취소')
-    expect(deviceApi.remove).not.toHaveBeenCalled()
-    expect(authApi.logout).not.toHaveBeenCalled()
-    expect(getSessionStatus()).toBe('signed_in')
-    expect(mockReplace).not.toHaveBeenCalled()
-  })
-
-  test('로그아웃 확인 뒤 순서: 기기 해제 → 서버 로그아웃 → 보안 저장소 비움 → 저장값 지움 → Google, 그리고 로그인 화면으로 한 번', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(order).toContain('google'))
-    expect(order).toEqual(['unregister', 'logout', 'secure-clear', 'google'])
-    // Google 을 부를 때는 보안 저장소의 리프레시·고른 블록·기기 번호가 이미 없다
-    expect(atGoogle).toEqual({ secure: false, picked: null, device: null })
-    expect(getSessionStatus()).toBe('signed_out')
-    // 기기 단위인 알림 안내 카드 닫음은 남는다
-    expect(await AsyncStorage.getItem('dw-push-card-dismissed')).toBe('1')
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'))
-    expect(mockReplace).toHaveBeenCalledTimes(1)
-  })
-
-  test('기기 해제가 연결 실패로 끝나면 기기 번호를 남긴다 (다음 로그인이 이 기기를 새 사용자로 옮기게)', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    deviceApi.remove.mockImplementation(async () => { order.push('unregister'); throw httpError(0, '서버에 연결할 수 없습니다') })
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(order).toContain('google'))
-    expect(atGoogle.device).toBe('5')
-    expect(getSessionStatus()).toBe('signed_out')
-    // 고른 블록은 그대로 지운다
-    expect(atGoogle.picked).toBeNull()
-  })
-
-  test('서버 로그아웃이 실패해도 나머지는 하고, 이 기기는 로그아웃되며 안내를 보인다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    authApi.logout.mockImplementation(async () => { order.push('logout'); throw httpError(503, '일시적으로 사용할 수 없습니다') })
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    expect(await screen.findByText(LOGOUT_FAILED)).toBeTruthy()
-    expect(order).toEqual(['unregister', 'logout', 'secure-clear', 'google'])
-    expect(getSessionStatus()).toBe('signed_out')
-    // 안내가 보이는 동안 로그인 화면으로 튕겨 나가지 않는다
-    expect(mockReplace).not.toHaveBeenCalled()
-    await fireEvent.press(screen.getByRole('button', { name: '로그인 화면으로' }))
-    expect(mockReplace).toHaveBeenCalledTimes(1)
-    expect(mockReplace).toHaveBeenCalledWith('/login')
-  })
-
-  test('로그아웃하는 동안 버튼이 비활성이고 두 번 눌러도 한 번만 한다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    const pending = deferred()
-    deviceApi.remove.mockImplementation(() => pending.promise)
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    const busy = await screen.findByRole('button', { name: '로그아웃하는 중…' })
-    expect(busy.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }))
-    // 이미 열려 있던 확인 창의 버튼을 한 번 더 눌러도 새 로그아웃은 없다
-    await act(async () => { alertButtons().find((b) => b.text === '로그아웃').onPress() })
-    await act(async () => { pending.resolve(null) })
-    await waitFor(() => expect(order).toContain('google'))
-    expect(authApi.logout).toHaveBeenCalledTimes(1)
-    expect(deviceApi.remove).toHaveBeenCalledTimes(1)
-  })
-
-  test('로그아웃하는 동안 알림 설정 버튼도 비활성이다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    const pending = deferred()
-    deviceApi.remove.mockImplementation(() => pending.promise)
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await screen.findByRole('button', { name: '로그아웃하는 중…' })
-    const settings = screen.getByRole('button', { name: '알림 설정' })
-    expect(settings.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }))
-    await act(async () => { pending.resolve(null) })
-    await waitFor(() => expect(order).toContain('google'))
-  })
-
-  test('로그아웃 뒤 화면 이동이 던지면 붙들어 둔 것을 풀어 경로 보호가 로그인 화면으로 보낸다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    // 처음 한 번(로그아웃 뒤 이동)만 던지고, 경로 보호의 이동은 받는다
-    mockReplace.mockImplementationOnce(() => { throw new Error('아직 이동할 수 없음') })
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2))
-    expect(mockReplace).toHaveBeenNthCalledWith(1, '/login')
-    expect(mockReplace).toHaveBeenNthCalledWith(2, '/login')
-    expect(getSessionStatus()).toBe('signed_out')
-  })
-
-  test('로그아웃 뒤 이동은 쌓인 화면을 먼저 걷는다 (끔 모드에서 목록이 둘이 되지 않게)', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    mockCanDismiss.mockReturnValue(true)
-    await signedInStart(OFF)
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
-    expect(mockDismissAll).toHaveBeenCalled()
-    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
-  })
-
-  test('로그아웃 실패 안내의 이동 버튼도 쌓인 화면을 먼저 걷는다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    authApi.logout.mockImplementation(async () => { throw httpError(503, '일시적으로 사용할 수 없습니다') })
-    mockCanDismiss.mockReturnValue(true)
-    await signedInStart()
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await fireEvent.press(await screen.findByRole('button', { name: '로그인 화면으로' }))
-    expect(mockReplace).toHaveBeenCalledWith('/login')
-    expect(mockDismissAll).toHaveBeenCalledTimes(1)
-    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
-  })
-
-  test('끔 모드: 로그아웃 뒤 화면 이동이 던지면 진행 표시도 풀려 처음 화면으로 간다 (비활성 버튼에 갇히지 않는다)', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    mockReplace.mockImplementationOnce(() => { throw new Error('아직 이동할 수 없음') })
-    await signedInStart(OFF)
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2))
-    expect(mockReplace).toHaveBeenNthCalledWith(2, '/')
-    expect(screen.queryByRole('button', { name: '로그아웃하는 중…' })).toBeNull()
-  })
-
-  test('끔 모드의 로그아웃은 처음 화면(/)으로 간다', async () => {
-    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
-    await signedInStart(OFF)
-    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
-    await pressAlert('로그아웃')
-    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
-    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(await screen.findByText('김마법')).toBeTruthy()
+    expect(screen.queryByText(LOGOUT_FAILED)).toBeNull()
+    await waitFor(() => expect(mockSetParams).toHaveBeenCalledWith({ logout: undefined }))
   })
 
   test('로그인하지 않은 끔 모드에서 열면 내용을 그리지 않고 처음 화면으로 보낸다', async () => {
     authApi.getConfig.mockResolvedValue(OFF)
     await render(<RootLayout />)
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
-    expect(screen.queryByRole('button', { name: '로그아웃' })).toBeNull()
+    expect(screen.queryByText('알림 설정')).toBeNull()
+  })
+})
+
+describe('내 정보 화면 - 서버 로그아웃 실패 안내 (목록 화면의 로그아웃이 넘긴다)', () => {
+  test('끔 모드: 실패 인자로 열리면 안내를 보이고 인자를 지운다, [처음으로] 는 쌓인 화면을 걷은 뒤 /', async () => {
+    mockParams = { logout: 'failed' }
+    mockCanDismiss.mockReturnValue(true)
+    authApi.getConfig.mockResolvedValue(OFF)
+    await render(<RootLayout />)
+    expect(await screen.findByText('이 기기에서 로그아웃했습니다')).toBeTruthy()
+    expect(screen.getByText(LOGOUT_FAILED)).toBeTruthy()
+    await waitFor(() => expect(mockSetParams).toHaveBeenCalledWith({ logout: undefined }))
+    // 메뉴·로그아웃 버튼은 없다
+    expect(screen.queryByRole('button', { name: '알림 설정' })).toBeNull()
+    expect(mockReplace).not.toHaveBeenCalled()
+    await fireEvent.press(screen.getByRole('button', { name: '처음으로' }))
+    expect(mockReplace).toHaveBeenCalledTimes(1)
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockDismissAll).toHaveBeenCalledTimes(1)
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  test('인자를 지워도 안내는 남는다 (화면 상태로 옮겨 두었다)', async () => {
+    mockParams = { logout: 'failed' }
+    authApi.getConfig.mockResolvedValue(OFF)
+    const view = await render(<RootLayout />)
+    await screen.findByText(LOGOUT_FAILED)
+    await waitFor(() => expect(mockSetParams).toHaveBeenCalled())
+    mockParams = {}
+    await view.rerender(<RootLayout />)
+    expect(screen.getByText(LOGOUT_FAILED)).toBeTruthy()
+  })
+
+  test('안내를 보일 뿐 서버 로그아웃·기기 해제를 다시 부르지 않는다', async () => {
+    mockParams = { logout: 'failed' }
+    authApi.getConfig.mockResolvedValue(OFF)
+    await render(<RootLayout />)
+    await screen.findByText(LOGOUT_FAILED)
+    expect(authApi.logout).not.toHaveBeenCalled()
+    expect(deviceApi.remove).not.toHaveBeenCalled()
   })
 })

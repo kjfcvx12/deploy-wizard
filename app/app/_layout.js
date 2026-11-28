@@ -24,12 +24,12 @@ function RootNavigator() {
   const colors = useColors()
   const router = useRouter()
   const segments = useSegments()
-  const { config, configError, status, user, holdSegment, retryConfig } = useAuth()
-  // holdSegment: 계정 삭제 결과처럼 세션이 지워진 뒤에도 보여야 하는 화면 하나는 경로 보호가 건드리지 않는다
-  const decision = authRoute({ config, configError, status, segments, holdSegment })
+  const { config, configError, status, user, holdSegments, retryConfig } = useAuth()
+  // holdSegments: 계정 삭제 결과처럼 세션이 지워진 뒤에도 보여야 하는 화면은 경로 보호가 건드리지 않는다
+  const decision = authRoute({ config, configError, status, segments, holdSegment: holdSegments })
   // 알림 탭 이동은 정말 들어온 뒤에만 (로그인 필요 서버의 로그인 화면에서는 기다렸다가 로그인 뒤 한 번 이동)
   // 두 번째 값은 로그인한 사용자 번호 - 사용자가 바뀌면 이전 사용자가 누른 기다리는 알림을 버린다
-  useNotificationRouting(notificationRouteAllowed({ config, configError, status, segments, holdSegment }), user?.u_id ?? null)
+  useNotificationRouting(notificationRouteAllowed({ config, configError, status, segments, holdSegment: holdSegments }), user?.u_id ?? null)
   // 덮개 뒤 화면의 바깥 틀 (웹 번들에서 inert 를 거는 DOM 노드)
   const behindRef = useRef(null)
 

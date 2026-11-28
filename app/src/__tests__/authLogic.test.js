@@ -1,7 +1,7 @@
 import {
   CONFIG_OFF, normalizeConfig, loginErrorText, parseLiveDeploys, deleteResultView, authRoute, runBoot,
   shouldTryRefresh, loginViewState, notificationRouteAllowed, afterLogoutPath, runSignOut, UNSUPPORTED_PLATFORM_TEXT,
-  safePictureUrl, meViewState, acceptConfig, reloadClearsConfigError,
+  safePictureUrl, meViewState, acceptConfig, reloadClearsConfigError, MAIN_SEGMENT, userDisplayName, LOGOUT_FAILED_PARAM, logoutFailedFromParams,
 } from '../auth/logic'
 import { Google_Sign_In_Error, GENERIC_SIGN_IN_TEXT } from '../auth/googleError'
 
@@ -434,5 +434,48 @@ describe('dataRequestsAllowed', () => {
     [{ config: ON, configError: false, status: 'signed_in' }, true],
   ])('%j -> %s', (input, expected) => {
     expect(dataRequestsAllowed(input)).toBe(expected)
+  })
+})
+
+describe('authRoute holdSegment - 처음 화면(목록)에서 로그아웃하는 동안', () => {
+  const base = { config: ON, configError: false, status: 'signed_out' }
+  test('처음 화면은 경로가 비어 있어도 MAIN_SEGMENT 로 붙들 수 있고, 다른 화면은 그대로 막힌다', () => {
+    expect(MAIN_SEGMENT).toBe('index')
+    expect(authRoute({ ...base, segments: [] })).toBe('to_login')
+    expect(authRoute({ ...base, segments: [], holdSegment: MAIN_SEGMENT })).toBe('allow')
+    expect(authRoute({ ...base, segments: ['index'], holdSegment: MAIN_SEGMENT })).toBe('allow')
+    expect(authRoute({ ...base, segments: ['me'], holdSegment: MAIN_SEGMENT })).toBe('to_login')
+    expect(authRoute({ ...base, segments: ['deploys', '3'], holdSegment: MAIN_SEGMENT })).toBe('to_login')
+  })
+
+  test('붙들 화면을 여럿 넘기면(목록 → /me 로 옮기는 동안) 그 화면들만 allow, 목록에 없는 화면은 그대로 막힌다', () => {
+    const both = [MAIN_SEGMENT, 'me']
+    expect(authRoute({ ...base, segments: [], holdSegment: both })).toBe('allow')
+    expect(authRoute({ ...base, segments: ['me'], holdSegment: both })).toBe('allow')
+    expect(authRoute({ ...base, segments: ['delete-account'], holdSegment: both })).toBe('to_login')
+    expect(authRoute({ ...base, segments: ['me'], holdSegment: [] })).toBe('to_login')
+  })
+
+  test('처음 화면을 붙들어도 알림 탭 이동은 로그인이 필요한 서버에서 막힌다', () => {
+    expect(notificationRouteAllowed({ ...base, segments: [], holdSegment: MAIN_SEGMENT })).toBe(false)
+  })
+})
+
+describe('userDisplayName · logoutFailedFromParams', () => {
+  test('이름, 없으면 이메일의 @ 앞, 그것도 없으면 내 정보', () => {
+    expect(userDisplayName({ name: ' 김마법 ', email: 'a@b.c' })).toBe('김마법')
+    expect(userDisplayName({ name: '', email: 'me.name@example.com' })).toBe('me.name')
+    expect(userDisplayName({ name: null, email: '@example.com' })).toBe('내 정보')
+    expect(userDisplayName({})).toBe('내 정보')
+    expect(userDisplayName(null)).toBe('내 정보')
+    expect(userDisplayName({ name: 5, email: 7 })).toBe('내 정보')
+  })
+
+  test('로그아웃 실패 안내는 logout=failed 일 때만', () => {
+    expect(LOGOUT_FAILED_PARAM).toEqual({ logout: 'failed' })
+    expect(logoutFailedFromParams({ logout: 'failed' })).toBe(true)
+    for (const other of [{}, { logout: 'ok' }, { logout: ['failed'] }, { logout: true }, null, undefined, 'failed']) {
+      expect(logoutFailedFromParams(other)).toBe(false)
+    }
   })
 })
