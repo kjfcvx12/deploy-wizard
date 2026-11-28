@@ -404,10 +404,14 @@ def migrate_server_aws_set(conn, u_id:int, allowed:bool, dry_run:bool=True) -> b
     return changes
 
 
-# 보안 관문 점검 (보고만) - github_unverified: 확인 표시 없는 GitHub 설치 / deploys_server: 서버 계정 배포(묶음 server, 또는 NULL 에 계정 없음) / deploys_unlinked: 연결 끊긴 배포(묶음 account 인데 계정 없음), 지워진 배포와 열이 없는 옛 DB 는 위 판정대로 읽는다
+# 보안 관문 점검 (보고만) - accounts_unvetted: verified 가 아닌데 역할이 남고 확인된 적(last_verified_at)이 있는 AWS 계정(옛 실패 분기가 남긴 행은 멈춤·삭제에 쓰일 수 있다, 개수만) / github_unverified: 확인 표시 없는 GitHub 설치 / deploys_server: 서버 계정 배포(묶음 server, 또는 NULL 에 계정 없음) / deploys_unlinked: 연결 끊긴 배포(묶음 account 인데 계정 없음), 지워진 배포와 열이 없는 옛 DB 는 위 판정대로 읽는다
 def migrate_gate_counts(conn) -> dict[str, int]:
-    result={"github_unverified": 0, "deploys_server": 0, "deploys_unlinked": 0}
+    result={"github_unverified": 0, "deploys_server": 0, "deploys_unlinked": 0, "accounts_unvetted": 0}
     tables=set(inspect(conn).get_table_names())
+
+    if "aws_accounts" in tables and len(migrate_present(conn, [("aws_accounts", "role_arn"), ("aws_accounts", "last_verified_at"), ("aws_accounts", "status")])) == 3:
+        result["accounts_unvetted"]=conn.execute(text(
+            "SELECT COUNT(*) FROM aws_accounts WHERE status <> 'verified' AND role_arn IS NOT NULL AND last_verified_at IS NOT NULL")).scalar()
 
     if "github_installations" in tables:
         has_claim=bool(migrate_present(conn, [("github_installations", "claim_verified_at")]))

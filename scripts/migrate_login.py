@@ -61,6 +61,7 @@ MESSAGE_GATE_LABELS={
     "github_unverified": "확인 안 된 GitHub 설치 (claim_verified_at 없음)",
     "deploys_server": "서버 계정 배포 (aws_binding server 또는 NULL·계정 없음)",
     "deploys_unlinked": "연결이 끊긴 배포 (aws_binding account·계정 없음)",
+    "accounts_unvetted": "확인 안 된 상태인데 역할이 남고 last_verified_at 이 있는 AWS 계정 (멈춤·삭제에는 쓰일 수 있음)",
 }
 MESSAGE_VERIFY_FAILED=("{done} 끝났지만 DB 파일 검사(integrity_check)에 실패했습니다 :{error}\n"
                        "다음: 파일을 더 쓰지 말고 백업({backup})으로 restore --from 할지 확인하세요")

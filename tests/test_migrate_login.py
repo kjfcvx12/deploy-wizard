@@ -1066,7 +1066,7 @@ def test_migrate_status_reports_gates(tmp_path, monkeypatch, capsys):
         counts=migrate_gate_counts(conn)
     engine.dispose()
 
-    assert counts == {"github_unverified": 2, "deploys_server": 2, "deploys_unlinked": 2}
+    assert counts == {"github_unverified": 2, "deploys_server": 2, "deploys_unlinked": 2, "accounts_unvetted": 0}
 
     capsys.readouterr()
     snapshot=db_path.read_bytes()
@@ -1088,4 +1088,34 @@ def test_migrate_gate_counts_on_old_db(tmp_path):
     engine.dispose()
 
     # 설치 1줄은 확인 표시가 없고, 배포 1줄은 계정이 있어 서버 계정 배포가 아니다
-    assert counts == {"github_unverified": 1, "deploys_server": 0, "deploys_unlinked": 0}
+    assert counts == {"github_unverified": 1, "deploys_server": 0, "deploys_unlinked": 0, "accounts_unvetted": 0}
+
+
+# 보안 관문 점검: 검증 안 된 역할이 last_verified_at 과 함께 남은 계정 수 (멈춤·삭제에 쓰일 수 있는 옛 행) - 개수만 보이고 값은 보이지 않는다
+def test_migrate_status_counts_unvetted_role_accounts(tmp_path, monkeypatch, capsys):
+    from shared.migrate import migrate_gate_counts
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    secret_arn="arn:aws:iam::444444444444:role/unvetted-secret-role"
+
+    with engine.begin() as conn:
+        # (status, role_arn, last_verified_at) - 세어지는 것은 verified 가 아니고 역할이 있고 확인된 적이 있는 행뿐
+        for state, role, verified_at in (("invalid", secret_arn, "2026-11-01 00:00:00"), ("pending", secret_arn, "2026-11-02 00:00:00"),
+                                         ("invalid", secret_arn, None), ("invalid", None, "2026-11-01 00:00:00"),
+                                         ("verified", secret_arn, "2026-11-01 00:00:00")):
+            conn.execute(text("INSERT INTO aws_accounts (label, role_arn, external_id_encrypted, status, last_verified_at) VALUES ('t', :r, 'x', :s, :v)"),
+                         {"r": role, "s": state, "v": verified_at})
+
+    with engine.connect() as conn:
+        counts=migrate_gate_counts(conn)
+    engine.dispose()
+
+    assert counts["accounts_unvetted"] == 2
+
+    capsys.readouterr()
+    snapshot=db_path.read_bytes()
+    assert script.main(["status"] + args) == 0
+    out=capsys.readouterr().out
+    assert db_path.read_bytes() == snapshot and secret_arn not in out
+    assert any("last_verified_at" in line and line.rstrip().endswith("2건") for line in out.splitlines()), out
