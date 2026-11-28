@@ -11,7 +11,8 @@ React 19 + Vite + react-router. 화면 코드는 각 기능의 `ui/`에 있고, 
 | `/deploys/:d_id/settings` | 배포 설정 (S-14, 계획 E) | `features/deploys/ui/DeploySettingsPage.jsx` |
 | `/notifications` | 알림 목록 (S-12, 계획 E) | `features/notifications/ui/NotificationsPage.jsx` |
 | `/notification-settings` | 알림 설정 (S-15 알림 부분, 계획 E) | `features/notifications/ui/NotificationSettingsPage.jsx` |
-| `/me` | 내 정보 (S-15: 계정 정보·로그아웃·계정 삭제, 로그인 계획 Task 5) | `features/auth/ui/MePage.jsx`, `DeleteAccountCard.jsx` (상단 바 링크 `AuthNavLink.jsx`) |
+| `/login` | 로그인 (S-01, 상단 바 없음, 로그인 화면 계획) | `features/auth/ui/LoginPage.jsx` |
+| `/me` | 내 정보 (S-15: 계정 정보·개인 토큰·로그아웃·계정 삭제, 로그인 화면 계획) | `features/auth/ui/MePage.jsx`, `TokensCard.jsx`, `DeleteAccountCard.jsx` (상단 바 링크 `AuthNavLink.jsx`) |
 
 운영 화면 네 개(아래 "4. 운영 화면")는 계획 E 에서 더했다. 상단 바에는 `알림`(안 읽은 수 알약) 링크가 `계정 연결` 앞에 붙는다 (`features/notifications/ui/BellLink.jsx`).
 
@@ -249,6 +250,30 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 
 안내 영역: 알림 설정·배포 설정의 안내는 항상 떠 있는 `role="status"` 래퍼 안에서 넣고 뺀다(2026-11-15 고침, 스크린 리더 확인은 아직). 안내가 바뀔 때의 `scrollIntoView`는 `block: 'nearest'`라 이미 보이면 움직이지 않아 그대로 둔다.
 
+## 5. 로그인·내 정보 (웹, 로그인 화면 계획 2026-11-28)
+
+화면 코드는 `features/auth/ui/`, 세션(토큰 보관·갱신·탭 동기화)은 `shared/ui/session.js`·`tabSync.js`(features 를 모른다), 요청에 토큰을 붙이고 401 에서 갱신하는 곳은 `shared/ui/api.js`의 `request()` 한 곳이다. 로그인이 필요한지·할 수 있는지는 공개 `GET /api/auth/config`(`docs/api-spec.md` "Auth") 하나로 읽는다. **`AUTH_ENABLED` 기본은 `false`이고 이 계획은 켜지 않는다.** 이 브랜치는 아직 `test`에 합치지 않았다 (최종 확인 Task 12 전).
+
+- **끔 모드(기본)**: 로그인하지 않으면 모든 화면·요청이 이전과 같다 (`Authorization` 헤더 없음, 서버가 `login_available: false`면 로그인 링크도 없음). `/api/auth/config`가 404 인 옛 서버도 같은 끔으로 본다. 서버가 로그인을 열어 두었으면(`login_available`) 끔 모드에서도 상단 바에 `로그인`이 보인다 — 소유자의 첫 로그인·`assign-owner`·개인 토큰 발급이 이 길을 쓴다. 로그인한 뒤에는 끔 모드에서도 토큰을 붙인다 (서버는 `/api/me`·`/api/auth/tokens*` 말고는 무시한다).
+- **시작** (`AuthProvider`·`runBoot`): 설정 읽기 → 쿠키로 조용히 갱신(로그인이 필요한 서버, 또는 끈 서버에서 이 브라우저가 로그인한 적 있을 때 — `localStorage`의 `dw-had-session` 힌트) → 첫 확인 끝. 그 전에는 `불러오는 중…`. 설정을 못 읽거나 로그인이 필요한 서버에서 갱신이 연결 실패·5xx 로 끝나면 로그아웃으로 보지 않고 `서버에 연결할 수 없습니다` + [다시 시도]. 끈 서버는 어떤 갱신 실패도 로그아웃 상태로 끝내 화면이 갇히지 않는다.
+- **경로 보호** (`RequireAuth`): 로그인이 필요한 서버에서 로그인하지 않았으면 `/login?next=<원래 경로>`로 보낸다 (`/guide/:kind`도 같다). `next`는 같은 사이트 경로만 쓴다 (`//`·역슬래시·제어 문자·`/login` 자신은 `/`로). `/me`는 이 보호 밖이고 스스로 검사한다 (계정 삭제 뒤 세션이 지워져도 결과 화면이 남아야 해서).
+- **로그인 화면** (`/login`, S-01): 상단 바 없이 카드 하나. Google Identity Services 버튼(`googleIdentity.js`가 `https://accounts.google.com/gsi/client`를 불러 그린다, One Tap 없음, 다크 모드는 `filled_black` 테마) → 받은 `id_token`을 `POST /api/auth/google {id_token, platform: 'web'}` → `next`(없으면 `/`)로 이동. 한 번에 하나만 보내고 실패하면 다시 받는다. 서버가 로그인을 열지 않았거나 웹 클라이언트 ID 가 없으면 `이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).`, 끔 모드면 `로그인하지 않아도 쓸 수 있습니다 …` + [로그인하지 않고 계속]. 실패 문구는 서버 `detail` 그대로 (허용 목록 밖 계정 등), 연결 실패는 연결 안내, 그 밖은 `로그인하지 못했습니다. 잠시 뒤 다시 시도해 주세요`. 스크립트를 못 불러오면 오류 + [다시 시도]. 이미 로그인했으면 `이동하는 중…` 뒤 `next`로.
+- **상단 바** (`AuthNavLink`): 로그인했으면 `내 정보`, 로그아웃 상태이고 `login_available`이면 `로그인`(돌아올 경로 포함), 그 밖에는 아무것도 없다. `알림`·`계정 연결` 링크는 로그인했거나 로그인이 필요 없는 서버일 때만 그린다 (`topbarNavVisible` - 로그인하지 않은 방문자가 `/me`에서 알림을 토큰 없이 읽으러 나가지 않게).
+- **내 정보** (`/me`, S-15): 카드 다섯 — 프로필(https 사진만, 이름, 이메일), `알림` → `알림 설정` 링크, `개인 토큰 (MCP)`, `로그아웃`, `계정 삭제`(빨간 테두리). 로그인하지 않고 열면 로그인이 필요하거나 가능한 서버는 `/login?next=%2Fme`, 아니면 `/`.
+  - **로그아웃**: `POST /api/auth/logout` + 이 브라우저의 세션·`dw-picked-block`·`dw-had-session` 삭제 → 로그인이 필요한 서버는 `/login`, 끈 서버는 `/`. 서버 호출이 실패해도 이 브라우저는 로그아웃하고 `이 브라우저에서 로그아웃했습니다` + "서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요." + [다시 로그아웃]·[로그인 화면으로/처음으로]. (서버에서 못 끝나면 `dw_refresh` 쿠키가 남아, 로그인이 필요한 서버에서는 새로고침이 조용히 다시 로그인시킬 수 있다 - 그래서 다시 시도 버튼이 있다.)
+  - **계정 삭제** (`DeleteAccountCard.jsx`): 확인 `<dialog>`(기본 초점 [취소]) 뒤 `DELETE /api/me {confirm: true}`. 설명은 "계정과 이 마법사의 기록(배포 기록·연결·알림)을 지웁니다. AWS 의 서비스·CloudFormation 스택·ECR 이미지와 GitHub 앱 설치는 지우지 않습니다. 되돌릴 수 없습니다." — 계정 삭제는 AWS 를 건드리지 않는다. 409(살아 있는 서비스가 있음)는 서버 문구 + 서비스 링크(`/deploys/:d_id`) + "먼저 이 서비스들을 멈추거나 삭제한 뒤 다시 시도하세요."이고 화면이 대신 멈추거나 지우지 않는다 (규칙 3). 403(개인 토큰으로는 못 함)·503 등은 서버 문구 그대로. 200 이면 `계정을 삭제했습니다` 결과 화면: 서버 문구 + 남은 ECR 저장소 이름 목록(`leftover_ecr_repositories`) + "AWS 콘솔의 ECR 에서 직접 지워 주세요. 요금이 나갈 수 있습니다." + [처음으로]. 이 브라우저의 세션·저장값은 결과 화면이 그려진 뒤에 지운다. 멈춘 배포의 ECR 이미지가 남아 있어도 삭제를 막지 않는다 (소유자 결정 D-S5).
+  - **개인 토큰** (`TokensCard.jsx`, 웹에만 - 앱은 안내 한 줄): 목록(이름·`…끝 네 글자`·만료 문구·마지막 사용), 만들기(이름 1~50자 기본 `mcp`, 기간은 비우면 서버 기본 `pat_default_days`, 최대 `pat_max_days`). 발급하면 원문 패널이 뜬다: 토큰과 `WIZARD_API_TOKEN=…` 한 줄 각각 [복사], "이 창을 닫으면 다시 볼 수 없습니다.", [닫았습니다]. 원문은 이 컴포넌트의 상태에만 있고(저장소·주소·로그 없음) 패널을 닫거나 화면을 떠나면 사라진다. 패널이 열려 있는 동안은 새로 만들 수 없다. 폐기는 확인 `<dialog>`(기본 초점 [취소], "이 토큰을 쓰는 MCP 연결이 바로 끊깁니다.") 뒤에 하고, 원문이 보이는 토큰을 폐기하면 패널도 닫는다. 404 는 목록만 새로 읽고 안내한다.
+- **세션·토큰 규칙**: 액세스 토큰은 **메모리에만** 둔다 (`localStorage`·`sessionStorage`·주소·로그 금지). 리프레시는 서버가 굽는 `dw_refresh` httpOnly 쿠키라 JS 가 보지 않는다. 브라우저에 남기는 것은 값이 `1`뿐인 `dw-had-session` 힌트(비밀 아님)뿐이다.
+  - 401 이면 세션을 한 번 갱신하고 요청을 한 번만 다시 보낸다. `/api/auth/google`·`refresh`·`logout`·`config`는 갱신·재시도에서 뺀다 (`AUTH_NO_RETRY_PATHS`, 무한 반복 방지).
+  - **여러 탭**: `navigator.locks` 잠금과 `BroadcastChannel('dw-auth')`로 갱신을 하나로 묶고 새 세션·로그아웃을 다른 탭에 알린다 (서버의 재사용 감지를 건드리지 않는 클라이언트 쪽 해결, 결정 D-S3). 한 탭에서 로그아웃하면 다른 탭도 로그아웃 상태가 되고, 로그인이 필요한 서버에서는 로그인 화면으로 간다 (코드와 가짜 채널 시험으로만 확인, 실제 두 탭은 소유자 확인 M-4).
+  - 갱신이 거절(401·403)되면 세션을 지우고 설정을 다시 읽는다 (서버가 끔으로 돌아갔을 수도 있다). 연결 실패·5xx 는 로그아웃으로 보지 않는다. 로그인한 적 없는 탭이 토큰 없이 401 을 받으면(서버가 도중에 로그인 필수로 바뀐 듯) 설정을 다시 읽는다 (5초에 한 번, `onUnauthorized`).
+- **되돌리기**: `AUTH_ENABLED=false`로 서버를 다시 켜면 화면은 설정을 다시 읽어 자동으로 끔 모드로 돌아간다 (데이터 변화 없음).
+
+### 확인한 것과 못 한 것 (2026-11-28, 웹 로그인)
+
+- **확인함**: 세션·탭 동기화·시작 순서·`authLogic`·로그인 화면 상태·GIS 어댑터·`api.js` 재시도는 `npm run test:web`(가짜 `fetch`·가짜 잠금·가짜 채널) 190개 통과, 시간대 `UTC`·`Pacific/Kiritimati`·`America/Los_Angeles`에서도 통과, `npm run build` 통과 (웹 보강 보고 기준). 서버 `GET /api/auth/config`는 `tests/test_auth_config.py` 10개 통과.
+- **못 함**: 실제 Google 로그인(GIS 스크립트·실제 `id_token`), 로그인을 켠 실제 서버와의 왕복, `data/wizard.db` 이전. 화면 컴포넌트(`LoginPage`·`MePage`·`TokensCard`·`AuthProvider` 연결)는 DOM 시험 틀이 없어 순수 로직만 시험했다. 브라우저 확인은 모두 남아 있다: 320·390·768·1280px 가로 넘침, GIS 버튼 폭(320px)과 다크 `filled_black` 테마, 확인 창 기본 초점·Esc, `/me` 로그아웃 상태에서 알림 폴링이 없는지, [다시 시도]·[다시 로그아웃] 흐름. 모의 `/api/**`를 쓴 Playwright 점검은 계획 Task 12 에서 하고, 실제 Google·기기 확인은 소유자가 한다 (M-1~M-4).
+
 ## 앱 (Expo, `app/`, C1·C2·D2)
 
 웹 화면을 그대로 옮긴 휴대폰 앱이다. 문구, 상태 이름, 환경변수 종류, 분석 라벨은 웹과 같고, 서버 필드 이름도 그대로다. 설명과 실행법은 `app/README.md`.
@@ -263,6 +288,9 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 | `/notifications` 알림 (D2) | `app/app/notifications.js`, `app/src/components/ops/NotificationItem.js` `BellButton.js` `features/notifications/ui/NotificationsPage.jsx` `NotificationItem.jsx` `BellLink.jsx` (S-12, 계획 E) |
 | `/notification-settings` 알림 설정 (D2) | `app/app/notification-settings.js`, `app/src/ops/push.js` `notificationSettings.js`, `PushPermissionGuide` `PushSetupCard` `features/notifications/ui/NotificationSettingsPage.jsx` (S-15 알림 부분. S-17 푸시 등록은 앱 전용, 계획 E) |
 | `/accounts` 계정 연결 (C2) | `app/app/accounts.js`, `app/src/components/accounts/` (`BlockCard` `AddBlockForm` `AwsBox` `AwsGuide` `AwsUpdateGuide` `GithubBox` `ExistingPicker` `GuideParts`), `app/src/accounts/` | `features/accounts/ui/AccountsPage.jsx` `AccountBox.jsx` `AwsStackGuide.jsx` `AwsStackUpdateGuide.jsx` (B-01~B-07, S-08~S-11) |
+| `/login` 로그인 (로그인 화면 계획) | `app/app/login.js`, `app/src/auth/` (`AuthProvider` `session` `google` `google.web` `GoogleWebButton` `logic` `platform` `tokenStore` `userData`), 루트 경로 보호 `app/app/_layout.js` | `features/auth/ui/LoginPage.jsx` + `AuthProvider.jsx` `RequireAuth.jsx` (S-01, A-01·A-02) |
+| `/me` 내 정보 (로그인 화면 계획) | `app/app/me.js` | `features/auth/ui/MePage.jsx` (S-15, A-03·A-05) |
+| `/delete-account` 계정 삭제 (로그인 화면 계획) | `app/app/delete-account.js` | `features/auth/ui/DeleteAccountCard.jsx` (S-16, A-04) |
 
 **양쪽을 같이 고친다**: 웹의 위 파일이나 `constants.js`(`features/deploys/ui/`, `features/envvars/ui/`, `features/advice/ui/`)의 문구·상태·규칙을 바꾸면 `app/src/`의 같은 곳도 바꾼다 (앱은 웹 파일을 가져오지 않고 옮겨 적었다). 상태 값을 바꿀 때는 `CLAUDE.md`의 세 곳에 앱 `src/constants.js`가 더해진다.
 
@@ -307,9 +335,21 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 
 확인은 jest(목), 웹 번들 내보내기, `/api/**` 를 모의한 Playwright(390×844 라이트·다크)뿐이다. 실제 기기·실제 백엔드·실제 푸시 발송으로는 돌려 보지 않았다. 한 화면 배치는 390×844 와 360×740 에서 웹 번들로 쟀고 (인시던트 상세의 네이티브용 `onLayout` → `maxHeight` 방식은 yoga-layout@3 스크래치 스크립트로만 확인했고 기기에서는 재지 않았다), 360×740 의 알림 설정은 설명을 펼치거나 오류 안내가 2줄일 때(774/676, 690/676) 안 맞아 안전망 스크롤이 받는다.
 
-앱에 없는 화면: 인시던트 목록, 로그인, 운영 에이전트. 딥링크 복귀와 웹의 "PC에서 이어서 하기" 링크도 없다.
+앱에 없는 화면: 인시던트 목록, 개인 토큰 화면(웹에만 있다), 운영 에이전트. 딥링크 복귀와 웹의 "PC에서 이어서 하기" 링크도 없다.
 
 계정 연결 화면은 실제 기기·에뮬레이터, 실제 백엔드, 실제 AWS·GitHub 로 돌려 보지 않았다. 웹 번들(390×844 라이트·다크, `/api/**` 모의)과 jest 로만 확인했다. `Modal` 안의 키보드와 안전 영역, 외부 브라우저 왕복 때의 `AppState` 순서는 기기 확인 전이다.
+
+### 로그인·내 정보·계정 삭제 (앱, 로그인 화면 계획 2026-11-28)
+
+웹의 "5. 로그인·내 정보"와 같은 서버 규칙·문구이고 (`app/src/auth/logic.js`는 `features/auth/ui/authLogic.js`와 같은 의미로 옮겨 적었다 - 한쪽을 고치면 다른 쪽도 고친다), 다른 점만 적는다. **`AUTH_ENABLED`는 켜지 않았다.** 끔 모드에서 로그인하지 않으면 화면이 이전과 같고 요청에 `Authorization`이 없다 (예외: 앱 웹 번들은 쿠키를 볼 수 없어 로그인이 열린 서버에서 시작마다 갱신 요청을 한 번 보내고, 쿠키가 없으면 조용히 로그아웃 상태로 끝난다).
+- **로그인 방식**: 안드로이드는 기기의 Google 계정 선택 창(`@react-native-google-signin/google-signin` 17.0.0, **개발 빌드가 필요하고 Expo Go 에서는 안 된다** - `개발 빌드에서만 Google 로그인을 할 수 있습니다 (Expo Go 는 지원하지 않습니다)`)에서 받은 `idToken`을 `POST /api/auth/google {platform: 'android'}`로 보낸다. 웹 번들은 웹과 같은 GIS 버튼(`GoogleWebButton.web.js`, `platform: 'web'`)이고 네이티브 라이브러리는 번들에 들어가지 않는다. iOS 는 지원하지 않는다 (`app/src/auth/platform.js`의 `loginPlatform()`이 `null` → `이 기기에서는 아직 로그인을 지원하지 않습니다`). 라이브러리 호출은 `src/auth/google.js` 한 파일에만 있고, 안드로이드 `DEVELOPER_ERROR`(코드 `'10'`: 앱 서명 SHA-1·OAuth 클라이언트 불일치)는 고정 문구, 취소는 안내 없이 끝난다. 앱은 웹 클라이언트 ID 만 `configure`에 넘긴다.
+- **토큰**: 액세스는 메모리에만, 리프레시 원문은 네이티브에서 `expo-secure-store`(키 `dw-refresh`)에만 둔다 (`AsyncStorage`·화면·로그·오류 문장에 넣지 않는다). 웹 번들은 보안 저장소가 웹을 지원하지 않아 웹처럼 쿠키를 쓴다. 시작할 때 네이티브는 보안 저장소에 원문이 있을 때만, 웹 번들은 로그인이 필요하거나 가능한 서버에서만 조용히 갱신해 본다. 401 → 갱신 한 번 → 재시도 한 번은 웹과 같다 (앱에는 탭이 없어 탭 동기화는 없다).
+- **경로 보호** (`app/app/_layout.js`): expo-router 는 루트 레이아웃이 내비게이터를 그리기 전의 이동을 거절하므로 `Stack`은 늘 그리고, 정해지기 전·이동 중에는 바탕색 덮개(`불러오는 중…`, 연결 오류면 `서버에 연결할 수 없습니다` + `다시 시도`, 이동이 막히면 `화면을 옮기지 못했습니다` + `다시 시도`)로 덮는다. 덮인 동안 뒤 화면은 접근성에서 숨기고(`no-hide-descendants`·`aria-hidden`, 웹 번들은 `inert`) 덮개는 `accessibilityViewIsModal`이다. 로그인이 필요한 서버에서 로그인하지 않았으면 쌓인 화면을 걷은 뒤(`dismissAll`) `/login`으로 보내고, 로그인한 사람이 `/login`에 있으면 `/`로 보낸다. 알림 탭 이동은 정말 들어온 뒤에만 한다 (로그인 화면에서 누른 알림은 로그인 뒤 한 번 이동하고, 사용자가 바뀌면 버린다).
+- **로그인** (`/login`, `FitScreen`): 한 화면에 `Google 계정으로 로그인` 버튼(웹 번들은 GIS 버튼). 실패 문구는 맨 아래 `FooterSlot`. 끈 서버면 `로그인하지 않아도 쓸 수 있습니다 …` + `로그인하지 않고 계속`. 목록 머리 밑 칩 줄에는 로그인했으면 `내 정보`, 로그아웃 상태이고 서버가 로그인을 열어 두었으면 `로그인`이 더해진다 (그 밖에는 칩이 늘지 않는다).
+- **내 정보** (`/me`, `FitScreen`): 정보 카드(https 사진·이름·이메일, 긴 이메일도 줄바꿈), `알림 설정` 버튼, "MCP 개인 토큰은 웹의 내 정보에서 만듭니다." 안내, `로그아웃`, `계정 삭제`(위험 버튼). **웹과 다른 점**: 개인 토큰 화면이 없고 (결정 D-S4) 안내 한 줄뿐이다. 로그아웃은 확인 창(`취소`가 먼저, "로그아웃할까요? 이 기기의 푸시 알림 등록도 해제됩니다.") 뒤에 **푸시 기기 등록 해제 → 서버 로그아웃(리프레시 원문은 세션을 지우기 전에 읽는다) → 세션 → `dw-picked-block` → Google 로그아웃** 순서로 하고, 한 단계가 실패해도 다음 단계는 계속한다. 서버 로그아웃을 못 끝냈으면 `이 기기에서 로그아웃했습니다` + "서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요." 안내 화면 (앱에는 [다시 로그아웃] 버튼이 없다). 로그아웃 중에는 버튼이 잠긴다.
+- **로그인 뒤 푸시 다시 등록**: 이 기기가 알림 등록을 한 적 있고 권한이 이미 허용일 때만 같은 등록을 새 사용자로 한다 (`reRegisterIfGranted`, 권한 창은 띄우지 않고 실패해도 로그인은 성공이다).
+- **계정 삭제** (`/delete-account`, `FitScreen`): 빨간 테두리 카드, 확인 창(`취소`가 먼저) 뒤에만 지운다. 409 는 서버 문구 + 서비스 버튼(누르면 `/deploys/{d_id}`) + 안내이고 앱이 대신 멈추거나 지우지 않는다. 200 이면 `계정을 삭제했습니다` + 서버 문구 + 남은 ECR 저장소 이름 목록(고정폭, 선택 가능, `복사` 버튼 - 접근성 이름 `저장소 이름 복사`) + "AWS 콘솔의 ECR 에서 직접 지워 주세요. 요금이 나갈 수 있습니다." + `처음으로`. 결과가 그려진 뒤에야 이 기기의 세션·저장된 기기 번호(서버가 이미 기기 행을 지웠으므로 서버 호출 없이)·`dw-picked-block`·Google 로그인을 지운다. 삭제 요청 중 화면을 떠나도 서버는 이미 지웠으므로 이 정리는 끝까지 한다. 로그인이 필요 없는 서버에서 로그인 없이 열면 처음 화면으로 간다.
+- **확인한 것**: `npx jest`(목: 보안 저장소·Google 어댑터·내비게이션) 1290개 통과, `npx expo export --platform web` 통과 (웹 번들에 네이티브 로그인 라이브러리가 없고 GIS 주소는 있는 것을 임시 확인 화면으로 한 번 보았다). **못 한 것**: 실제 Google 로그인(안드로이드 개발 빌드, 웹 GIS), 실제 기기·에뮬레이터, 서버가 안드로이드 토큰의 `aud`를 받아들이는지, 실제 서버(`AUTH_ENABLED=true`)와의 왕복, 푸시 다시 등록·로그아웃 때 기기 해제의 실제 서버 반영, 웹 번들의 `inert` 동작(jest 로 못 본다), `/login`·`/me`·`/delete-account`의 360×740·390×844 한 화면 맞춤과 가로 넘침(모의 API 를 쓴 Playwright 는 Task 12 에서 한다).
 
 ## 디자인 토큰
 
@@ -333,5 +373,5 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 - 사양 수준 선택 UI와 `size_tier` (결정 D10, 위 "수준 선택 3칸은 아직 없다")
 - 시크릿 종류 변수의 값 입력 (결정 D8)
 - 자동 재배포 설정, 대상 브랜치 변경 (M6) — 배포별 `자동 재배포` 스위치는 계획 E 에서 생겼지만 대상 브랜치 변경은 아직 없다
-- 웹의 푸시·기기 등록(S-17은 앱 전용), 인시던트 목록 화면, 로그인·"내 정보", 운영 에이전트, 오프라인 저장 (계획 E 범위 밖)
+- 웹의 푸시·기기 등록(S-17은 앱 전용), 인시던트 목록 화면, 운영 에이전트, 오프라인 저장 (계획 E 범위 밖; 로그인·"내 정보"는 로그인 화면 계획에서 생겼다 - 위 5절)
 - 학습 모드 토글 (M10), 갤러리 (M11)

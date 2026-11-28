@@ -25,6 +25,7 @@
 
 | Method | Endpoint | 설명 | 성공 |
 |---|---|---|---|
+| GET | `/api/auth/config` | **신규 (로그인 화면 계획)** 공개(인증·DB 없음). 클라이언트가 로그인이 필요한지(`auth_required`)·할 수 있는지(`login_available`)·받는 플랫폼(`platforms`)·웹 클라이언트 ID(`google_client_id_web`)·개인 토큰 기간(`pat_default_days`·`pat_max_days`)을 알아본다. 비밀은 싣지 않는다. 옛 서버(404)는 클라이언트가 로그인 끔으로 본다. 실제 응답 모양은 `docs/api-spec.md`의 `Auth_Config_Read` | 200 |
 | POST | `/api/auth/google` | Google `id_token`을 검증하고 사용자를 만들거나 찾아 토큰 발급 | 200 `Auth_Token` |
 | POST | `/api/auth/refresh` | 리프레시 토큰으로 새 토큰 발급 (회전: 쓴 토큰은 폐기) | 200 `Auth_Token` |
 | POST | `/api/auth/logout` | 현재 리프레시 토큰 폐기 | 200 `{message}` |
