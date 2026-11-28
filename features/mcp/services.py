@@ -338,6 +338,7 @@ class Mcp_Service:
         label=None
         if connection_id is not None:
             aws_id, github_id, label=await Mcp_Service.services_mcp_resolve_connection(client, connection_id)
+        # resolve 를 거치면 aws_id 는 connection_id 가 없을 때만 None 이다 (AWS 없는 블록은 resolve 가 이미 거절) - 서버 계정으로 가는 길은 이 한 가지
         if aws_id is None:
             await Mcp_Service.services_mcp_server_aws_check(client)
 
