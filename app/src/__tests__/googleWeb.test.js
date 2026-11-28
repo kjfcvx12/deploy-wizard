@@ -54,6 +54,30 @@ describe('renderGoogleButton', () => {
   })
 })
 
+// S3·m5: 좁은 화면에서 잘리지 않게 상자 너비(최대 400)를 넘기고, 어두운 화면이면 웹과 같은 검은 버튼
+describe('renderGoogleButton 옵션', () => {
+  const { gisButtonOptions } = require('../auth/google.web')
+
+  it('상자 너비를 최대 400 으로 넘기고, 모르면 넘기지 않는다', () => {
+    expect(gisButtonOptions({ clientWidth: 254.6 }, () => ({ matches: false })).width).toBe(254)
+    expect(gisButtonOptions({ clientWidth: 900 }, () => ({ matches: false })).width).toBe(400)
+    expect('width' in gisButtonOptions({ clientWidth: 0 }, () => ({ matches: false }))).toBe(false)
+  })
+
+  it('어두운 화면이면 filled_black, 아니면 outline (matchMedia 가 없거나 던지면 outline)', () => {
+    expect(gisButtonOptions({}, () => ({ matches: true })).theme).toBe('filled_black')
+    expect(gisButtonOptions({}, () => ({ matches: false })).theme).toBe('outline')
+    expect(gisButtonOptions({}, undefined).theme).toBe('outline')
+    expect(gisButtonOptions({}, () => { throw new Error('x') }).theme).toBe('outline')
+  })
+
+  it('renderGoogleButton 은 상자 너비를 넘긴다', () => {
+    const gisId = { initialize: jest.fn(), renderButton: jest.fn() }
+    renderGoogleButton(gisId, { clientWidth: 300 }, { client_id: 'cid', onCredential: jest.fn() })
+    expect(gisId.renderButton.mock.calls[0][1]).toEqual(expect.objectContaining({ type: 'standard', size: 'large', text: 'signin_with', locale: 'ko', width: 300 }))
+  })
+})
+
 describe('web adapter functions', () => {
   it('googleSignIn rejects with a Korean error (the button is used instead)', async () => {
     await expect(googleSignIn()).rejects.toThrow('Google 로그인을 하지 못했습니다. 잠시 뒤 다시 시도해 주세요')

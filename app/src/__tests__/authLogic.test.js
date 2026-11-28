@@ -419,3 +419,20 @@ describe('reloadClearsConfigError', () => {
     expect(reloadClearsConfigError('unknown')).toBe(false)
   })
 })
+
+// S2: 화면이 데이터를 불러와도 되는지 - 설정을 알고, 로그인 여부가 정해졌고, 로그인이 필요하면 로그인했을 때만
+describe('dataRequestsAllowed', () => {
+  const { dataRequestsAllowed } = require('../auth/logic')
+  const ON = { auth_required: true }
+  const OFF = { auth_required: false }
+  test.each([
+    [{ config: null, configError: false, status: 'signed_out' }, false],
+    [{ config: OFF, configError: false, status: 'unknown' }, false],
+    [{ config: OFF, configError: true, status: 'signed_out' }, false],
+    [{ config: OFF, configError: false, status: 'signed_out' }, true],
+    [{ config: ON, configError: false, status: 'signed_out' }, false],
+    [{ config: ON, configError: false, status: 'signed_in' }, true],
+  ])('%j -> %s', (input, expected) => {
+    expect(dataRequestsAllowed(input)).toBe(expected)
+  })
+})

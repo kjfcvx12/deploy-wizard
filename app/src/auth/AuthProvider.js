@@ -5,9 +5,11 @@ import { forgetPushDevice, reRegisterIfGranted, unregisterForSignOut } from '../
 import { useOnForeground } from '../hooks/useOnForeground'
 import { googleSignIn, googleSignOut } from './google'
 import {
-  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, normalizeConfig, reloadClearsConfigError, runBoot, runSignOut, shouldTryRefresh,
+  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, dataRequestsAllowed, normalizeConfig, reloadClearsConfigError, runBoot, runSignOut,
+  shouldTryRefresh,
 } from './logic'
 import { loginPlatform } from './platform'
+import { AuthReadyContext } from './readyContext'
 import { resetTo } from './resetTo'
 import {
   clearSession, getRefreshToken, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, settleDiscard, subscribeSession,
@@ -220,7 +222,9 @@ export function AuthProvider({ children }) {
     config, configError, status, user, holdSegment, retryConfig: boot, signIn, signOut, forgetAfterDelete, holdRoute,
   }), [config, configError, status, user, holdSegment, boot, signIn, signOut, forgetAfterDelete, holdRoute])
 
-  return createElement(AuthContext.Provider, { value }, children)
+  // 화면의 폴링이 로그인 여부가 정해진 뒤에만 돌게 한다 (덮개 뒤 화면·로그인 화면 아래 목록이 토큰 없이 요청하지 않게)
+  const ready = dataRequestsAllowed({ config, configError, status })
+  return createElement(AuthContext.Provider, { value }, createElement(AuthReadyContext.Provider, { value: ready }, children))
 }
 
 // 로그인 상태를 읽는다

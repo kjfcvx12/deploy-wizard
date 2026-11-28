@@ -64,7 +64,27 @@ export function renderGoogleButton(gisId, element, { client_id, onCredential }) 
   })
   // 다시 그려도 버튼이 겹치지 않게 비운다
   element.replaceChildren?.()
-  gisId.renderButton(element, { type: 'standard', theme: 'outline', size: 'large', text: 'signin_with', locale: 'ko' })
+  gisId.renderButton(element, gisButtonOptions(element))
+}
+
+// GIS 버튼의 최대 너비 (GIS 가 받는 가장 큰 값)
+const GIS_MAX_WIDTH = 400
+
+// 어두운 화면이면 검은 버튼, 아니면 흰 버튼 (웹 googleIdentity.js 의 gisButtonTheme 과 같다)
+const gisButtonTheme = (matchMedia) => {
+  try {
+    return typeof matchMedia === 'function' && matchMedia.call(globalThis, '(prefers-color-scheme: dark)')?.matches ? 'filled_black' : 'outline'
+  } catch {
+    return 'outline'
+  }
+}
+
+// renderButton 옵션 - 좁은 화면에서 잘리지 않게 상자 너비(최대 400)를 넘긴다. 너비를 모르면(0·없음) GIS 기본 너비
+export function gisButtonOptions(element, matchMedia = globalThis.matchMedia) {
+  const options = { type: 'standard', theme: gisButtonTheme(matchMedia), size: 'large', text: 'signin_with', locale: 'ko' }
+  const box = Math.floor(Number(element?.clientWidth))
+  if (Number.isFinite(box) && box > 0) options.width = Math.min(GIS_MAX_WIDTH, box)
+  return options
 }
 
 // 웹 번들은 GIS 가 버튼을 직접 그리므로 함수로 로그인하지 않는다 - GoogleWebButton 을 쓴다 (잘못 부르면 한국어 오류)

@@ -20,6 +20,7 @@ import { isProgress, repoName, showsEnvCard } from '../../src/constants'
 import { confirmAction } from '../../src/confirm'
 import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
+import { useAuthReady } from '../../src/auth/readyContext'
 import { monoFont, radius, spacing, useColors } from '../../src/theme'
 
 // 갱신 간격 (웹 DeployDetailPage 와 같다) - 진행 중이거나 로그가 들어오는 동안 1.5초, 조회가 실패하면 5초, 떠 있는 동안은 30초 (새 문제가 생기면 카드·점이 나타나게)
@@ -89,11 +90,14 @@ function DeployDetail({ d_id }) {
   }, [d_id, status === 'running'])
 
   // 문제 이력 - 다시 배포할 때, 실패가 막 쌓였을 때 새로 받는다
+  // 로그인 여부가 정해지기 전에는 받지 않는다 (덮개 뒤에서 토큰 없이 요청하지 않게)
+  const authReady = useAuthReady()
   useEffect(() => {
+    if (!authReady) return undefined
     let alive = true
     deployApi.getIssues(d_id).then((result) => alive && setIssues(result)).catch(() => {})
     return () => { alive = false }
-  }, [d_id, round, status])
+  }, [d_id, round, status, authReady])
 
   // 다른 화면(문제·설정)에서 돌아오면 한 번 새로 받는다 (처음 열 때는 usePolling 이 이미 받는다)
   const focusedOnce = useRef(false)

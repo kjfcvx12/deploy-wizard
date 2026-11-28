@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AppState } from 'react-native'
+import { useAuthReady } from '../auth/readyContext'
 
 // 앱이 백그라운드/비활성인지 (모르는 값은 활성으로 본다)
 const isPaused = (state) => state === 'background' || state === 'inactive'
@@ -22,6 +23,8 @@ export function usePolling(fn, getDelayMs, deps = []) {
   const runRef = useRef(null)
   fnRef.current = fn
   delayRef.current = getDelayMs
+  // 로그인 여부가 정해지기 전(로그인이 필요한데 로그아웃 상태 포함)에는 부르지 않는다 - 덮개 뒤·로그인 화면 아래 화면이 토큰 없이 요청하지 않게
+  const ready = useAuthReady()
 
   useEffect(() => {
     let alive = true
@@ -34,6 +37,7 @@ export function usePolling(fn, getDelayMs, deps = []) {
     setData(null)
     setError(null)
     setLoading(true)
+    if (!ready) return undefined
 
     const clear = () => {
       clearTimeout(timer)
@@ -102,7 +106,7 @@ export function usePolling(fn, getDelayMs, deps = []) {
       subscription.remove()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, deps)
+  }, [...deps, ready])
 
   // 기다리지 않고 지금 바로 한 번 부른다 (끌어당겨 새로고침, 다시 시도)
   const refresh = useCallback(() => (runRef.current ? runRef.current() : Promise.resolve()), [])

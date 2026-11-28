@@ -77,6 +77,12 @@ export function shouldTryRefresh({ platform, config, hasStoredRefresh }) {
 // 읽은 설정을 반영해도 되는지 - 가장 새 읽기이거나, 아직 설정이 하나도 없을 때 (겹친 읽기가 일찍 실패해도 시작의 설정은 받아서 "불러오는 중…" 에 갇히지 않게)
 export const acceptConfig = ({ mine, latest, hasConfig }) => mine === latest || !hasConfig
 
+// 화면이 데이터를 불러와도 되는지 - 설정을 알고 로그인 여부가 정해졌고, 로그인이 필요한 서버면 로그인했을 때만 (덮개 뒤 화면이 토큰 없이 요청하지 않게)
+export function dataRequestsAllowed({ config, configError, status }) {
+  if (configError || !config || status === 'unknown') return false
+  return !config.auth_required || status === 'signed_in'
+}
+
 // 설정 다시 읽기가 성공했을 때 연결 오류 표시를 거둘지 - 로그인 여부가 정해졌을 때만 (unknown 이면 거두는 순간 불러오는 중에 갇힌다)
 export const reloadClearsConfigError = (status) => status === 'signed_in' || status === 'signed_out'
 
