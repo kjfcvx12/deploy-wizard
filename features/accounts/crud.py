@@ -98,11 +98,15 @@ class Github_Installation_Crud:
 
 
     # 설치 정보 upsert - 이미 있으면 계정 정보만 갱신(주인은 그대로), 새로 만들 때만 u_id 를 주인으로. claim_verified_at 을 주면 확인 시각으로 적는다
+    # u_id 를 줬는데 이미 있는 행의 주인이 다르면(경쟁에서 진 쪽, 주인 없는 옛 행 포함) 아무것도 바꾸지 않고 그 행을 그대로 돌려준다 - 호출한 쪽이 주인을 비교해 github_taken 으로 닫는다
     @staticmethod
     async def crud_github_installation_upsert(db:AsyncSession, installation_id:int, account_login:str,
                                               account_type:str|None, repository_selection:str|None, u_id:int|None=None,
                                               claim_verified_at:datetime|None=None) -> Github_Installation:
         db_installation=await Github_Installation_Crud.crud_github_installation_get_by_installation_id(db, installation_id)
+
+        if db_installation and u_id is not None and db_installation.u_id != u_id:
+            return db_installation
 
         if db_installation:
             db_installation.account_login=account_login

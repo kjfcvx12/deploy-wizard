@@ -567,6 +567,36 @@ async def test_github_callback_race_different_users(client, monkeypatch):
         assert installation.u_id == winner
 
 
+# 경쟁에서 진 쪽은 이긴 쪽의 행을 건드리지 않는다 (최종 수정 m1) - "남의 것인가" 확인 뒤 upsert 사이에 이긴 쪽이 저장하면, 진 쪽의 upsert 가 이긴 쪽 행의 계정 정보·상태·확인 시각을 덮어쓰지 않고 github_taken
+@pytest.mark.asyncio
+async def test_github_callback_race_loser_leaves_winner_row_untouched(client, monkeypatch):
+    from datetime import datetime
+    from features.accounts.models import Github_Installation
+
+    a, b=await users_on(monkeypatch)
+    fake_github_oauth(monkeypatch, {890})
+    claim_b=claim_state_of(await setup_leg(client, await install_state(client, auth_header(b)), 890))
+    verified_at=datetime(2026, 11, 1, 9, 0, 0)
+
+    # B 의 확인(없음)이 끝난 뒤 A 가 먼저 저장을 마친 상황 - 앱 설치 조회 시점에 A 의 행을 커밋해 둔다
+    async def fetch_after_winner_saved(installation_id):
+        async with AsyncSessionLocal() as other:
+            other.add(Github_Installation(installation_id=installation_id, account_login="winner-login", account_type="User",
+                                          repository_selection="selected", status="active", u_id=a, claim_verified_at=verified_at))
+            await other.commit()
+        return {"account": {"login": "loser-login", "type": "Organization"}, "repository_selection": "all"}
+
+    monkeypatch.setattr(accounts_module.Github_Service, "services_github_installation_fetch", staticmethod(fetch_after_winner_saved))
+
+    response=await client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_b}, follow_redirects=False)
+    assert response.headers["location"] == "/accounts?connected=github_taken"
+
+    async with AsyncSessionLocal() as db:
+        installation=(await db.execute(select(Github_Installation))).scalars().one()
+        assert installation.u_id == a and installation.account_login == "winner-login" and installation.account_type == "User"
+        assert installation.repository_selection == "selected" and installation.claim_verified_at == verified_at
+
+
 # 켬 모드에서 GitHub 가 설치를 바꾸고 돌려보낸 요청(setup_action=update, state 없음) - 오류가 아니라 /accounts 로 조용히 돌려보내고 아무것도 저장하지 않는다
 @pytest.mark.asyncio
 async def test_github_callback_update_without_state_is_neutral(client, monkeypatch):
