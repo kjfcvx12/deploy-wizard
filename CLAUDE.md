@@ -26,6 +26,7 @@ Spec: `AWS_자동배포마법사_개인프로젝트_기획서.pdf`. Code comment
 | `docs/api-spec.md` | changing a router (update in same change) |
 | `docs/ui-spec.md` | changing UI |
 | `docs/aws-notes.md` | writing/editing any boto3 call |
+| `docs/github-notes.md` | writing/editing any GitHub API call |
 | `docs/milestones.md` | what to do next |
 
 ## Layout — by feature, not back/front
