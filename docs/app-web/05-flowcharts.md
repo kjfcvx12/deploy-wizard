@@ -132,8 +132,10 @@ sequenceDiagram
     participant G as Google
     participant S as 서버
     participant D as DB
+    C->>S: GET /api/auth/config (공개: 로그인이 필요한지·할 수 있는지, 웹 클라이언트 ID)
+    S-->>C: auth_required, login_available, google_client_id_web 등
     U->>C: [Google로 로그인]
-    C->>G: 로그인 요청 (앱: 시스템 브라우저 + PKCE)
+    C->>G: 로그인 요청 (안드로이드 앱: 네이티브 계정 선택 창, 웹·앱 웹 번들: GIS 버튼)
     G-->>C: id_token
     C->>S: POST /api/auth/google {id_token, platform}
     S->>G: 서명 키로 id_token 검증 (aud, iss, exp)
@@ -141,7 +143,7 @@ sequenceDiagram
     S->>D: google_sub로 사용자 조회 또는 생성
     S->>D: 리프레시 토큰의 해시 저장
     S-->>C: access_token (짧음) + refresh_token
-    C->>C: 앱: 보안 저장소 / 웹: httpOnly 쿠키
+    C->>C: 액세스 토큰은 메모리 / 리프레시는 안드로이드 앱: 보안 저장소, 웹·앱 웹 번들: httpOnly 쿠키
     Note over C,S: 이후 모든 요청에 Authorization: Bearer
     C->>S: API 호출
     S-->>C: 401 (토큰 만료)
@@ -149,6 +151,8 @@ sequenceDiagram
     S->>D: 쓴 토큰 폐기, 새 토큰 저장 (회전)
     S-->>C: 새 토큰 (재시도)
 ```
+
+구현 메모 (로그인 화면 계획, 2026-11-28): 갱신은 한 번만 한다 - 웹은 여러 탭이 `navigator.locks` 잠금과 `BroadcastChannel`로 하나로 묶고, 요청은 401 이면 갱신 한 번 뒤 한 번만 다시 보낸다 (`/api/auth/google`·`refresh`·`logout`·`config`는 재시도에서 뺀다). 갱신이 401·403 으로 거절되면 로그인 화면으로 가고, 연결 실패·5xx 는 로그아웃으로 보지 않는다. 시작할 때는 먼저 `GET /api/auth/config`를 읽고, 로그인을 끈 서버(`auth_required: false`)에서 갱신해 볼 단서가 없으면 갱신 요청을 보내지 않는다 (단서: 웹은 이 브라우저가 로그인한 적 있다는 표시, 안드로이드 앱은 보안 저장소의 리프레시. 앱 웹 번들은 쿠키를 볼 수 없어 로그인이 열린 서버에서 시작마다 한 번 시도한다. 옛 서버의 404 는 갱신도 하지 않는 끔). 로그아웃은 앱이 푸시 기기 등록 해제 → 서버 로그아웃 → 저장값 삭제 → Google 로그아웃 순서다. 실제 Google 로그인은 아직 해 보지 않았다.
 
 ## 6. 환경변수 감지와 입력
 

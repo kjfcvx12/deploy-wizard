@@ -43,7 +43,7 @@ Claude 에서 배포 마법사를 쓰는 로컬 MCP 서버(`features/mcp`, 도�
 
 ## 로그인 백엔드 (2026-11-17, 브랜치 `feat/login-backend`)
 
-Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(MCP)·소유권 필터(배포·계정·알림 등)·사용자 정보 암호화·계정 삭제·옛 DB 이전 스크립트(`scripts/migrate_login.py`)가 들어왔다. 구조는 [`architecture.md`](./architecture.md) "로그인과 소유권", API 는 [`api-spec.md`](./api-spec.md) "인증 공통"·"Auth". **`AUTH_ENABLED` 기본은 `false`** — 웹·앱·MCP 는 지금처럼 동작한다. `pytest`·`npm run test:web`·`npm run build`로만 확인했고 **실제 Google 로그인, 실제 `data/wizard.db` 이전, 로그인을 켠 상태의 웹·앱은 아직 확인 전이다.** 웹·앱 로그인 화면은 아직 없다 (별도 계획).
+Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(MCP)·소유권 필터(배포·계정·알림 등)·사용자 정보 암호화·계정 삭제·옛 DB 이전 스크립트(`scripts/migrate_login.py`)가 들어왔다. 구조는 [`architecture.md`](./architecture.md) "로그인과 소유권", API 는 [`api-spec.md`](./api-spec.md) "인증 공통"·"Auth". **`AUTH_ENABLED` 기본은 `false`** — 웹·앱·MCP 는 지금처럼 동작한다. `pytest`·`npm run test:web`·`npm run build`로만 확인했고 **실제 Google 로그인, 실제 `data/wizard.db` 이전, 로그인을 켠 상태의 웹·앱은 아직 확인 전이다.** 웹·앱 로그인 화면은 이 시점에는 없었고 아래 "로그인 화면"에서 만들었다.
 
 ### 소유자가 할 일 (열린 항목)
 
@@ -54,7 +54,15 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 5. (선택) 멈춘 배포가 ECR 이미지를 남겼으면 계정 삭제를 막을지 — 지금은 막지 않고 응답 `leftover_ecr_repositories`로 알린다.
 6. Google Cloud OAuth 클라이언트 ID 만들기(웹 `GOOGLE_CLIENT_ID_WEB`, 안드로이드 `GOOGLE_CLIENT_ID_ANDROID`)와, 앱의 안드로이드 로그인을 위한 EAS 설정. iOS 는 2026-11-16 에 빠졌고 한 줄로 되살릴 수 있다 (`LOGIN_PLATFORMS`).
 7. 에이전트가 실수로 만든 `C:\c` 폴더(시험용 가짜 DB 하나)를 소유자가 지운다 — 시스템 경로라 에이전트가 지우지 못했다.
-8. 웹·앱 로그인 화면은 아직 없다. 화면이 생기기 전에는 `AUTH_ENABLED=true`로 켜지 않는다. 켜기 전까지 웹 UI·앱·MCP 는 토큰 없이 동작한다.
+8. 웹·앱 로그인 화면은 아래 "로그인 화면"에서 만들었다 (`test`에 합친 뒤부터 쓸 수 있다). 켜기 전까지 웹 UI·앱·MCP 는 토큰 없이 동작한다. 켜는 순서는 루트 `README.md`의 "Google 로그인과 켜는 순서".
+
+## 로그인 화면 (2026-11-28, 브랜치 `feat/login-screens`, 아직 `test`에 합치지 않음)
+
+계획 [`superpowers/plans/2026-11-17-login-screens.md`](./superpowers/plans/2026-11-17-login-screens.md) Task 1~11 코드·문서가 끝났고, 최종 확인·전체 브랜치 리뷰·`test` 병합(Task 12)이 남았다. 웹(`/login`·`/me`·개인 토큰·경로 보호·탭 간 동기화)과 앱(안드로이드 네이티브 Google 로그인, 앱 웹 번들 GIS, `expo-secure-store`, `/login`·`/me`·`/delete-account`)에 화면이 생겼고, 서버에는 공개 `GET /api/auth/config` 하나만 더했다. 화면 설명은 [`ui-spec.md`](./ui-spec.md) "5. 로그인·내 정보"와 "앱", 구조는 [`architecture.md`](./architecture.md) "클라이언트 토큰 흐름", 기록은 [`worklog/2026-11-28.md`](./worklog/2026-11-28.md). **`AUTH_ENABLED`는 켜지 않았고 기본 `false` 그대로다.** `.env`·`data/wizard.db`도 건드리지 않았다.
+
+- **확인한 것** (개발 중 보고 값, Task 12 에서 한 번에 다시 돈다): 웹 `npm run test:web` 190개·`npm run build`, `pytest`의 `tests/test_auth_config.py` 10개, 앱 `npx jest` 1290개·`npx expo export --platform web`. 모두 가짜 `fetch`·가짜 잠금·목 모듈이다.
+- **하지 않은 것**: 실제 Google 로그인(웹 GIS·안드로이드 개발 빌드), 실제 `data/wizard.db` 이전, 로그인을 켠 서버와 웹·앱의 왕복, 실제 기기·에뮬레이터, 서버가 안드로이드 토큰의 `aud`(웹 클라이언트 ID)를 받아들이는지, 실제 GIS 버튼의 320px 폭과 다크 테마, 실제 두 탭·실제 쿠키, 안드로이드 뒤로가기 쌓임(jest 호출 순서로만 확인), 로그아웃 때 기기 해제·다시 등록의 실제 서버 반영. Task 12 의 최종 수정 묶음(로그아웃 뒤 늦은 갱신 버림, 쌓인 화면 걷기, 기기 해제 실패 시 번호 유지, 로그아웃 뒤 이동, 설정 읽기 경쟁, 사용자 바뀜, GIS 폭)은 끝났고 남은 것은 `app/README.md` "알려진 빈틈"과 `ui-spec.md` 5절(시계 되감김은 알려진 한계)에 적었다.
+- **소유자가 하는 것** (계획의 "소유자 수동 확인" M-1~M-7): 끔 모드 그대로인지(M-1), 웹 실제 Google 로그인(M-2), 개인 토큰으로 MCP 호출(M-3), `AUTH_ENABLED=true` 뒤 새로고침·두 탭·로그아웃·GitHub 설치 복귀(M-4), 안드로이드 개발 빌드 로그인(M-5), 푸시 다시 등록·기기 해제(M-6), 시험 계정 삭제(M-7). 선행 작업은 Google Cloud 웹 클라이언트 ID·`.env` 키·EAS 프로젝트와 안드로이드 OAuth 클라이언트(P1~P4), 켜는 시점(D-S6)과 남이 쓰기 전 관문(D-S7)은 이 계획이 정하지 않았다.
 
 ## 다음에 할 일
 

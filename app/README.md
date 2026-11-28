@@ -22,11 +22,13 @@ cp .env.example .env     # 서버 주소를 환경에 맞게 고친다
 계정 연결 화면의 템플릿 내려받기 링크(`/api/accounts/aws/template`)는 서버가 준 상대 경로에 이 주소를 붙여 연다. 그래서 `localhost` 로 빌드한 앱은 실제 폰에서 이 링크를 열 수 없다. 폰에서 쓰려면 위 표의 LAN 주소로 빌드해야 한다. GitHub 설치를 마친 뒤 GitHub 이 부르는 콜백(서버의 `/github/callback`)이 설치를 저장한다. 그래서 GitHub 앱에 등록된 콜백 주소가 **폰의 브라우저에서 열려야** 한다. 열리지 않으면 설치가 저장되지 않아 앱으로 돌아와도 아무것도 바뀌지 않는다 (앱은 `아직 설치가 확인되지 않았습니다 ...` 안내를 보이고, 그 경우 PC 에서 연결해야 한다). 앱은 콜백이 보내는 `?connected=github` 페이지를 쓰지 않고, 앱으로 돌아오면 목록을 다시 읽는다 (아래 "플랫폼별로 다르게 한 것").
 
 값은 빌드할 때 코드에 박힌다. 바꾼 뒤에는 `npx expo start --clear` 로 다시 켠다.
-서버는 인증이 없는 로컬 전용이다 (1단계). 밖에 열지 않는다. 로그인·토큰 코드는 아직 없다.
+서버는 기본이 인증이 꺼진 로컬 전용이다 (1단계). 밖에 열지 않는다. 로그인 코드는 있다 (`src/auth/`, 화면은 `app/login.js`·`app/me.js`·`app/delete-account.js`). 서버가 로그인 필수(`auth_required`)로 켜져 있을 때만 로그인 화면이 열리고, 꺼져 있으면 지금처럼 바로 쓴다 (`AUTH_ENABLED` 기본은 `false`이고 이 앱 작업은 켜지 않았다). 서버가 로그인을 열어 두었으면(`login_available`) 끈 서버에서도 목록의 `로그인` 칩으로 로그인할 수 있다. 이 저장소에서 로그인을 켠 서버나 실제 기기로 돌려 보지는 못했다 (아래 "로그인 (2026-11-28)").
+
+**Google 로그인은 네이티브 모듈이 들어간 EAS 빌드(APK)에서만 된다. Expo Go 는 네이티브 모듈이 없어 지원하지 않는다** (`expo-dev-client` 는 이 앱에 설치돼 있지 않다. 개발 클라이언트를 쓰려면 따로 설치해야 한다) (앱은 `개발 빌드에서만 Google 로그인을 할 수 있습니다 ...` 안내를 보인다). 안드로이드는 `@react-native-google-signin/google-signin` 17.0.0 의 무료(Original) API 를 쓰고, 이 판은 안드로이드에서 옛 Google Sign-In SDK 를 쓴다 (라이브러리 README: `It uses the legacy Google Sign-In SDK on Android`, 현대 구현은 유료 판). 지원 종료 시점은 라이브러리 문서로 따로 확인해야 한다 (verify against the library docs). 라이브러리 호출은 `src/auth/google.js` 한 파일에만 있고, 웹 번들은 `google.web.js`(GIS)·`GoogleWebButton.web.js` 를 쓴다. 앱은 웹 클라이언트 ID 만 `configure` 에 넘기고 (서버가 안드로이드 로그인의 `aud` 로 웹 클라이언트 ID 를 받는다), `app.json` 의 플러그인에는 옵션이 없다 (`iosUrlScheme` 은 iOS 전용이라 넣지 않았다).
 
 `.env` 는 커밋하지 않는다 (`app/.env` 는 `.gitignore` 에 있다). Windows PowerShell 에서는 `cp` 대신 `Copy-Item .env.example .env` 를 쓴다.
 
-웹으로 띄운 앱(`npx expo start --web --port 8082`)이 실제 서버를 부르면 서버의 CORS 가 막는다. 서버는 기본으로 `http://localhost:5173`, `http://127.0.0.1:5173` 에서 온 요청만 받기 때문이다 (`CORS_ORIGINS`). 웹에서 실제 서버로 붙여 보려면 서버 `.env` 의 `CORS_ORIGINS` 에 `http://localhost:8082` 를 더한다. 안드로이드는 브라우저가 아니라서 CORS 가 걸리지 않는다. 모의 API 로 확인한 방법은 아래 "확인한 것과 못 한 것"에 있다.
+웹으로 띄운 앱(`npx expo start --web --port 8082`)이 실제 서버를 부르면 서버의 CORS 가 막는다. 서버는 기본으로 `http://localhost:5173`, `http://127.0.0.1:5173` 에서 온 요청만 받기 때문이다 (`CORS_ORIGINS`). 웹에서 실제 서버로 붙여 보려면 서버 `.env` 의 `CORS_ORIGINS` 에 `http://localhost:8082` 를 더한다. **로그인도 마찬가지다**: 웹 번들의 로그인·갱신·로그아웃은 쿠키(`dw_refresh`)를 쓰고 서버가 쿠키로 온 요청의 `Origin` 이 `CORS_ORIGINS` 에 있는지 확인하므로(없으면 403), 이 주소가 없으면 앱 웹 번들에서 로그인할 수 없다. Google Cloud 의 웹 클라이언트에도 승인된 JavaScript 원본으로 `http://localhost:8082` 를 등록해야 GIS 버튼이 동작한다. 안드로이드는 브라우저가 아니라서 CORS 가 걸리지 않는다. 모의 API 로 확인한 방법은 아래 "확인한 것과 못 한 것"에 있다.
 
 ## 실행
 
@@ -47,6 +49,7 @@ src/theme.js      색 토큰, 간격, useColors()
 src/components/   화면 조각 (StatusBadge, AdvicePanel, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, ui)
 src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
+src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
 src/confirm.js    확인 창 (앱은 Alert, 웹은 브라우저 confirm)
 src/hooks/        usePolling (주기 호출, 백그라운드에서는 멈춤, STOP_POLLING 으로 중단), useOnForeground (앱이 다시 앞으로 올 때 한 번 부름), useUnreadCount (안 읽은 알림 수), usePushSetup, useNotificationRouting
 src/ops/          인시던트·알림 상수와 문구(constants), 시각·타임라인(format), 앱 링크 검사(links), 푸시(push, notifications, notifications.web), 알림 설정 문구(notificationSettings)
@@ -70,10 +73,26 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `/notification-settings` | 알림 설정 (D2): 메일·푸시 스위치, 알림 종류 6개 스위치(바꾸면 전체 종류 배열을 `PATCH /notifications/settings` 로 보냄). 푸시 줄에서만 OS 권한을 묻는다 (아래 "푸시 알림"). 한 화면에 맞춤: 종류는 2열 타일이고 종류별 설명은 `설명 보기` 를 눌러야 펼친다 (스크린리더에는 항상 읽힘), 저장·오류 안내는 맨 아래 자리 (아래 "한 화면 규칙"). 360×740 에서는 설명을 펼치거나 오류 안내가 2줄이면 안 맞아 스크롤된다 | 웹 `/notification-settings` |
 | `/deploy-settings/[d_id]` | 배포 설정 (D2): `새 커밋이 오면 자동 재배포`·`문제가 생기면 자동 복구` 스위치. 바꾼 항목만 `PATCH /deploys/{d_id}/settings` 로 보낸다 (실패하면 그 스위치만 되돌림). 배포 상세의 `설정` 버튼으로 들어간다. 한 화면에 맞춤: 안내는 맨 아래 자리 (아래 "한 화면 규칙") | 웹 `/deploys/:d_id/settings` |
 | `/accounts` | 계정 연결 (C2): 블록 카드 목록(추가·삭제·`선택`), 블록마다 AWS 상자(7단계 안내, 역할 ARN, 연결 확인, 스택 업데이트 안내, 템플릿 파일 삭제, 연결 해제, 기존 계정 고르기)와 GitHub 상자(설치 열기, 돌아오면 확인, 연결 해제, 기존 계정 고르기). 아래로 당겨 새로고침 | `/accounts` (M6, B-01~B-07) |
+| `/login` | 로그인 (S-01, 로그인 화면 계획): 한 화면(`FitScreen`)에 Google 로그인 버튼(웹 번들은 GIS 버튼), 끈 서버면 `로그인하지 않고 계속`. 서버가 로그인 필수일 때 로그인하지 않으면 모든 화면이 이쪽으로 온다 | `/login` |
+| `/me` | 내 정보 (S-15, 로그인 화면 계획): 이름·이메일·사진, `알림 설정`, `로그아웃`(확인 창 뒤, 푸시 기기 등록도 해제), `계정 삭제`. 목록의 `내 정보` 칩으로 들어온다. 개인 토큰 화면은 없다 (웹에서 만든다) | `/me` |
+| `/delete-account` | 계정 삭제 (S-16, 로그인 화면 계획): 확인 창 뒤 삭제, 409 면 살아 있는 서비스 버튼, 성공하면 결과와 남은 ECR 저장소 목록 | `/me` 의 `계정 삭제` 카드 |
 
 목록 머리줄에는 알림 종(`🔔`, 안 읽은 수 배지 `99+` 까지)과 `＋ 새 배포` 가 있고, 그 밑 줄에 `계정 연결`·`알림 설정` 칩이 있다. 끝나지 않은 인시던트가 있는 배포는 목록 위에 `{레포}에 문제가 있습니다 · 자동 복구 중` (자동 복구가 꺼져 있거나 인시던트가 `needs_action` 이면 `확인이 필요합니다`) 배너가 한 줄씩 나오고 누르면 인시던트 화면으로 간다. `running` 카드에는 헬스 점이 붙는다. 배포 상세에는 인시던트 카드가 있다. 목록은 화면에 다시 올 때마다 새로 읽는다. `/new` 는 `계정 연결` 에서 `선택`한 블록(없으면 쓸 수 있는 블록이 하나뿐일 때 그것)을 미리 고르고, 쓸 수 있는 연결이 없으면 `계정 연결 열기` 안내를 보여 준다. `계정 연결` 에 다녀와 다시 보이면 연결 목록을 다시 읽는다 (직접 고른 선택은 덮지 않고, 고른 블록이 사라지거나 쓸 수 없게 되면 선택과 분석 결과를 비운다).
 
-없는 것: 인시던트 목록 화면(상세만 있다), 로그인, 스토어 빌드(EAS), 운영 에이전트, 오프라인 저장, 생체 인식 잠금, GitHub·AWS 에서 앱으로 돌아오는 딥링크, 웹의 "PC에서 이어서 하기" 같은 링크. 앱 이름과 번들 ID(`app.json`)는 임시값이다.
+없는 것: 인시던트 목록 화면(상세만 있다), 스토어 빌드(EAS), 운영 에이전트, 오프라인 저장, 생체 인식 잠금, GitHub·AWS 에서 앱으로 돌아오는 딥링크, 웹의 "PC에서 이어서 하기" 같은 링크. 앱 이름과 번들 ID(`app.json`)는 임시값이다.
+
+## 로그인 (2026-11-28, 로그인 화면 계획, 브랜치 `feat/login-screens` - 아직 `test`에 합치지 않음)
+
+화면 규칙과 웹과 다른 점은 `docs/ui-spec.md`의 "앱" 로그인 절, 서버 쪽은 `docs/api-spec.md`의 "인증 공통"·"Auth". 여기서는 앱을 돌리는 사람이 알아야 할 것만 적는다.
+
+- **개발 빌드가 필요하다.** 안드로이드 Google 로그인은 네이티브 모듈(`@react-native-google-signin/google-signin` 17.0.0)이라 Expo Go 에서는 되지 않는다. 앱은 `개발 빌드에서만 Google 로그인을 할 수 있습니다 (Expo Go 는 지원하지 않습니다)`를 보인다. 이 앱에는 EAS 프로젝트·`expo-dev-client`가 아직 없어서 개발 빌드를 만들려면 소유자가 먼저 EAS 를 설정해야 한다 (푸시 상태가 `no_project`인 것과 같은 이유). 웹 번들(`npx expo start --web --port 8082`)은 Google Identity Services 버튼을 쓰므로 개발 빌드 없이 된다.
+- **소유자가 준비할 것**: 서버 `.env` 의 `GOOGLE_CLIENT_ID_WEB`(앱도 이 웹 클라이언트 ID 를 `configure`에 넘긴다)·`AUTH_JWT_KEY`·`AUTH_ALLOWED_EMAILS`, 안드로이드 OAuth 클라이언트(패키지 이름 + 개발 빌드 서명 키의 SHA-1, 서버 `GOOGLE_CLIENT_ID_ANDROID`), 웹 번들로 시험하면 `CORS_ORIGINS` 와 Google 웹 클라이언트의 승인된 JavaScript 원본에 `http://localhost:8082`. 서명 키·클라이언트 ID 가 맞지 않으면 안드로이드가 `DEVELOPER_ERROR`를 내고 앱은 `Google 로그인 설정이 맞지 않습니다 (앱 서명 SHA-1·OAuth 클라이언트 확인)`를 보인다.
+- **토큰**: 액세스는 메모리에만, 리프레시 원문은 `expo-secure-store`(키 `dw-refresh`)에만 둔다. `AsyncStorage`에는 로그인 토큰이 없고, 사용자마다 달라지는 저장값(`dw-picked-block`, 푸시 기기 번호 `dw-push-device`)은 로그아웃·계정 삭제 때 지운다 (`dw-push-card-dismissed`는 기기 단위라 남긴다). 웹 번들은 보안 저장소가 웹을 지원하지 않아 쿠키를 쓴다.
+- **iOS 는 로그인을 지원하지 않는다** (`src/auth/platform.js`의 `loginPlatform()`이 `null`). 다시 넣을 때 할 일은 `docs/app-web/README.md`의 "iOS 를 다시 넣을 때 할 일".
+- 앱 `src/auth/logic.js`는 웹 `features/auth/ui/authLogic.js`와, `src/auth/session.js`는 웹 `shared/ui/session.js`와 같은 의미를 옮겨 적은 것이다 (앱은 `app/` 밖을 가져오지 않는다). 한쪽을 고치면 다른 쪽도 고친다.
+
+**확인한 것**: `npx jest` 1290개 통과 (보안 저장소·Google 라이브러리·내비게이션·`fetch`는 목, 보고된 값이고 Task 12 에서 다시 돈다), `npx expo export --platform web` 통과.
+**확인 못 한 것**: 실제 Google 로그인(안드로이드 개발 빌드, 웹 번들 GIS), 서버가 안드로이드 `id_token`의 `aud`(웹 클라이언트 ID)를 받아들이는지, 실제 기기·에뮬레이터, 로그인을 켠 서버와의 왕복, 로그인 뒤 푸시 다시 등록과 로그아웃 때 기기 해제의 실제 서버 반영, 앱을 껐다 켜도 로그인이 유지되는지, 웹 번들의 `inert`(jest 로 못 본다), `/login`·`/me`·`/delete-account`의 360×740·390×844 한 화면 맞춤 (모의 API Playwright 는 Task 12 예정). 무료 판 라이브러리가 쓰는 옛 Google Sign-In SDK 의 지원 종료 시점도 라이브러리 문서로 따로 확인해야 한다.
 
 ## 한 화면 규칙 (계획 F, 2026-11-15)
 
@@ -219,6 +238,13 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 - 알림 종류 스위치들이 하나의 잠금을 공유한다 (한 번에 하나만 저장).
 - 이 기기가 준비되지 않았으면 전체(모든 기기 공통) 푸시 설정을 끌 수 없다.
 - 배포 설정을 바꿔도 이미 열려 있는 배포 상세는 그 값을 다음 포커스·폴링 때에야 읽는다.
+
+로그인 (2026-11-28) - 마지막 수정 뒤에도 남은 것:
+- 로그아웃 때 기기 해제가 연결 실패로 끝나면 기기 번호를 남겨 다음 로그인이 옮기지만, 그 사이 서버는 이 기기에 이전 사용자의 알림을 보낼 수 있다 (안내 문구는 따로 없다).
+- 시작 때 띄운 연결 오류 덮개는 로그인 여부가 아직 정해지지 않았으면 설정 다시 읽기가 성공해도 남는다 (`다시 시도`, 앱이 앞으로 올 때 다시 시도) - 걷으면 불러오는 중에 갇히기 때문.
+- 웹 번들의 GIS 불러오기 실패 문구는 "새로고침해 주세요"다 (앱 로그인 화면에는 GIS [다시 시도] 버튼이 없다).
+- 알림·딥 링크로 열린 경로는 로그인 뒤에 돌아가지 않는다 (앱에는 `next`가 없다, 알림 탭은 로그인 뒤 한 번 옮긴다).
+- 실제 기기·실제 Google·실제 서버(`AUTH_ENABLED=true`)로는 확인하지 못했다 (안드로이드 뒤로가기 쌓임은 jest 의 호출 순서로만 확인).
 
 계정 연결 (C2):
 - `계정 추가` 요청이 서버에서는 끝났는데 앱의 15초 제한이 먼저 끝나면 ExternalId 를 받지 못한다. 새 계정은 `역할 등록 대기` 로 남고 `역할 ARN 입력` 의 이어서 하기 안내(ExternalId 를 다시 볼 수 없다는 설명)로 이어 갈 수 있다.

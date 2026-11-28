@@ -250,3 +250,34 @@ describe('usePolling', () => {
     expect(result.current.error).toBeNull()
   })
 })
+
+// S2: 로그인 여부가 정해지기 전(또는 로그인이 필요한데 로그아웃 상태)에는 부르지 않는다 - 덮개 뒤 화면이 토큰 없이 요청하지 않게
+describe('usePolling - 로그인 준비 전에는 부르지 않는다', () => {
+  const { AuthReadyContext } = require('../auth/readyContext')
+  const React = require('react')
+
+  test('준비 전에는 부르지 않고, 준비되면 한 번 부른다, 다시 막히면 멈춘다', async () => {
+    let ready = false
+    const wrapper = ({ children }) => React.createElement(AuthReadyContext.Provider, { value: ready }, children)
+    const fn = jest.fn(async () => 1)
+    const { result, rerender } = await renderHook(() => usePolling(fn, () => 1000), { wrapper })
+    await act(async () => {})
+    expect(fn).not.toHaveBeenCalled()
+    expect(result.current.loading).toBe(true)
+    ready = true
+    await act(async () => { rerender({}) })
+    expect(fn).toHaveBeenCalledTimes(1)
+    expect(result.current.data).toBe(1)
+    ready = false
+    await act(async () => { rerender({}) })
+    await act(async () => { jest.advanceTimersByTime(5000) })
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+
+  test('AuthProvider 밖(화면 단독)은 지금처럼 바로 부른다', async () => {
+    const fn = jest.fn(async () => 1)
+    await renderHook(() => usePolling(fn, () => 1000))
+    await act(async () => {})
+    expect(fn).toHaveBeenCalledTimes(1)
+  })
+})
