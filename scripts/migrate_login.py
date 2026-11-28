@@ -221,7 +221,14 @@ def command_encrypt(db_path:Path, backup_dir:Path, yes:bool) -> int:
     return 0
 
 
-# 주인 지정 - 이메일(블라인드 인덱스)로 사용자를 찾아 주인 없는 행만 그 사용자로. 보기만 / --yes 면 백업 먼저
+# 주인 지정·서버 계정 허락을 못 하는 이유 문구 - 암호화(이전)가 덜 됐을 때와 새 열 하나만 없을 때를 가른다 (둘 다 아니면 부르지 않는다)
+def message_not_ready(not_migrated:bool) -> str:
+    if not_migrated:
+        return "아직 암호화(이전) 전입니다. 먼저 서버를 끄고 encrypt --yes 를 실행하세요."
+    return "새 열(users.server_aws_allowed)이 아직 없습니다. 서버를 한 번 켜거나(서버가 열을 더합니다) encrypt --yes 로 열을 더한 뒤 다시 실행하세요."
+
+
+# 주인 지정 - 이메일(블라인드 인덱스)로사용자를 찾아 주인 없는 행만 그 사용자로. 보기만 / --yes 면 백업 먼저
 def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> int:
     engine=migrate_readonly_engine(db_path)
     try:
@@ -236,7 +243,7 @@ def command_assign_owner(db_path:Path, backup_dir:Path, email:str, yes:bool) -> 
         engine.dispose()
 
     if left or missing or flag_missing:
-        print("아직 암호화(이전) 전입니다. 먼저 서버를 끄고 encrypt --yes 를 실행하세요.")
+        print(message_not_ready(bool(left or missing)))
         return 1
     if u_id is None:
         print("그 이메일로 로그인한 사용자가 없습니다. 먼저 그 계정으로 한 번 로그인하세요.")
@@ -305,7 +312,7 @@ def command_server_aws(db_path:Path, backup_dir:Path, email:str, allow:bool, yes
         engine.dispose()
 
     if left or missing or flag_missing:
-        print("아직 암호화(이전) 전입니다. 먼저 서버를 끄고 encrypt --yes 를 실행하세요.")
+        print(message_not_ready(bool(left or missing)))
         return 1
     if u_id is None:
         print("그 이메일로 로그인한 사용자가 없습니다. 먼저 그 계정으로 한 번 로그인하세요.")

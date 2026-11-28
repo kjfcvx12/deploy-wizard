@@ -880,6 +880,35 @@ def test_migrate_server_aws_set_needs_column(tmp_path):
     engine.dispose()
 
 
+# 암호화는 끝났고 새 열(users.server_aws_allowed)만 없을 때 - "암호화 전"이 아니라 실제 원인을 말한다 (최종 수정 m4). 암호화 전이면 옛 문구 그대로
+def test_migrate_new_column_missing_message(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    add_user(engine, "owner@example.com", "sub-a")
+    engine.dispose()
+
+    check=sqlite3.connect(db_path)
+    try:
+        check.execute("ALTER TABLE users DROP COLUMN server_aws_allowed")
+        check.commit()
+    finally:
+        check.close()
+    capsys.readouterr()
+
+    for command in (["assign-owner"], ["server-aws", "--allow"]):
+        assert script.main(command + ["--email", "owner@example.com", "--yes"] + args) == 1
+        out=capsys.readouterr().out
+        assert "users.server_aws_allowed" in out and "새 열" in out and "아직 없습니다" in out
+        assert "아직 암호화" not in out and "owner@example.com" not in out
+
+    # 암호화 전(평문이 남은 옛 DB)은 지금처럼 이전 안내
+    old_path=make_old_db(tmp_path / "old.db")
+    old_args=["--db", str(old_path), "--backup-dir", str(tmp_path / "old-backups")]
+    assert script.main(["server-aws", "--allow", "--email", "owner@example.com"] + old_args) == 1
+    assert "아직 암호화(이전) 전입니다" in capsys.readouterr().out
+
+
 def test_migrate_assign_owner_grants_server_aws(tmp_path, monkeypatch, capsys):
     script=load_script("migrate_login")
     db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
