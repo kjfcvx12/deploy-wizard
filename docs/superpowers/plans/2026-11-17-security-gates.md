@@ -54,6 +54,7 @@
 | 조직 설치에서 관리자가 아닌 구성원도 목록에 보이는가 | G4c | 구성원이 보이면 "설치자 증명"은 더 약해진다(한계 그대로) — 소유자 판단 |
 | 사용자 권한 설정 없이 `GET /user/installations` 가 되는가 | G4d | 안 되면 `list_failed` → 항상 `github_unverified`. 앱 설정 변경 필요 |
 | `redirect_uri` 를 생략해도(= `GITHUB_APP_OAUTH_REDIRECT_URI` 비움) 인가·교환이 통하는가 | G3b·G8 | 안 되면 `.env`에 그 값을 넣는다(코드 변경 없음) |
+| 이미 앱을 승인한 사용자가 authorize 주소를 열면 승인 화면 없이 바로 돌아오는가 (피해자가 열기만 해도 설치가 묶이는지) | G11 | 그렇다면 D7(쿠키 nonce)의 필요가 커진다 — 소유자 외에게 열기 전 반드시 D7 을 정한다 |
 | Client ID 형식 | G9b | 영향 없음(적을 곳만 맞으면 됨) |
 
 ## Review Focus
@@ -64,7 +65,7 @@
 4. **주인 없는 행(u_id NULL, assign-owner 전)**: 켬 모드에서 서버 계정을 쓰는 만들기·갱신은 거절되고, 요금을 줄이는 정리(멈춤·삭제·session_end)만 된다 → Task 4(`test_binding_ownerless_denied_except_cleanup`).
 5. **끔 모드 회귀**: `code` 없는 Setup URL 콜백, 연결 없는 배포, 끊긴 연결 배포가 지금처럼 동작하고 새 OAuth 콜백은 끔 모드에서 아무것도 하지 않는다 → Task 3(`test_github_callback_off_mode_unchanged`), Task 4(`test_binding_off_mode_unchanged`).
 6. **서명 state 묶음**: `gh_claim` 은 `gh_state`·액세스 토큰과 종류(typ)로 서로 대신 쓸 수 없고, 변조·만료·`i` 없음은 `github_error`, 교환·목록 호출 0번. 두 왕복 사이에 `installation_id`를 바꿔 끼울 수 없다(OAuth 콜백은 `installation_id`를 쿼리로 받지 않고 state 의 `i`만 쓴다) → Task 3(`test_github_oauth_callback_state_binding`).
-7. **알려진 한계 — state 는 소지자 토큰**: OAuth 콜백은 브라우저 리다이렉트라 로그인 토큰이 없고 서명 state 의 `u`만 믿는다. 공격자가 자기 state 로 만든 authorize 주소를 GitHub 사용자(피해자)가 열어 승인하면, 피해자가 접근할 수 있는 설치가 공격자 사용자에게 묶일 수 있다. 완화(브라우저 쿠키 nonce)는 이 계획에 넣지 않았고 열린 결정 D7 로 올렸다 → 리뷰어는 이 한계가 문서(Task 3·architecture)에 적혔는지 확인.
+7. **알려진 한계 — state 는 소지자 토큰**: OAuth 콜백은 브라우저 리다이렉트라 로그인 토큰이 없고 서명 state 의 `u`만 믿는다. 공격자가 자기 state 로 만든 authorize 주소를 GitHub 사용자(피해자)가 열기만 해도, 피해자가 접근할 수 있고 우리 서비스에서 아직 아무도 연결하지 않은 설치가 공격자 사용자에게 묶일 수 있다. "승인 클릭"이 필요 없을 수 있다: 우리는 토큰만 폐기하고 사용자의 앱 승인은 그대로 두므로, 이미 앱을 승인한 사용자는 GitHub 가 승인 화면 없이 바로 돌려보낼 것으로 보인다(확인 안 됨, `docs/github-notes.md` G11 → P4 에서 확인, 확인될 때까지 D7 의 무게가 더 크다고 본다). 완화(브라우저 쿠키 nonce)는 이 계획에 넣지 않았고 열린 결정 D7 로 올렸다 → 리뷰어는 이 한계가 문서(Task 3·architecture)에 적혔는지 확인.
 
 ---
 
