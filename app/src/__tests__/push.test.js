@@ -4,7 +4,7 @@ import * as Notifications from 'expo-notifications'
 import { deviceApi } from '../api'
 import {
   getPushState, requestAndRegister, unregister, routeFromNotificationResponse,
-  readPushDevice, readCardDismissed, writeCardDismissed, reRegisterIfGranted, forgetPushDevice,
+  readPushDevice, readCardDismissed, writeCardDismissed, reRegisterIfGranted, forgetPushDevice, unregisterForSignOut,
 } from '../ops/push'
 
 const mockConstants = { expoConfig: { extra: { eas: { projectId: 'proj-1' } } } }
@@ -234,6 +234,49 @@ describe('unregister', () => {
     await unregister()
     expect(deviceApi.remove).not.toHaveBeenCalled()
     expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+  })
+})
+
+describe('unregisterForSignOut (로그아웃 때)', () => {
+  test('서버에서 지웠으면 저장된 번호도 지운다', async () => {
+    await AsyncStorage.setItem('dw-push-device', '5')
+    await unregisterForSignOut()
+    expect(deviceApi.remove).toHaveBeenCalledWith(5)
+    expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+  })
+
+  test('서버에 이미 없으면(404) 저장된 번호도 지운다', async () => {
+    await AsyncStorage.setItem('dw-push-device', '5')
+    deviceApi.remove.mockRejectedValue(Object.assign(new Error('없음'), { status: 404 }))
+    await expect(unregisterForSignOut()).resolves.toBeUndefined()
+    expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+  })
+
+  test.each([
+    ['연결 실패(0)', 0],
+    ['서버 오류(503)', 503],
+  ])('%s 면 번호를 남겨 다음 로그인이 이 기기를 새 사용자로 옮긴다', async (_name, status) => {
+    await AsyncStorage.setItem('dw-push-device', '5')
+    deviceApi.remove.mockRejectedValue(Object.assign(new Error('실패'), { status }))
+    await expect(unregisterForSignOut()).resolves.toBeUndefined()
+    expect(await AsyncStorage.getItem('dw-push-device')).toBe('5')
+    // 다음 로그인: 저장된 번호가 있고 권한이 허용이라 같은 토큰을 지금 사용자로 다시 등록한다
+    expect(await reRegisterIfGranted()).toBe('granted')
+    expect(deviceApi.register).toHaveBeenCalledTimes(1)
+  })
+
+  test('다음 로그아웃은 남은 번호로 다시 시도한다', async () => {
+    await AsyncStorage.setItem('dw-push-device', '5')
+    deviceApi.remove.mockRejectedValueOnce(Object.assign(new Error('실패'), { status: 0 }))
+    await unregisterForSignOut()
+    await unregisterForSignOut()
+    expect(deviceApi.remove).toHaveBeenCalledTimes(2)
+    expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+  })
+
+  test('저장된 번호가 없으면 서버를 부르지 않는다', async () => {
+    await unregisterForSignOut()
+    expect(deviceApi.remove).not.toHaveBeenCalled()
   })
 })
 

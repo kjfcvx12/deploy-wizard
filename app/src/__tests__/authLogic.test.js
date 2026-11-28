@@ -1,7 +1,7 @@
 import {
   CONFIG_OFF, normalizeConfig, loginErrorText, parseLiveDeploys, deleteResultView, authRoute, runBoot,
   shouldTryRefresh, loginViewState, notificationRouteAllowed, afterLogoutPath, runSignOut, UNSUPPORTED_PLATFORM_TEXT,
-  safePictureUrl, meViewState, acceptConfig,
+  safePictureUrl, meViewState, acceptConfig, reloadClearsConfigError,
 } from '../auth/logic'
 import { Google_Sign_In_Error, GENERIC_SIGN_IN_TEXT } from '../auth/googleError'
 
@@ -408,5 +408,14 @@ describe('acceptConfig (겹친 설정 읽기)', () => {
 
   test('더 새 읽기가 있고 이미 설정이 있으면 받지 않는다', () => {
     expect(acceptConfig({ mine: 1, latest: 2, hasConfig: true })).toBe(false)
+  })
+})
+
+// M4: 설정 다시 읽기가 성공하면 연결 오류 덮개를 거둔다 - 단 로그인 여부가 정해졌을 때만 (unknown 이면 거두면 불러오는 중에 갇힌다)
+describe('reloadClearsConfigError', () => {
+  test('signed_in·signed_out 이면 거두고 unknown 이면 둔다', () => {
+    expect(reloadClearsConfigError('signed_in')).toBe(true)
+    expect(reloadClearsConfigError('signed_out')).toBe(true)
+    expect(reloadClearsConfigError('unknown')).toBe(false)
   })
 })

@@ -6,7 +6,7 @@ import { readRefreshToken, writeRefreshToken, clearRefreshToken, REFRESH_KEY } f
 import * as webStore from '../auth/tokenStore.web'
 import {
   getAccessToken, getSessionUser, getSessionStatus, setSession, clearSession, subscribeSession,
-  setRefresher, refreshSession, markBooted, resetSessionForTest, getStorageWarning, getRefreshToken,
+  setRefresher, refreshSession, markBooted, resetSessionForTest, getStorageWarning, getRefreshToken, settleDiscard,
 } from '../auth/session'
 
 // 밖에서 풀 수 있는 약속 - 갱신·저장이 끝나기 전 상태를 보려고 쓴다
@@ -329,6 +329,41 @@ describe('refreshSession', () => {
     expect(getSessionStatus()).toBe('signed_out')
     expect(seen).toEqual([expect.objectContaining({ status: 'signed_out', reason: 'expired' })])
     await expect(stored()).resolves.toBeNull()
+  })
+
+  // M2: 액세스 토큰 없이 새 리프레시만 온 응답 - 그 새 리프레시도 서버에 남지 않게 폐기한다
+  test('액세스 토큰이 없는 갱신 응답의 새 리프레시는 서버에서 폐기한다, 리프레시가 없으면 부르지 않는다', async () => {
+    await setSession({ access_token: 'A1', refresh_token: 'dwr_1' })
+    const discard = jest.fn(async () => {})
+    setRefresher(async () => ({ refresh_token: 'dwr_2' }), discard)
+    await expect(refreshSession()).resolves.toBe(false)
+    expect(discard).toHaveBeenCalledTimes(1)
+    expect(discard).toHaveBeenCalledWith('dwr_2')
+    await setSession({ access_token: 'B1', refresh_token: 'dwr_b' })
+    setRefresher(async () => ({ user: { u_id: 1 } }), discard)
+    await expect(refreshSession()).resolves.toBe(false)
+    expect(discard).toHaveBeenCalledTimes(1)
+  })
+
+  // M3: 폐기(로그아웃) 요청이 끝날 때까지 settleDiscard 가 기다린다 - 로그인은 이것을 먼저 기다려 폐기 응답이 새 로그인의 쿠키를 지우지 않게 한다
+  test('settleDiscard 는 진행 중인 폐기가 끝날 때까지 기다리고, 실패해도 끝난다', async () => {
+    await setSession({ access_token: 'A1' })
+    const gate = deferred()
+    const done = deferred()
+    const order = []
+    setRefresher(() => gate.promise, () => done.promise.then(() => order.push('discarded')))
+    const run = refreshSession()
+    await clearSession('logout')
+    gate.resolve({ access_token: 'A2' })
+    await run
+    const settled = settleDiscard().then(() => order.push('settled'))
+    await Promise.resolve()
+    expect(order).toEqual([])
+    done.resolve()
+    await settled
+    expect(order).toEqual(['discarded', 'settled'])
+    resetSessionForTest()
+    await expect(settleDiscard()).resolves.toBeUndefined()
   })
 
   test('액세스 토큰이 없는 갱신 응답: 첫 확인 중이면 조용히 signed_out, 받은 리프레시는 저장하지 않는다', async () => {

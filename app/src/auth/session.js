@@ -13,6 +13,8 @@ export function createSession() {
   let refresher = null
   // 늦게 와서 버린 갱신 응답의 새 리프레시를 서버에서 폐기하는 함수 (선택)
   let discarder = null
+  // 진행 중인 폐기 - 로그인이 이것을 먼저 기다려 폐기 응답이 새 로그인의 쿠키를 지우지 않게 한다 (웹 번들)
+  let discarding = Promise.resolve()
   let inflight = null
   // 세션이 바뀔 때마다 오른다 - 갱신 요청 중에 로그인·로그아웃이 있었는지 본다
   let version = 0
@@ -134,10 +136,18 @@ export function createSession() {
     const raw = typeof token?.refresh_token === 'string' && token.refresh_token ? token.refresh_token : null
     // 원문이 없는 웹은 쿠키로 폐기하므로 다시 로그인한 세션의 쿠키를 건드리지 않게 로그아웃 상태일 때만 한다
     if (!raw && status === 'signed_in') return
+    let job
     try {
-      Promise.resolve(discarder(raw)).catch(() => {})
-    } catch { /* 폐기 실패는 무시 - 서버에서 저절로 만료된다 */ }
+      job = Promise.resolve(discarder(raw)).catch(() => {})
+    } catch {
+      // 폐기 실패는 무시 - 서버에서 저절로 만료된다
+      return
+    }
+    discarding = Promise.all([discarding, job]).then(() => {})
   }
+
+  // 진행 중인 폐기가 끝날 때까지 기다린다 - 로그인 전에 부른다. 던지지 않는다
+  const settleDiscard = () => discarding
 
   // 실제로 갱신한다 - 요청 중에 로그인·로그아웃이 있었으면 그 결과를 따른다
   const runRefresh = async (startedStatus) => {
@@ -160,8 +170,11 @@ export function createSession() {
       discardLateToken(token)
       return status === 'signed_in'
     }
-    // 액세스 토큰이 없는 응답은 쓸 수 없다 - 거절된 갱신과 같게 다룬다
-    if (typeof token?.access_token !== 'string' || !token.access_token) return forgetDeadRefresh(startedStatus)
+    // 액세스 토큰이 없는 응답은 쓸 수 없다 - 거절된 갱신과 같게 다룬다. 새 리프레시가 왔으면 서버에 남지 않게 폐기한다
+    if (typeof token?.access_token !== 'string' || !token.access_token) {
+      if (typeof token?.refresh_token === 'string' && token.refresh_token) discardLateToken(token)
+      return forgetDeadRefresh(startedStatus)
+    }
     await setSession(token)
     return status === 'signed_in'
   }
@@ -190,6 +203,7 @@ export function createSession() {
     status = 'unknown'
     refresher = null
     discarder = null
+    discarding = Promise.resolve()
     inflight = null
     version = 0
     clearEpoch = 0
@@ -201,7 +215,7 @@ export function createSession() {
 
   return {
     getAccessToken, getSessionUser, getSessionStatus, getStorageWarning, getRefreshToken,
-    setSession, clearSession, subscribeSession, setRefresher, refreshSession, markBooted, reset,
+    setSession, clearSession, subscribeSession, setRefresher, refreshSession, markBooted, settleDiscard, reset,
     // 만료 시각(ms) - 미리 갱신할 때 쓴다
     getExpiresAt: () => expiresAt,
   }
@@ -211,7 +225,7 @@ const defaultSession = createSession()
 
 export const {
   getAccessToken, getSessionUser, getSessionStatus, getStorageWarning, getRefreshToken,
-  setSession, clearSession, subscribeSession, setRefresher, refreshSession, markBooted, getExpiresAt,
+  setSession, clearSession, subscribeSession, setRefresher, refreshSession, markBooted, settleDiscard, getExpiresAt,
 } = defaultSession
 
 // 테스트용: 기본 세션을 처음 상태로 되돌린다

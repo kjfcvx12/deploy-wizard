@@ -77,6 +77,9 @@ export function shouldTryRefresh({ platform, config, hasStoredRefresh }) {
 // 읽은 설정을 반영해도 되는지 - 가장 새 읽기이거나, 아직 설정이 하나도 없을 때 (겹친 읽기가 일찍 실패해도 시작의 설정은 받아서 "불러오는 중…" 에 갇히지 않게)
 export const acceptConfig = ({ mine, latest, hasConfig }) => mine === latest || !hasConfig
 
+// 설정 다시 읽기가 성공했을 때 연결 오류 표시를 거둘지 - 로그인 여부가 정해졌을 때만 (unknown 이면 거두는 순간 불러오는 중에 갇힌다)
+export const reloadClearsConfigError = (status) => status === 'signed_in' || status === 'signed_out'
+
 // 시작 확인의 순서 (순수 - 호출은 모두 주입) - 설정 읽기 -> 필요하면 갱신 -> 첫 확인 끝내기. 연결 문제로 정하지 못하면 { error: true }
 // 로그인이 필요한 서버에서는 연결 실패·5xx 를 로그아웃으로 보지 않고, 끈 서버에서는 세션이 필요 없어 어떤 갱신 실패든 로그아웃 상태로 끝낸다
 export async function runBoot({ getConfig, canRefresh, refresh, getStatus, markBooted, clearStored = async () => {}, live = () => true, onConfig = () => {} }) {

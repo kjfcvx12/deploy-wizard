@@ -14,3 +14,20 @@ export async function clearUserScopedData() {
     }
   }
 }
+
+// 마지막으로 로그인한 사용자 번호 - 숫자만 적고 비밀이 아니다 (사용자가 바뀌었는지 보려고)
+export const LAST_USER_KEY = 'dw-last-user'
+
+// 로그인한 사용자가 지난번과 다르면 사용자별 저장값을 먼저 지우고 지금 번호를 적는다 (만료 뒤 다른 사람이 로그인한 경우) - 던지지 않는다
+export async function switchUserScope(uId) {
+  if (!Number.isInteger(uId) || uId < 1) return
+  const mine = String(uId)
+  try {
+    const last = await AsyncStorage.getItem(LAST_USER_KEY)
+    if (last === mine) return
+    if (last !== null) await clearUserScopedData()
+    await AsyncStorage.setItem(LAST_USER_KEY, mine)
+  } catch {
+    // 저장소가 막힌 기기 - 고른 블록도 기억하지 못한다
+  }
+}

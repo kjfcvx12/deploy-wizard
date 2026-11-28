@@ -5,7 +5,7 @@ import * as Notifications from 'expo-notifications'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
 import { authApi } from '../api'
 import { googleSignIn, googleSignOut, Google_Sign_In_Error } from '../auth/google'
-import { reRegisterIfGranted, unregister } from '../ops/push'
+import { reRegisterIfGranted, unregisterForSignOut as unregister } from '../ops/push'
 import { clearSession, getAccessToken, getSessionStatus, markBooted, resetSessionForTest } from '../auth/session'
 import { AuthProvider, installRefresher, useAuth } from '../auth/AuthProvider'
 import RootLayout from '../../app/_layout'
@@ -66,7 +66,7 @@ jest.mock('../auth/GoogleWebButton', () => {
 jest.mock('../ops/push', () => ({
   ...jest.requireActual('../ops/push'),
   reRegisterIfGranted: jest.fn(),
-  unregister: jest.fn(),
+  unregisterForSignOut: jest.fn(),
 }))
 
 const ON = { auth_required: true, login_available: true, platforms: ['web', 'android'], google_client_id_web: 'web-client-id', pat_default_days: 30, pat_max_days: 90 }

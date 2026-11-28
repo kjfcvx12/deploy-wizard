@@ -196,6 +196,19 @@ describe('내 정보 화면', () => {
     expect(mockReplace).toHaveBeenCalledTimes(1)
   })
 
+  test('기기 해제가 연결 실패로 끝나면 기기 번호를 남긴다 (다음 로그인이 이 기기를 새 사용자로 옮기게)', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    deviceApi.remove.mockImplementation(async () => { order.push('unregister'); throw httpError(0, '서버에 연결할 수 없습니다') })
+    await signedInStart()
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await waitFor(() => expect(order).toContain('google'))
+    expect(atGoogle.device).toBe('5')
+    expect(getSessionStatus()).toBe('signed_out')
+    // 고른 블록은 그대로 지운다
+    expect(atGoogle.picked).toBeNull()
+  })
+
   test('서버 로그아웃이 실패해도 나머지는 하고, 이 기기는 로그아웃되며 안내를 보인다', async () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => {})
     authApi.logout.mockImplementation(async () => { order.push('logout'); throw httpError(503, '일시적으로 사용할 수 없습니다') })

@@ -1,19 +1,19 @@
 import { createContext, createElement, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { useRouter, useSegments } from 'expo-router'
 import { authApi, onUnauthorized } from '../api'
-import { forgetPushDevice, reRegisterIfGranted, unregister } from '../ops/push'
+import { forgetPushDevice, reRegisterIfGranted, unregisterForSignOut } from '../ops/push'
 import { useOnForeground } from '../hooks/useOnForeground'
 import { googleSignIn, googleSignOut } from './google'
 import {
-  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, normalizeConfig, runBoot, runSignOut, shouldTryRefresh,
+  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, normalizeConfig, reloadClearsConfigError, runBoot, runSignOut, shouldTryRefresh,
 } from './logic'
 import { loginPlatform } from './platform'
 import { resetTo } from './resetTo'
 import {
-  clearSession, getRefreshToken, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, subscribeSession,
+  clearSession, getRefreshToken, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, settleDiscard, subscribeSession,
 } from './session'
 import { clearRefreshToken } from './tokenStore'
-import { clearUserScopedData } from './userData'
+import { clearUserScopedData, switchUserScope } from './userData'
 
 const LOGIN_FAILED_TEXT = '로그인하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
 
@@ -98,7 +98,11 @@ export function AuthProvider({ children }) {
     const configAt = configSeq.current
     try {
       const loaded = await loadConfig()
-      if (acceptConfig({ mine: configAt, latest: configSeq.current, hasConfig: Boolean(configRef.current) })) applyConfig(loaded)
+      if (acceptConfig({ mine: configAt, latest: configSeq.current, hasConfig: Boolean(configRef.current) })) {
+        applyConfig(loaded)
+        // 설정을 읽었으니 연결 오류 덮개를 거둔다 - 단 로그인 여부가 정해졌을 때만 (unknown 이면 거두는 순간 불러오는 중에 갇힌다)
+        if (reloadClearsConfigError(getSessionStatus())) setConfigError(false)
+      }
     } catch {
       // 연결이 안 되면 지금 알고 있는 설정으로 계속한다 - 아직 아는 설정이 없으면 불러오는 중에 갇히지 않게 연결 오류(다시 시도)로 알린다
       if (!configRef.current && configAt === configSeq.current) setConfigError(true)
@@ -109,8 +113,12 @@ export function AuthProvider({ children }) {
     const unsubscribe = subscribeSession((state) => {
       setStatus(state.status)
       setUser(state.user ?? null)
-      // 로그인이 되면 이전의 연결 오류 표시는 더 이상 맞지 않는다
-      if (state.status === 'signed_in') setConfigError(false)
+      if (state.status === 'signed_in') {
+        // 사용자가 바뀌었으면(만료 뒤 다른 사람이 로그인) 이전 사용자의 저장값을 먼저 지운다
+        switchUserScope(state.user?.u_id).catch(() => {})
+        // 로그인이 되면 이전의 연결 오류 표시는 더 이상 맞지 않는다 - 단 설정을 알 때만 (모르면 불러오는 중에 갇힌다)
+        if (configRef.current) setConfigError(false)
+      }
       // 로그인 만료를 받으면 설정을 다시 읽는다
       if (state.status === 'signed_out' && state.reason === 'expired') reloadConfig()
     })
@@ -145,6 +153,8 @@ export function AuthProvider({ children }) {
       if (picked?.cancelled) return 'cancelled'
       idToken = picked?.idToken
     }
+    // 늦은 갱신을 폐기하는 로그아웃이 진행 중이면 먼저 끝낸다 (웹 번들: 그 응답이 새 로그인의 쿠키를 지우지 않게)
+    await settleDiscard()
     const token = await authApi.loginGoogle(idToken, platform)
     await setSession(token)
     if (getSessionStatus() !== 'signed_in') throw new Error(LOGIN_FAILED_TEXT)
@@ -169,7 +179,8 @@ export function AuthProvider({ children }) {
   // navigate:false 면 화면 이동은 부른 화면이 한다 (서버 로그아웃 실패 안내를 보인 뒤에 보내려고)
   const signOut = useCallback(async ({ navigate = true } = {}) => {
     const result = await runSignOut({
-      unregisterPush: unregister,
+      // 서버에서 못 지웠으면 기기 번호를 남겨 다음 로그인이 새 사용자로 옮긴다
+      unregisterPush: unregisterForSignOut,
       // 세션을 지우기 전에 읽는다 (clearSession 은 메모리의 원문도 바로 지운다)
       readRefresh: getRefreshToken,
       logout: (refresh) => authApi.logout(refresh),

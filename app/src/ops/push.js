@@ -180,6 +180,19 @@ export async function unregister() {
   await clearPushDevice()
 }
 
+// 로그아웃 때 기기 해제 - 서버가 지웠거나(성공) 이미 없을 때(404)만 저장된 번호를 지운다. 연결 실패·5xx 면 번호를 남겨
+// 다음 로그인의 reRegisterIfGranted 가 같은 토큰을 새 사용자로 옮기고, 다음 로그아웃이 다시 지운다. 던지지 않는다
+export async function unregisterForSignOut() {
+  const p_d_id = await readPushDevice()
+  if (!p_d_id) return
+  try {
+    await deviceApi.remove(p_d_id)
+  } catch (e) {
+    if (e?.status !== 404) return
+  }
+  await clearPushDevice()
+}
+
 // 알림을 눌렀을 때 갈 곳 - data.link 가 허용된 링크 두 가지일 때만 {route, params}, 그 밖은 모두 null
 export function routeFromNotificationResponse(response) {
   const data = response?.notification?.request?.content?.data
