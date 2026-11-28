@@ -1,11 +1,14 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, Navigate, useNavigate } from 'react-router-dom'
 
+import { getSessionStatus } from '@shared/ui/session.js'
 import { useAuth } from './AuthProvider.jsx'
 import DeleteAccountCard from './DeleteAccountCard.jsx'
 import TokensCard from './TokensCard.jsx'
 import { authApi } from './api.js'
-import { afterLogoutPath, deleteResultView, meViewState, retryServerLogout, safePictureUrl } from './authLogic.js'
+import {
+  afterLogoutPath, deleteResultView, meViewState, retryLogoutDisabled, runMeLogout, runRetryLogout, safePictureUrl,
+} from './authLogic.js'
 
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
 const LOGOUT_RETRY_FAILED_TEXT = '다시 로그아웃하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.'
@@ -29,31 +32,38 @@ export default function MePage() {
     if (ended?.kind === 'deleted') forgetAfterDelete()
   }, [ended, forgetAfterDelete])
 
-  // 로그아웃 - 서버에서 못 끝냈으면 이 브라우저는 로그아웃하되 그 사실을 알린다
-  async function logout() {
+  // 화면이 떠 있는지 - 다시 로그아웃이 끝났을 때 사라진 화면에서 이동하지 않게
+  const alive = useRef(true)
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  // 로그아웃 - 서버에서 못 끝냈으면 이 브라우저는 로그아웃하되 그 사실을 알린다. 떠날 때는 붙들기를 풀지 않는다 (풀면 /me 의 로그인 화면 이동이 먼저 이긴다)
+  function logout() {
     setHold(true)
-    try {
-      const { serverLoggedOut } = await signOut()
-      if (serverLoggedOut) {
-        navigate(afterLogoutPath(config), { replace: true })
-        return
-      }
-      setEnded({ kind: 'logout_failed' })
-    } finally {
-      setHold(false)
-    }
+    return runMeLogout({
+      signOut,
+      leave: () => navigate(afterLogoutPath(config), { replace: true }),
+      showFailed: () => setEnded({ kind: 'logout_failed' }),
+      release: () => setHold(false),
+    })
   }
 
-  // 로그아웃 실패 화면에서 서버 로그아웃만 다시 시도 - 되면 떠나고, 또 실패하면 이 화면에 머문다
+  // 로그아웃 실패 화면에서 서버 로그아웃만 다시 시도 - 되면 떠나고, 또 실패하면 이 화면에 머문다. 다른 탭에서 다시 로그인했으면 하지 않는다
   async function retryLogout() {
     setRetrying(true)
     setRetryFailed(false)
     try {
-      const done = await retryServerLogout(() => authApi.logout())
-      if (done) navigate(afterLogoutPath(config), { replace: true })
-      else setRetryFailed(true)
+      await runRetryLogout({
+        logout: () => authApi.logout(),
+        getStatus: getSessionStatus,
+        alive: () => alive.current,
+        leave: () => navigate(afterLogoutPath(config), { replace: true }),
+        failed: () => setRetryFailed(true),
+      })
     } finally {
-      setRetrying(false)
+      if (alive.current) setRetrying(false)
     }
   }
 
@@ -99,7 +109,7 @@ export default function MePage() {
         <div className="notice warn" role="alert">{LOGOUT_FAILED_TEXT}</div>
         {retryFailed && <div className="notice err" role="alert">{LOGOUT_RETRY_FAILED_TEXT}</div>}
         <div className="row" style={{ marginTop: 16 }}>
-          <button onClick={retryLogout} disabled={retrying}>{retrying ? '로그아웃하는 중…' : '다시 로그아웃'}</button>
+          <button onClick={retryLogout} disabled={retryLogoutDisabled({ retrying, status })}>{retrying ? '로그아웃하는 중…' : '다시 로그아웃'}</button>
           <button className="primary" onClick={() => navigate(afterLogoutPath(config), { replace: true })} disabled={retrying}>
             {config?.auth_required ? '로그인 화면으로' : '처음으로'}
           </button>

@@ -307,7 +307,7 @@ test('reset detaches the message listener', () => {
 })
 
 // 방송이 setTimeout(0) 으로 늦게 도착하는 버스 - 잠금이 방송보다 먼저 넘어가는 경로
-test('lock granted before broadcast: second tab refreshes again and is not treated as reuse', async () => {
+test('lock granted before broadcast: second tab refreshes once more and both end signed in', async () => {
   const locks = fakeLocks()
   const members = []
   const make = () => {
@@ -335,8 +335,9 @@ test('lock granted before broadcast: second tab refreshes again and is not treat
   assert.equal(calls, 2)
   assert.equal(a, true)
   assert.equal(b, true)
-  assert.equal(tabA.getAccessToken(), 'A3')
-  assert.equal(tabB.getAccessToken(), 'A3')
+  // B 의 갱신 중에 A 의 방송(A2)이 먼저 왔다 - 늦게 온 B 의 결과(A3)는 덮지 않고 두 탭 모두 A2 로 로그인 상태
+  assert.equal(tabA.getAccessToken(), 'A2')
+  assert.equal(tabB.getAccessToken(), 'A2')
   assert.equal(tabB.getSessionStatus(), 'signed_in')
 })
 
@@ -366,4 +367,142 @@ test('tabSync uses locks and channel', async () => {
     b.runExclusive('n', async () => { order.push('b1') }),
   ])
   assert.deepEqual(order, ['a1', 'a2', 'b1'])
+})
+
+// Date.now 를 정해진 값으로 바꿔 fn 을 돌린다 - 끝나면 되돌린다
+const withClock = async (fn) => {
+  const realNow = Date.now
+  const clock = { now: 1000 }
+  Date.now = () => clock.now
+  try {
+    await fn(clock)
+  } finally {
+    Date.now = realNow
+  }
+}
+
+// 늦게 성공한 갱신이 로그아웃을 되돌리지 않는다 - 다른 탭에도 session 을 보내지 않고, 새 쿠키는 서버에서 폐기한다
+test('refresh success after local logout does not sign back in and discards the late cookie', async () => {
+  const locks = fakeLocks()
+  const bus = fakeBus()
+  const tabA = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  const tabB = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  tabA.setSession({ access_token: 'A1', user: { u_id: 1 }, expires_in: 900 })
+  let resolve
+  let discards = 0
+  tabA.setRefresher(() => new Promise((ok) => { resolve = ok }), () => { discards += 1 })
+  const pending = tabA.refreshSession()
+  await wait(5)
+  tabA.clearSession('logout')
+  bus.sent.length = 0
+  resolve({ access_token: 'A2', user: { u_id: 1 }, expires_in: 900 })
+  assert.equal(await pending, false)
+  assert.equal(tabA.getSessionStatus(), 'signed_out')
+  assert.equal(tabA.getAccessToken(), null)
+  assert.equal(tabB.getSessionStatus(), 'signed_out')
+  assert.equal(bus.sent.filter((m) => m.type === 'session').length, 0)
+  assert.equal(discards, 1)
+  await tabA.settleDiscard()
+})
+
+// 다른 탭의 로그아웃 방송 뒤에 성공한 갱신도 같다
+test('refresh success after signed_out message from other tab does not sign back in', async () => {
+  const locks = fakeLocks()
+  const bus = fakeBus()
+  const tabA = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  const tabB = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  tabB.setSession({ access_token: 'B1', user: { u_id: 1 }, expires_in: 900 })
+  let resolve
+  tabB.setRefresher(() => new Promise((ok) => { resolve = ok }))
+  const pending = tabB.refreshSession()
+  await wait(5)
+  tabA.clearSession('logout')
+  assert.equal(tabB.getSessionStatus(), 'signed_out')
+  bus.sent.length = 0
+  resolve({ access_token: 'B2', user: { u_id: 1 }, expires_in: 900 })
+  assert.equal(await pending, false)
+  assert.equal(tabB.getSessionStatus(), 'signed_out')
+  assert.equal(tabA.getSessionStatus(), 'signed_out')
+  assert.equal(bus.sent.length, 0)
+})
+
+// 갱신 중에 다른 탭이 로그인했으면 그 로그인을 쓰고 폐기하지 않는다 (쿠키는 이미 새 로그인의 것)
+test('refresh success after a login in other tab keeps that login and discards nothing', async () => {
+  const locks = fakeLocks()
+  const bus = fakeBus()
+  const tabA = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  const tabB = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+  let resolve
+  let discards = 0
+  tabA.setRefresher(() => new Promise((ok) => { resolve = ok }), () => { discards += 1 })
+  const pending = tabA.refreshSession()
+  await wait(5)
+  tabB.setSession({ access_token: 'B1', user: { u_id: 2 }, expires_in: 900 })
+  resolve({ access_token: 'OLD', user: { u_id: 1 }, expires_in: 900 })
+  assert.equal(await pending, true)
+  assert.equal(tabA.getAccessToken(), 'B1')
+  assert.equal(discards, 0)
+})
+
+// 갱신 결과의 방송 시각은 요청을 시작한 시각이다 (응답이 늦어도 그 사이 다른 탭의 변화보다 새것으로 보지 않는다)
+test('refresh success broadcasts the time the refresh request started', async () => {
+  await withClock(async (clock) => {
+    const locks = fakeLocks()
+    const bus = fakeBus()
+    const tabA = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+    let resolve
+    tabA.setRefresher(() => new Promise((ok) => { resolve = ok }))
+    const pending = tabA.refreshSession()
+    await wait(5)
+    clock.now = 5000
+    resolve({ access_token: 'A2', user: { u_id: 1 }, expires_in: 900 })
+    assert.equal(await pending, true)
+    const sent = bus.sent.filter((m) => m.type === 'session')
+    assert.equal(sent.length, 1)
+    assert.equal(sent[0].at, 1000)
+  })
+})
+
+// 갱신이 조용히 로그아웃으로 끝나도, 요청을 시작한 뒤에 만든 다른 탭의 로그인 방송은 늦게 와도 받는다
+test('quiet sign-out from a refresh keeps a later-created session message', async () => {
+  await withClock(async (clock) => {
+    const locks = fakeLocks()
+    const bus = fakeBus()
+    const tabA = createSession({ tabSync: createTabSync({ locks, channel: bus.make() }) })
+    const sender = bus.make()
+    let reject
+    tabA.setRefresher(() => new Promise((_, no) => { reject = no }))
+    const pending = tabA.refreshSession()
+    await wait(5)
+    clock.now = 3000
+    reject(failure(401))
+    assert.equal(await pending, false)
+    assert.equal(tabA.getSessionStatus(), 'signed_out')
+    sender.postMessage({ type: 'session', access_token: 'NEW', user: { u_id: 1 }, expires_in: 900, at: 2000 })
+    assert.equal(tabA.getSessionStatus(), 'signed_in')
+    assert.equal(tabA.getAccessToken(), 'NEW')
+  })
+})
+
+// 폐기(로그아웃) 요청이 끝날 때까지 settleDiscard 가 기다린다 - 로그인은 이것을 먼저 기다려 새 쿠키가 지워지지 않게 한다
+test('settleDiscard waits for the late-cookie discard to finish', async () => {
+  const tab = createSession({ tabSync: createTabSync({ locks: fakeLocks(), channel: fakeBus().make() }) })
+  tab.setSession({ access_token: 'A1', user: { u_id: 1 }, expires_in: 900 })
+  let resolve
+  let finishDiscard
+  const order = []
+  tab.setRefresher(() => new Promise((ok) => { resolve = ok }), () => new Promise((ok) => { finishDiscard = () => { order.push('discarded'); ok() } }))
+  const pending = tab.refreshSession()
+  await wait(5)
+  tab.clearSession('logout')
+  resolve({ access_token: 'A2', user: { u_id: 1 }, expires_in: 900 })
+  await pending
+  const settled = tab.settleDiscard().then(() => order.push('settled'))
+  await wait(5)
+  assert.deepEqual(order, [])
+  finishDiscard()
+  await settled
+  assert.deepEqual(order, ['discarded', 'settled'])
+  // 폐기가 실패해도 기다림은 끝난다
+  assert.equal(await createSession({ tabSync: createTabSync({ locks: fakeLocks(), channel: fakeBus().make() }) }).settleDiscard(), undefined)
 })

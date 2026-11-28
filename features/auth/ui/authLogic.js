@@ -191,6 +191,42 @@ export async function retryServerLogout(logout) {
   }
 }
 
+// 내 정보의 로그아웃 (주입) - 서버에서 끝냈으면 떠나고 붙들기는 그대로 둔다 (먼저 풀면 /me 의 로그인 화면 이동이 이긴다). 못 끝냈으면 안내, 던지면 붙들기를 푼다
+export async function runMeLogout({ signOut, leave, showFailed, release }) {
+  let left = false
+  try {
+    const { serverLoggedOut } = await signOut()
+    if (serverLoggedOut) {
+      leave()
+      left = true
+      return
+    }
+    showFailed()
+  } finally {
+    if (!left) release()
+  }
+}
+
+// 로그아웃 실패 화면의 [다시 로그아웃] (주입) - 다시 로그인한 상태면 하지 않고(그 로그인의 쿠키를 지우지 않게), 화면이 사라졌으면 이동하지 않는다. skipped | done | failed
+export async function runRetryLogout({ logout, getStatus, alive, leave, failed }) {
+  if (getStatus() === 'signed_in') return 'skipped'
+  const done = await retryServerLogout(logout)
+  if (alive()) {
+    if (done) leave()
+    else failed()
+  }
+  return done ? 'done' : 'failed'
+}
+
+// [다시 로그아웃] 버튼을 막을지 - 진행 중이거나 (다른 탭에서) 다시 로그인했을 때
+export const retryLogoutDisabled = ({ retrying, status }) => retrying === true || status === 'signed_in'
+
+// 읽은 설정을 반영해도 되는지 - 가장 새 읽기이거나, 아직 설정이 하나도 없을 때 (겹친 읽기가 일찍 실패해도 시작의 설정은 받아서 "불러오는 중…" 에 갇히지 않게)
+export const acceptConfig = ({ mine, latest, hasConfig }) => mine === latest || !hasConfig
+
+// 설정 다시 읽기가 성공했을 때 연결 오류 표시를 거둘지 - 로그인 여부가 정해졌을 때만 (unknown 이면 거두는 순간 불러오는 중에 갇힌다)
+export const reloadClearsConfigError = (status) => status === 'signed_in' || status === 'signed_out'
+
 // 로그아웃 순서 (주입) - 서버 호출이 실패해도 이 브라우저에서는 끝내고, 서버에서 못 끝냈는지 알려 준다
 export async function runSignOut({ logout, clearSession, clearStorage }) {
   let serverLoggedOut = true

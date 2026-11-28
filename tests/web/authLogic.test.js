@@ -421,3 +421,116 @@ test('copyText: true when the clipboard accepts the text, false when missing or 
   assert.equal(await copyText('hello', undefined), false)
   assert.equal(await copyText('hello', {}), false)
 })
+
+const logic = await import('../../features/auth/ui/authLogic.js')
+const userData = await import('../../features/auth/ui/userData.js')
+
+// 내 정보 로그아웃: 서버에서 끝냈으면 떠나고 붙들기는 풀지 않는다 (먼저 풀면 /me 의 로그인 화면 이동이 이겨 /login?next=%2Fme 로 간다)
+test('runMeLogout leaves and keeps the hold when the server logged out', async () => {
+  const calls = []
+  await logic.runMeLogout({
+    signOut: async () => ({ serverLoggedOut: true }),
+    leave: () => calls.push('leave'),
+    showFailed: () => calls.push('failed'),
+    release: () => calls.push('release'),
+  })
+  assert.deepEqual(calls, ['leave'])
+})
+
+test('runMeLogout shows the failure screen and releases the hold when the server did not log out', async () => {
+  const calls = []
+  await logic.runMeLogout({
+    signOut: async () => ({ serverLoggedOut: false }),
+    leave: () => calls.push('leave'),
+    showFailed: () => calls.push('failed'),
+    release: () => calls.push('release'),
+  })
+  assert.deepEqual(calls, ['failed', 'release'])
+})
+
+test('runMeLogout releases the hold when signOut or leave throws', async () => {
+  const calls = []
+  await assert.rejects(logic.runMeLogout({
+    signOut: async () => { throw new Error('x') },
+    leave: () => calls.push('leave'),
+    showFailed: () => calls.push('failed'),
+    release: () => calls.push('release'),
+  }))
+  assert.deepEqual(calls, ['release'])
+  const second = []
+  await assert.rejects(logic.runMeLogout({
+    signOut: async () => ({ serverLoggedOut: true }),
+    leave: () => { throw new Error('이동 실패') },
+    showFailed: () => second.push('failed'),
+    release: () => second.push('release'),
+  }))
+  assert.deepEqual(second, ['release'])
+})
+
+// [다시 로그아웃]: 다른 탭에서 다시 로그인했으면 하지 않고, 화면이 사라졌으면 결과로 이동하지 않는다
+test('runRetryLogout skips while signed in, does not navigate after unmount', async () => {
+  let logouts = 0
+  const calls = []
+  const base = { logout: async () => { logouts += 1 }, leave: () => calls.push('leave'), failed: () => calls.push('failed') }
+  assert.equal(await logic.runRetryLogout({ ...base, getStatus: () => 'signed_in', alive: () => true }), 'skipped')
+  assert.equal(logouts, 0)
+  assert.equal(await logic.runRetryLogout({ ...base, getStatus: () => 'signed_out', alive: () => false }), 'done')
+  assert.equal(logouts, 1)
+  assert.deepEqual(calls, [])
+  assert.equal(await logic.runRetryLogout({ ...base, getStatus: () => 'signed_out', alive: () => true }), 'done')
+  assert.deepEqual(calls, ['leave'])
+  assert.equal(await logic.runRetryLogout({ ...base, logout: async () => { throw new Error('x') }, getStatus: () => 'signed_out', alive: () => true }), 'failed')
+  assert.deepEqual(calls, ['leave', 'failed'])
+})
+
+test('retryLogoutDisabled while retrying or signed in', () => {
+  assert.equal(logic.retryLogoutDisabled({ retrying: true, status: 'signed_out' }), true)
+  assert.equal(logic.retryLogoutDisabled({ retrying: false, status: 'signed_in' }), true)
+  assert.equal(logic.retryLogoutDisabled({ retrying: false, status: 'signed_out' }), false)
+})
+
+// 시작의 설정은 가장 새 읽기이거나 아직 설정이 없을 때 받는다 (겹친 다시 읽기가 실패해도 불러오는 중에 갇히지 않게)
+test('acceptConfig: latest read, or any read while no config is known', () => {
+  assert.equal(logic.acceptConfig({ mine: 2, latest: 2, hasConfig: true }), true)
+  assert.equal(logic.acceptConfig({ mine: 1, latest: 2, hasConfig: false }), true)
+  assert.equal(logic.acceptConfig({ mine: 1, latest: 2, hasConfig: true }), false)
+})
+
+// 가짜 저장소 (읽기·쓰기·지우기)
+const kvStorage = (initial = {}) => {
+  const data = new Map(Object.entries(initial))
+  return {
+    data,
+    getItem: (key) => (data.has(key) ? data.get(key) : null),
+    setItem: (key, value) => { data.set(key, String(value)) },
+    removeItem: (key) => { data.delete(key) },
+  }
+}
+
+// 로그인한 사용자가 지난번과 다르면 사용자별 저장값(고른 블록)을 지운다 - 만료 뒤 다른 사람이 로그인한 경우
+test('switchUserScope clears the picked block only when the user changes', () => {
+  const storage = kvStorage({ 'dw-picked-block': '3', 'dw-had-session': '1' })
+  userData.switchUserScope(1, storage)
+  assert.equal(storage.data.get('dw-picked-block'), '3')
+  assert.equal(storage.data.get(userData.LAST_USER_KEY), '1')
+  userData.switchUserScope(1, storage)
+  assert.equal(storage.data.get('dw-picked-block'), '3')
+  userData.switchUserScope(2, storage)
+  assert.equal(storage.data.has('dw-picked-block'), false)
+  assert.equal(storage.data.get('dw-had-session'), '1')
+  assert.equal(storage.data.get(userData.LAST_USER_KEY), '2')
+  assert.equal(userData.LAST_USER_KEY, 'dw-last-user')
+})
+
+test('switchUserScope never throws', () => {
+  assert.doesNotThrow(() => userData.switchUserScope(1, null))
+  assert.doesNotThrow(() => userData.switchUserScope(undefined, kvStorage()))
+  assert.doesNotThrow(() => userData.switchUserScope(1, { getItem() { throw new Error('blocked') } }))
+})
+
+// 설정 다시 읽기가 성공해도 로그인 여부가 아직 unknown 이면 연결 오류를 거두지 않는다 (거두면 불러오는 중에 갇힌다)
+test('reloadClearsConfigError only once the session status is decided', () => {
+  assert.equal(logic.reloadClearsConfigError('signed_in'), true)
+  assert.equal(logic.reloadClearsConfigError('signed_out'), true)
+  assert.equal(logic.reloadClearsConfigError('unknown'), false)
+})

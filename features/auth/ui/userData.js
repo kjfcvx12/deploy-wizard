@@ -28,6 +28,24 @@ export function clearUserScopedStorage(storage) {
   }
 }
 
+// 마지막으로 로그인한 사용자 번호 - 숫자만 적고 비밀이 아니다 (사용자가 바뀌었는지 보려고)
+export const LAST_USER_KEY = 'dw-last-user'
+
+// 로그인한 사용자가 지난번과 다르면 사용자별 저장값(고른 블록)을 먼저 지우고 지금 번호를 적는다 - 저장소가 막혀도 던지지 않는다
+export function switchUserScope(uId, storage) {
+  const target = storage === undefined ? defaultStorage() : storage
+  if (!target || !Number.isInteger(uId) || uId < 1) return
+  const mine = String(uId)
+  try {
+    const last = target.getItem(LAST_USER_KEY)
+    if (last === mine) return
+    if (last !== null) target.removeItem(PICKED_BLOCK_KEY)
+    target.setItem(LAST_USER_KEY, mine)
+  } catch {
+    // 저장이 막힌 브라우저 - 고를 블록을 기억하지도 못한다
+  }
+}
+
 // 로그인한 적이 있다고 표시했는지
 export function hadSessionHint() {
   try {

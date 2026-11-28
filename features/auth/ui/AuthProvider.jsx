@@ -1,15 +1,18 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import {
-  clearSession, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, subscribeSession,
+  clearSession, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, settleDiscard, subscribeSession,
 } from '@shared/ui/session.js'
 import { onUnauthorized } from '@shared/ui/api.js'
 import { authApi } from './api.js'
-import { CONFIG_OFF, normalizeConfig, reloadFailureFlagsError, runBoot, runSignOut } from './authLogic.js'
-import { clearUserScopedStorage, forgetSessionHint, hadSessionHint, rememberSessionHint } from './userData.js'
+import {
+  CONFIG_OFF, acceptConfig, normalizeConfig, reloadClearsConfigError, reloadFailureFlagsError, runBoot, runSignOut,
+} from './authLogic.js'
+import { clearUserScopedStorage, forgetSessionHint, hadSessionHint, rememberSessionHint, switchUserScope } from './userData.js'
 
 // 갱신 호출을 세션에 한 번 등록한다 (화면보다 먼저 - 401 재시도가 이것을 쓴다)
-setRefresher(() => authApi.refresh())
+// 두 번째는 로그아웃 뒤에 늦게 성공한 갱신이 받은 새 쿠키를 서버에서 폐기하는 호출
+setRefresher(() => authApi.refresh(), () => authApi.logout())
 
 const AuthContext = createContext(null)
 
@@ -59,8 +62,13 @@ export function AuthProvider({ children }) {
       hasHint: hadSessionHint,
       clearHint: forgetSessionHint,
       live,
-      // 더 새로 읽은 설정이 있으면 덮어쓰지 않는다
-      onConfig: (loaded) => { if (configAt === configSeq.current) setConfig(loaded) },
+      // 더 새로 읽은 설정이 있으면 덮어쓰지 않는다 - 단 아직 설정이 없으면 받는다 (겹친 다시 읽기가 실패해도 시작의 설정은 살린다)
+      onConfig: (loaded) => {
+        if (!acceptConfig({ mine: configAt, latest: configSeq.current, hasConfig: Boolean(configRef.current) })) return
+        setConfig(loaded)
+        // 겹친 다시 읽기가 실패해 띄운 연결 오류는 설정이 들어왔으니 거둔다
+        setConfigError(false)
+      },
     })
     if (result.error && live()) setConfigError(true)
   }, [setConfig])
@@ -71,7 +79,11 @@ export function AuthProvider({ children }) {
     const configAt = configSeq.current
     try {
       const loaded = await loadConfig()
-      if (configAt === configSeq.current) setConfig(loaded)
+      if (configAt === configSeq.current) {
+        setConfig(loaded)
+        // 설정을 읽었으니 연결 오류 표시는 거둔다 - 단 로그인 여부가 정해졌을 때만 (아직 unknown 이면 거두면 불러오는 중에 갇힌다, 다시 시도로 푼다)
+        if (reloadClearsConfigError(getSessionStatus())) setConfigError(false)
+      }
     } catch {
       // 연결이 안 되면 지금 알고 있는 설정으로 계속한다 - 아직 아는 설정이 없으면(시작의 읽기를 이 읽기가 밀어냈다) 오류로 보여 다시 시도할 수 있게 한다
       if (reloadFailureFlagsError({ config: configRef.current, latest: configAt === configSeq.current })) setConfigError(true)
@@ -82,8 +94,12 @@ export function AuthProvider({ children }) {
     const unsubscribe = subscribeSession((state) => {
       setStatus(state.status)
       setUser(state.user ?? null)
-      // 로그인이 되면 이전의 연결 오류 표시는 더 이상 맞지 않는다
-      if (state.status === 'signed_in') setConfigError(false)
+      if (state.status === 'signed_in') {
+        // 사용자가 바뀌었으면(만료 뒤 다른 사람이 로그인) 이전 사용자의 저장값을 먼저 지운다
+        switchUserScope(state.user?.u_id)
+        // 로그인이 되면 이전의 연결 오류 표시는 더 이상 맞지 않는다 - 단 설정을 알 때만 (모르면 불러오는 중에 갇힌다)
+        if (configRef.current) setConfigError(false)
+      }
       // 로그인 만료를 받으면 설정을 다시 읽는다
       if (state.status === 'signed_out' && state.reason === 'expired') reloadConfig()
     })
@@ -104,6 +120,8 @@ export function AuthProvider({ children }) {
 
   // Google 로그인 결과(id_token)를 서버에 보내 세션을 만든다 - 실패는 그대로 던진다 (화면이 문구를 보인다)
   const signInWithCredential = useCallback(async (id_token) => {
+    // 늦은 갱신 쿠키를 폐기하는 로그아웃이 진행 중이면 먼저 끝낸다 (그 응답이 새 로그인의 쿠키를 지우지 않게)
+    await settleDiscard()
     const token = await authApi.loginGoogle(id_token)
     setSession(token)
     rememberSessionHint()
