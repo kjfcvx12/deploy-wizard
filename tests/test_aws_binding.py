@@ -1,0 +1,235 @@
+import pytest
+import pytest_asyncio
+from httpx import AsyncClient, ASGITransport
+from sqlalchemy import select, text
+
+from shared.database import Base, async_engine, AsyncSessionLocal
+from shared.settings import settings
+
+from features.accounts import services as accounts_module
+from features.accounts.services import (Aws_Account_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT,
+                                        MESSAGE_AWS_UNLINKED, MESSAGE_SERVER_AWS_DENIED)
+from features.deploys.pipeline import Deploy_Pipeline
+
+from auth_helpers import make_user
+
+
+# 보안 관문 계획 Task 4 - 배포의 AWS 묶음(aws_binding)과 세션 판정 함수. AWS·파이프라인은 가짜, 어느 쪽 세션이 불렸는지만 적는다
+
+ROLE_ARN="arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole"
+
+
+@pytest_asyncio.fixture
+async def env(monkeypatch):
+    from main import app
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+
+    async with async_engine.begin() as conn:
+        await conn.run_sync(Base.metadata.drop_all)
+        await conn.run_sync(Base.metadata.create_all)
+
+    calls=[]
+
+    def fake_server_session():
+        calls.append("server")
+        return "SERVER_SESSION"
+
+    def fake_assume(role_arn, external_id):
+        calls.append("assume")
+        return "ASSUMED_SESSION"
+
+    def fake_start(d_id, start_step=None):
+        calls.append("pipeline")
+        return True
+
+    monkeypatch.setattr(accounts_module, "get_aws_session", fake_server_session)
+    monkeypatch.setattr(accounts_module, "get_assumed_session", fake_assume)
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_start", staticmethod(fake_start))
+
+    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:
+        client.calls=calls
+        yield client
+
+
+# 사용자 만들기 - 서버 계정 허락 플래그는 allowed 일 때만 켠다
+async def user_make(email:str, allowed:bool=False) -> int:
+    async with AsyncSessionLocal() as db:
+        u_id=await make_user(db, email)
+        if allowed:
+            await db.execute(text("UPDATE users SET server_aws_allowed=1 WHERE u_id=:u"), {"u": u_id})
+            await db.commit()
+        return u_id
+
+
+# 역할 등록이 끝난 AWS 계정 하나 - 반환: a_id
+async def account_make(u_id:int|None=None) -> int:
+    from features.accounts.models import Aws_Account
+    from shared.secrets import encrypt_secret
+
+    async with AsyncSessionLocal() as db:
+        account=Aws_Account(label="mine", external_id_encrypted=encrypt_secret("ext"), u_id=u_id, role_arn=ROLE_ARN,
+                            aws_account_id="222222222222", status="verified")
+        db.add(account)
+        await db.commit()
+        return account.a_id
+
+
+# 판정 함수 한 번 호출
+async def session_for(aws_account_id, aws_binding, u_id, cleanup:bool=False):
+    async with AsyncSessionLocal() as db:
+        return await Aws_Account_Service.services_aws_account_session_for_deploy(db, aws_account_id, aws_binding, u_id, cleanup)
+
+
+# 끔 모드는 지금과 똑같다 - 연결 없는 (없음, account/server/NULL) 모두 서버 세션, 예외 없음
+@pytest.mark.asyncio
+async def test_binding_off_mode_unchanged(env):
+    for binding in (AWS_BINDING_ACCOUNT, AWS_BINDING_SERVER, None):
+        for cleanup in (False, True):
+            assert await session_for(None, binding, None, cleanup) == "SERVER_SESSION"
+
+    async with AsyncSessionLocal() as db:
+        await Aws_Account_Service.services_aws_account_binding_check(db, None, AWS_BINDING_ACCOUNT, 7)
+
+    assert env.calls == ["server"] * 6
+
+
+# 켬 모드에서 연결이 끊긴 배포는 항상 실패 - 정리(cleanup)여도, 서버 허락이 있는 사용자여도. 서버 세션은 한 번도 안 부른다
+@pytest.mark.asyncio
+async def test_binding_unlinked_fails_closed_on_mode(env, monkeypatch):
+    allowed=await user_make("allowed@example.com", allowed=True)
+    other=await user_make("other@example.com")
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    for u_id in (allowed, other, None):
+        for cleanup in (False, True):
+            with pytest.raises(Aws_Binding_Error) as raised:
+                await session_for(None, AWS_BINDING_ACCOUNT, u_id, cleanup)
+            assert str(raised.value) == MESSAGE_AWS_UNLINKED and "연결이 해제됐습니다" in str(raised.value)
+            assert isinstance(raised.value, ValueError)
+
+    assert env.calls == []
+
+
+# 켬 모드에서 서버 계정은 허락 플래그가 있는 사용자만 - 플래그 거짓은 거절, 참이면 서버 세션. binding NULL 도 같다. 없는 사용자·탈퇴한 사용자는 거절
+@pytest.mark.asyncio
+async def test_binding_server_requires_flag_on_mode(env, monkeypatch):
+    allowed=await user_make("allowed@example.com", allowed=True)
+    other=await user_make("other@example.com")
+    gone=await user_make("gone@example.com", allowed=True)
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET status='deleted' WHERE u_id=:u"), {"u": gone})
+        await db.commit()
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    for binding in (AWS_BINDING_SERVER, None):
+        with pytest.raises(Aws_Binding_Error) as raised:
+            await session_for(None, binding, other)
+        assert str(raised.value) == MESSAGE_SERVER_AWS_DENIED
+
+        for denied in (gone, allowed + gone + 1000):
+            with pytest.raises(Aws_Binding_Error):
+                await session_for(None, binding, denied)
+
+        assert await session_for(None, binding, allowed) == "SERVER_SESSION"
+
+    assert env.calls == ["server", "server"]
+
+    async with AsyncSessionLocal() as db:
+        from features.auth.services import Auth_Service
+        assert await Auth_Service.services_auth_server_aws_allowed(db, allowed) is True
+        assert await Auth_Service.services_auth_server_aws_allowed(db, other) is False
+        assert await Auth_Service.services_auth_server_aws_allowed(db, gone) is False
+        assert await Aws_Account_Service.services_aws_account_server_allowed(db, allowed) is True
+        assert await Aws_Account_Service.services_aws_account_server_allowed(db, None) is False
+
+
+# 주인 없는 행(u_id NULL)은 켬 모드에서 만들기·갱신(cleanup 거짓)은 거절, 요금을 줄이는 정리(cleanup 참)만 통과
+@pytest.mark.asyncio
+async def test_binding_ownerless_denied_except_cleanup(env, monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    for binding in (AWS_BINDING_SERVER, None):
+        with pytest.raises(Aws_Binding_Error) as raised:
+            await session_for(None, binding, None)
+        assert str(raised.value) == MESSAGE_SERVER_AWS_DENIED
+
+        assert await session_for(None, binding, None, cleanup=True) == "SERVER_SESSION"
+
+    # 허락 없는 사용자의 서버 계정 배포도 정리(멈춤·삭제)는 된다 - 서버 계정에 떠 있는 것은 서버 계정에서만 내릴 수 있다
+    other=await user_make("other@example.com")
+    assert await session_for(None, AWS_BINDING_SERVER, other, cleanup=True) == "SERVER_SESSION"
+    assert env.calls == ["server", "server", "server"]
+
+
+# 연결된 계정이 있으면 두 모드 모두 위임 세션 - 서버 세션은 0번 (binding 이 무엇이든)
+@pytest.mark.asyncio
+async def test_binding_linked_uses_assumed(env, monkeypatch):
+    other=await user_make("other@example.com")
+    a_id=await account_make(other)
+
+    for on in (False, True):
+        monkeypatch.setattr(settings, "auth_enabled", on)
+        for binding in (AWS_BINDING_ACCOUNT, AWS_BINDING_SERVER, None):
+            for u_id in (other, None):
+                assert await session_for(a_id, binding, u_id) == "ASSUMED_SESSION"
+
+    assert env.calls == ["assume"] * 12
+
+
+# 계정 연결을 떼면 binding 이 account 로 남는다 - NULL 이던 옛 행도, 계정 하나·여러 계정 모두
+@pytest.mark.asyncio
+async def test_unlink_marks_account_binding(env):
+    from features.deploys.models import Deploy
+    from features.deploys.services import Deploy_Service
+
+    one=await account_make()
+    two=await account_make()
+    keep=await account_make()
+
+    async with AsyncSessionLocal() as db:
+        rows=[Deploy(repo_url="https://github.com/o/r", status="stopped", aws_account_id=one),
+              Deploy(repo_url="https://github.com/o/r", status="stopped", aws_account_id=two, aws_binding=AWS_BINDING_ACCOUNT),
+              Deploy(repo_url="https://github.com/o/r", status="stopped", aws_account_id=keep, aws_binding=None),
+              Deploy(repo_url="https://github.com/o/r", status="stopped", aws_account_id=None, aws_binding=AWS_BINDING_SERVER)]
+        db.add_all(rows)
+        await db.commit()
+
+        assert await Deploy_Service.services_deploy_unlink_aws_account(db, one) == 1
+        assert await Deploy_Service.services_deploy_unlink_aws_accounts(db, [two]) == 1
+        await db.commit()
+
+    async with AsyncSessionLocal() as db:
+        got=[(row.aws_account_id, row.aws_binding) for row in (await db.execute(select(Deploy).order_by(Deploy.d_id))).scalars().all()]
+
+    assert got == [(None, AWS_BINDING_ACCOUNT), (None, AWS_BINDING_ACCOUNT), (keep, None), (None, AWS_BINDING_SERVER)]
+
+
+# 끔 모드 API 로 만들면 연결 없음은 server, 연결 있음은 account. 응답에도 값이 실린다
+@pytest.mark.asyncio
+async def test_deploy_create_sets_binding(env):
+    from features.deploys.models import Deploy
+
+    a_id=await account_make()
+
+    plain=await env.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})
+    linked=await env.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "aws_account_id": a_id})
+    assert plain.status_code == 201 and linked.status_code == 201, (plain.text, linked.text)
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get(Deploy, plain.json()["d_id"])).aws_binding == AWS_BINDING_SERVER
+        assert (await db.get(Deploy, linked.json()["d_id"])).aws_binding == AWS_BINDING_ACCOUNT
+
+    assert plain.json()["aws_binding"] == AWS_BINDING_SERVER and linked.json()["aws_binding"] == AWS_BINDING_ACCOUNT
+    assert env.calls == ["pipeline", "pipeline"]
+
+
+# 세션 판정은 build_session 을 바꾸지 않는다 - 계정 화면·session_end 의 "개발 계정" 점검용 함수는 켬 모드에서도 그대로
+@pytest.mark.asyncio
+async def test_binding_build_session_unchanged(env, monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    async with AsyncSessionLocal() as db:
+        assert await Aws_Account_Service.services_aws_account_build_session(db, None) == "SERVER_SESSION"
+
+    assert env.calls == ["server"]

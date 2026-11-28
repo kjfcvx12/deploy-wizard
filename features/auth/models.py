@@ -24,6 +24,8 @@ class User(Base):
 
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='active')
     # active|deleted
+    # 소유자가 스크립트로만 켠다 - 켬 모드에서 이 사용자가 AWS 계정 연결 없이 서버 자신의 AWS 계정으로 배포해도 되는가 (보안 관문 계획 Task 4). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    server_aws_allowed: Mapped[bool] = mapped_column(nullable=False, default=False, server_default='0')
     last_login_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())

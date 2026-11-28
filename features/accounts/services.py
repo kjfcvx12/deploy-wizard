@@ -66,6 +66,17 @@ GH_SETUP_ACTION_UPDATE="update"
 # 조직 소유자 승인을 기다리는 설치 요청 (값 자체는 G6a 확인 안 됨 - 달라도 installation_id 없음으로 닫힌다)
 GH_SETUP_ACTION_REQUEST="request"
 
+# 배포의 AWS 묶음 (보안 관문 계획 Task 4) - deploys.aws_binding. server = 처음부터 서버 자신의 AWS 계정(소유자 개발 배포), account = AWS 계정 연결이 있었다(끊겨도 그대로)
+AWS_BINDING_SERVER="server"
+AWS_BINDING_ACCOUNT="account"
+MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
+MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요"
+
+
+# 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
+class Aws_Binding_Error(ValueError):
+    pass
+
 
 class Aws_Account_Service:
 
@@ -202,6 +213,46 @@ class Aws_Account_Service:
 
         external_id=decrypt_secret(account.external_id_encrypted)
         return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
+
+
+    # 서버 자신의 AWS 계정으로 배포해도 되는 사용자인가 - 끔 모드는 항상 True(지금처럼), 켬 모드는 주인 없는 행(None)이면 False, 아니면 사용자의 허락 플래그
+    @staticmethod
+    async def services_aws_account_server_allowed(db:AsyncSession, u_id:int|None) -> bool:
+        if not settings.auth_enabled:
+            return True
+
+        if u_id is None:
+            return False
+
+        from features.auth.services import Auth_Service
+        return await Auth_Service.services_auth_server_aws_allowed(db, u_id)
+
+
+    # AWS 를 부르지 않는 세션 판정 - 막아야 하면 Aws_Binding_Error. cleanup 은 요금을 줄이는 동작(멈춤·삭제·session_end)만 쓴다: 서버 계정에 떠 있는 것은 서버 계정에서만 내릴 수 있기 때문
+    # 연결 있음 -> 통과 / 끔 모드 -> 통과(지금처럼 서버 세션) / 켬 모드: 끊긴 연결(없음+account)은 cleanup 이어도 실패, 서버 계정(없음+server·NULL)은 cleanup 이거나 허락된 사용자만
+    @staticmethod
+    async def services_aws_account_binding_check(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> None:
+        if aws_account_id is not None or not settings.auth_enabled:
+            return
+
+        if aws_binding == AWS_BINDING_ACCOUNT:
+            raise Aws_Binding_Error(MESSAGE_AWS_UNLINKED)
+
+        if cleanup or await Aws_Account_Service.services_aws_account_server_allowed(db, u_id):
+            return
+
+        raise Aws_Binding_Error(MESSAGE_SERVER_AWS_DENIED)
+
+
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤, 연결이 있으면 위임 세션 없으면 서버 세션. 배포의 세션은 모두 여기로 모은다 (build_session 은 계정 화면·session_end 의 개발 계정 점검용으로 그대로 둔다)
+    @staticmethod
+    async def services_aws_account_session_for_deploy(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> boto3.Session:
+        await Aws_Account_Service.services_aws_account_binding_check(db, aws_account_id, aws_binding, u_id, cleanup)
+
+        if aws_account_id is not None:
+            return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
+
+        return get_aws_session()
 
 
     # 연결된 계정의 ECS 실행·인프라 역할 ARN - CFN 템플릿이 그 계정에 고정 이름으로 만든다. 연결 없으면 None (.env 값 사용)

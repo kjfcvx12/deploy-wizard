@@ -144,6 +144,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 - `repo_url`: `https://github.com/소유자/레포` 형식만. 끝의 `/`와 `.git`은 허용.
 - `branch`: 생략하면 레포의 기본 브랜치.
 - `aws_account_id`(M6, 선택): 생략하면 개발 세션으로 배포(M1~M5 동작). `/api/accounts/aws`로 연결한 계정의 `a_id`.
+- 응답의 `aws_binding`(보안 관문 Task 4, 읽기 전용): 만들 때 `aws_account_id` 가 없으면 `server`, 있으면 `account`. 그 계정 연결을 떼도 `account` 로 남는다(`aws_account_id` 만 `null`) - 연결이 끊긴 배포와 처음부터 서버 계정인 배포를 구분한다. `null` 은 이 열이 생기기 전의 배포(연결 있으면 account, 없으면 server 로 읽는다). 켬 모드에서 이 값으로 서버 세션 사용을 막는 것은 Task 5 가 붙인다(지금은 판정 함수만 있다).
 - `github_installation_id`(M6, 선택): 넣으면 클론·브랜치 조회에 그 설치의 토큰을 쓴다 (private 레포 가능). 생략하면 지금까지처럼 public 클론.
 - 비용 확인용 옵션(모두 선택, 생략하면 지금까지처럼 기본 사양·증설 없음·계획 없음). 타입은 엄격하다 - 정수 칸에 글자·불리언·소수를 넣으면 422:
   - `cpu`·`memory`(문자열): `GET /api/pricing/options`의 사양 프리셋 조합이어야 한다. 둘 다 생략하거나 둘 다 보낸다 (한쪽만·프리셋이 아닌 조합은 400 `사양이 올바르지 않습니다 ...`).
@@ -182,6 +183,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
     "cached": false
   },
   "aws_account_id": null,
+  "aws_binding": "server",
   "github_installation_id": null,
   "auto_redeploy": true,
   "watch_commit_sha": null,

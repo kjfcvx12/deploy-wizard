@@ -45,6 +45,10 @@ class Deploy(Base):
     # M6 - 연결된 계정. 없으면(둘 다 null) 지금까지처럼 개발용 세션·public 클론을 쓴다
     aws_account_id: Mapped[Optional[int]] = mapped_column(ForeignKey("aws_accounts.a_id"))
     github_installation_id: Mapped[Optional[int]] = mapped_column(ForeignKey("github_installations.g_id"))
+    # 이 배포가 처음부터 서버 계정(소유자 개발 배포)인지, AWS 계정 연결이 있었는지 - 연결이 끊겨 aws_account_id 가 NULL 이 된 뒤에도 구분한다 (보안 관문 계획 Task 4)
+    # NULL = 이 열이 생기기 전의 행 (aws_account_id 가 있으면 account, 없으면 server 로 읽는다). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    aws_binding: Mapped[Optional[str]] = mapped_column(String(10))
+    # server|account
     auto_redeploy: Mapped[bool] = mapped_column(nullable=False, default=True)
     # 폴링/웹훅이 마지막으로 확인한 원격 커밋 - commit_sha 와 다르면 "새 커밋 있음"
     watch_commit_sha: Mapped[Optional[str]] = mapped_column(String(40))

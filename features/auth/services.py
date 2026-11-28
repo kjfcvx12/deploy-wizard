@@ -414,6 +414,13 @@ class Auth_Service:
         return None
 
 
+    # 서버 자신의 AWS 계정으로 배포해도 되는 사용자인가 - 사용자 행의 플래그. 없는 사용자·탈퇴(deleted)한 사용자는 False
+    @staticmethod
+    async def services_auth_server_aws_allowed(db:AsyncSession, u_id:int) -> bool:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        return db_user is not None and db_user.status == "active" and bool(db_user.server_aws_allowed)
+
+
     # 사용자가 지금 있고 active 인지 - 서명 state 에 실린 u 를 저장 직전에 다시 확인할 때 쓴다 (탈퇴·삭제된 사용자는 False)
     @staticmethod
     async def services_auth_user_active(db:AsyncSession, u_id:int) -> bool:

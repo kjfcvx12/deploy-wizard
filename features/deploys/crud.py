@@ -37,8 +37,8 @@ class Deploy_Crud:
 
     # 배포 생성 - u_id 는 만든 사용자 (인증 끔이면 None)
     @staticmethod
-    async def crud_deploy_create(db:AsyncSession, deploy: Deploy_Create, u_id:int|None=None) -> Deploy:
-        db_deploy=Deploy(**deploy.model_dump(), status='queued', u_id=u_id)
+    async def crud_deploy_create(db:AsyncSession, deploy: Deploy_Create, u_id:int|None=None, aws_binding:str|None=None) -> Deploy:
+        db_deploy=Deploy(**deploy.model_dump(), status='queued', u_id=u_id, aws_binding=aws_binding)
         db.add(db_deploy)
         await db.flush()
         return db_deploy
@@ -123,10 +123,10 @@ class Deploy_Crud:
         return result.scalars().all()
 
 
-    # AWS 계정 연결이 끊길 때 - 그 계정을 쓰던 배포는 남기고 연결만 뗀다
+    # AWS 계정 연결이 끊길 때 - 그 계정을 쓰던 배포는 남기고 연결만 뗀다. 묶음은 account 로 남겨 서버 계정으로 오해하지 않게 한다
     @staticmethod
     async def crud_deploy_unlink_aws_account(db:AsyncSession, a_id:int) -> int:
-        result=await db.execute(update(Deploy).where(Deploy.aws_account_id==a_id).values(aws_account_id=None))
+        result=await db.execute(update(Deploy).where(Deploy.aws_account_id==a_id).values(aws_account_id=None, aws_binding='account'))
         return result.rowcount
 
 
@@ -267,7 +267,7 @@ class Deploy_Crud:
     # AWS 계정들(하위 쿼리 가능)을 쓰던 배포는 주인이 누구든 연결만 뗀다 - 계정 삭제용
     @staticmethod
     async def crud_deploy_unlink_aws_accounts(db:AsyncSession, a_ids) -> int:
-        result=await db.execute(update(Deploy).where(Deploy.aws_account_id.in_(a_ids)).values(aws_account_id=None).execution_options(synchronize_session=False))
+        result=await db.execute(update(Deploy).where(Deploy.aws_account_id.in_(a_ids)).values(aws_account_id=None, aws_binding='account').execution_options(synchronize_session=False))
         return result.rowcount
 
 

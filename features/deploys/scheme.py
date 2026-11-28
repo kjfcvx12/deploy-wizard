@@ -53,6 +53,7 @@ class Deploy_In_DB(Deploy_Base):
 
     # M6
     aws_account_id: int | None = None
+    aws_binding: str | None = None
     github_installation_id: int | None = None
     auto_redeploy: bool = True
     watch_commit_sha: str | None = None

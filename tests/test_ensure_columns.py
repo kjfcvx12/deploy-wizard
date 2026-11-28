@@ -199,3 +199,30 @@ def test_ensure_indexes_on_old_db(tmp_path):
     with engine.begin() as conn:
         assert ensure_indexes(conn) == []
     engine.dispose()
+
+
+
+# 보안 관문 Task 4 - 옛 deploys 에 aws_binding, 옛 users 에 server_aws_allowed 가 더해진다 (기존 행: binding null, 플래그 거짓)
+def test_ensure_columns_adds_binding_and_flag(tmp_path):
+    path=tmp_path / "old7.db"
+    make_old_db(path)
+    conn=sqlite3.connect(path)
+    conn.execute("CREATE TABLE users (u_id INTEGER PRIMARY KEY, google_sub TEXT NOT NULL, status VARCHAR(20) NOT NULL)")
+    conn.execute("INSERT INTO users (google_sub, status) VALUES ('x', 'active')")
+    conn.commit()
+    conn.close()
+
+    engine=create_engine(f"sqlite:///{path.as_posix()}")
+
+    with engine.begin() as conn:
+        assert "aws_binding" not in {c["name"] for c in inspect(conn).get_columns("deploys")}
+        assert "server_aws_allowed" not in {c["name"] for c in inspect(conn).get_columns("users")}
+        added=ensure_columns(conn)
+
+        assert "deploys.aws_binding" in added and "users.server_aws_allowed" in added
+        assert conn.execute(text("SELECT aws_binding FROM deploys")).scalar() is None
+        assert conn.execute(text("SELECT server_aws_allowed FROM users")).scalar() == 0
+        assert ENSURE_COLUMNS["users"] == ["server_aws_allowed"]
+        assert ensure_columns(conn) == []
+
+    engine.dispose()

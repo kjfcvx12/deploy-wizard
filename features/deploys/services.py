@@ -18,7 +18,7 @@ from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES
 from features.repos.services import Repo_Service
 from features.repos.scheme import Repo_Remote
 from features.express.services import Express_Service
-from features.accounts.services import Aws_Account_Service, Github_Service
+from features.accounts.services import Aws_Account_Service, Github_Service, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
 from features.envvars.services import Env_Service
 from features.incidents.services import Incident_Service
 from features.pricing.services import Pricing_Service, MAX_PLANNED_HOURS
@@ -241,7 +241,8 @@ class Deploy_Service:
                 aws_account_id=deploy.aws_account_id, github_installation_id=deploy.github_installation_id,
                 cpu=deploy.cpu, memory=deploy.memory, min_tasks=deploy.min_tasks, max_tasks=deploy.max_tasks,
                 scale_metric=deploy.scale_metric, scale_target=deploy.scale_target,
-                planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours)), u_id)
+                planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours)), u_id,
+                aws_binding=AWS_BINDING_SERVER if deploy.aws_account_id is None else AWS_BINDING_ACCOUNT)
 
             await db.commit()
             await db.refresh(new_deploy)
