@@ -8,6 +8,11 @@ const LOGIN_FAILED_TEXT = '로그인하지 못했습니다. 잠시 뒤 다시 �
 const NETWORK_ERROR_TEXT = '서버에 연결할 수 없습니다'
 export const UNSUPPORTED_PLATFORM_TEXT = '이 기기에서는 아직 로그인을 지원하지 않습니다'
 const LOGIN_SEGMENT = 'login'
+// 처음 화면(목록)의 경로 이름 - 경로가 비어 있어도 이 이름으로 붙들 수 있다 (목록 화면에서 로그아웃하는 동안)
+export const MAIN_SEGMENT = 'index'
+const DISPLAY_NAME_FALLBACK = '내 정보'
+// 목록 화면의 로그아웃이 서버에서 못 끝났을 때 /me 로 넘기는 주소 인자 - /me 가 실패 안내를 보인다
+export const LOGOUT_FAILED_PARAM = Object.freeze({ logout: 'failed' })
 // 서버가 리프레시 원문을 거절했다는 확실한 상태 (session.js 의 REFRESH_DEAD_STATUSES 와 같다)
 const DEAD_REFRESH_STATUSES = [401, 403]
 
@@ -49,9 +54,10 @@ export function loginErrorText(error) {
 }
 
 // 지금 경로를 보여줄지 정한다 - loading | error | allow | to_login | leave_login (웹 routeDecision 과 같은 표 + 로그인한 사람은 로그인 화면을 떠난다)
-// holdSegment: 그 화면이 스스로 끝난 뒤의 결과(계정 삭제 결과·로그아웃 실패 안내)를 보이는 동안은 세션이 없어도 그 경로를 그대로 둔다 (그 화면만)
+// holdSegment: 그 화면이 스스로 끝난 뒤의 결과(계정 삭제 결과·로그아웃 실패 안내)를 보이는 동안은 세션이 없어도 그 경로를 그대로 둔다 (그 화면들만 - 이름 하나 또는 이름 목록)
 export function authRoute({ config, configError, status, segments, holdSegment = null }) {
-  if (holdSegment && Array.isArray(segments) && segments[0] === holdSegment) return 'allow'
+  const held = Array.isArray(holdSegment) ? holdSegment : [holdSegment]
+  if (Array.isArray(segments) && held.includes(segments[0] ?? MAIN_SEGMENT)) return 'allow'
   const onLogin = Array.isArray(segments) && segments[0] === LOGIN_SEGMENT
   if (onLogin) return status === 'signed_in' ? 'leave_login' : 'allow'
   if (configError) return 'error'
@@ -147,6 +153,18 @@ export function loginViewState({ config, configError, status }) {
 export function afterLogoutPath(config) {
   return config?.auth_required ? '/login' : '/'
 }
+
+// 목록 화면 이름 줄의 이름 - name, 없으면 이메일의 @ 앞, 그것도 없으면 '내 정보' (웹 userDisplayName 과 같다. 비지 않는다)
+export function userDisplayName(user) {
+  const name = typeof user?.name === 'string' ? user.name.trim() : ''
+  if (name) return name
+  const email = typeof user?.email === 'string' ? user.email.trim() : ''
+  const local = email.split('@')[0].trim()
+  return local || DISPLAY_NAME_FALLBACK
+}
+
+// 주소 인자가 로그아웃 실패 안내를 뜻하는지
+export const logoutFailedFromParams = (params) => !!params && typeof params === 'object' && params.logout === LOGOUT_FAILED_PARAM.logout
 
 // 프로필 사진 주소 - https 만 받고 그 밖(http·javascript·빈 값)은 null
 export function safePictureUrl(value) {

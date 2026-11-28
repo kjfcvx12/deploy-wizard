@@ -55,8 +55,8 @@ export function AuthProvider({ children }) {
   const configSeq = useRef(0)
   // 진행 중인 로그인 하나 - 연타해도 Google 창과 서버 호출은 한 번
   const signingIn = useRef(null)
-  // 경로 보호가 그대로 두는 화면 - 계정 삭제 결과·로그아웃 실패 안내처럼 세션이 지워진 뒤에도 보여야 하는 화면 하나
-  const [holdSegment, setHoldSegment] = useState(null)
+  // 경로 보호가 그대로 두는 화면들 - 계정 삭제 결과·로그아웃 실패 안내처럼 세션이 지워진 뒤에도 보여야 하는 화면 (붙들기마다 표 하나, 같은 화면을 여럿이 붙들어도 된다)
+  const [holds, setHolds] = useState([])
   // 콜백 안에서 쓰는 최신 값
   const latest = useRef({})
   latest.current = { config, router, segments }
@@ -172,10 +172,19 @@ export function AuthProvider({ children }) {
   }, [runSignIn])
 
   // 이 경로 화면을 경로 보호에서 빼 둔다(세션이 없어도 그 화면에 머문다) - 해제 함수를 돌려준다. 그 화면이 사라질 때 꼭 부른다
+  // 붙들기는 여럿이 겹칠 수 있다 (목록 화면에서 로그아웃하면 이동이 끝날 때까지 목록과 /me 를 함께 붙든다)
   const holdRoute = useCallback((segment) => {
-    setHoldSegment(segment)
-    return () => setHoldSegment((current) => (current === segment ? null : current))
+    const ticket = { segment }
+    setHolds((list) => [...list, ticket])
+    return () => setHolds((list) => (list.includes(ticket) ? list.filter((t) => t !== ticket) : list))
   }, [])
+  const holdSegments = useMemo(() => holds.map((t) => t.segment), [holds])
+  // 정해진 시간 동안만 붙든다 - 다른 화면으로 넘기는 사이(웹 번들은 다음 화면 조각을 받아 오는 동안 앞 화면이 먼저 사라진다)를 잇고, 그 화면이 자기 붙들기를 잡으면 의미가 없어진다. 해제 함수도 돌려준다
+  const holdRouteFor = useCallback((segment, ms) => {
+    const release = holdRoute(segment)
+    const timer = setTimeout(release, ms)
+    return () => { clearTimeout(timer); release() }
+  }, [holdRoute])
 
   // 로그아웃 - 기기 해제(토큰이 살아 있을 때) → 서버 로그아웃 → 세션 → 사용자 저장값 → Google → 로그인(끔 모드는 처음) 화면. { serverLoggedOut }
   // navigate:false 면 화면 이동은 부른 화면이 한다 (서버 로그아웃 실패 안내를 보인 뒤에 보내려고)
@@ -219,8 +228,8 @@ export function AuthProvider({ children }) {
   }, [])
 
   const value = useMemo(() => ({
-    config, configError, status, user, holdSegment, retryConfig: boot, signIn, signOut, forgetAfterDelete, holdRoute,
-  }), [config, configError, status, user, holdSegment, boot, signIn, signOut, forgetAfterDelete, holdRoute])
+    config, configError, status, user, holdSegments, retryConfig: boot, signIn, signOut, forgetAfterDelete, holdRoute, holdRouteFor,
+  }), [config, configError, status, user, holdSegments, boot, signIn, signOut, forgetAfterDelete, holdRoute, holdRouteFor])
 
   // 화면의 폴링이 로그인 여부가 정해진 뒤에만 돌게 한다 (덮개 뒤 화면·로그인 화면 아래 목록이 토큰 없이 요청하지 않게)
   const ready = dataRequestsAllowed({ config, configError, status })
