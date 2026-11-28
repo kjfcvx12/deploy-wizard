@@ -13,7 +13,8 @@ class Access_Log_Filter(logging.Filter):
         if isinstance(args, tuple) and len(args) >= 3 and isinstance(args[2], str):
             path, separator, _=args[2].partition("?")
 
-            if separator and path in QUIET_QUERY_PATHS:
+            # 끝 슬래시는 무시하고 비교한다 - Starlette 가 슬래시 리다이렉트를 하기 전에도 쿼리가 줄에 남지 않게
+            if separator and path.rstrip("/") in QUIET_QUERY_PATHS:
                 record.args=(*args[:2], path, *args[3:])
 
         return True

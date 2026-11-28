@@ -23,6 +23,13 @@ def test_access_log_filter_drops_callback_query():
     assert log_filter.filter(other) is True
     assert other.getMessage().count("/api/deploys?status=running") == 1
 
+    # 끝에 슬래시가 붙은 주소(콜백 주소를 슬래시와 함께 등록한 경우)도 쿼리를 지운다 - 줄에는 받은 경로가 그대로 남는다 (최종 수정 m3)
+    for path in ("/api/accounts/github/callback/", "/api/accounts/github/oauth-callback/", "/api/accounts/github/oauth-callback//"):
+        record=record_make(path + "?code=c0de&state=eyJsecret")
+        assert log_filter.filter(record) is True
+        line=record.getMessage()
+        assert path in line and "c0de" not in line and "eyJsecret" not in line and "?" not in line
+
     near=record_make("/api/accounts/github/callback-x?code=keep")
     log_filter.filter(near)
     assert "code=keep" in near.getMessage()
