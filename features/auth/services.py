@@ -414,6 +414,13 @@ class Auth_Service:
         return None
 
 
+    # 사용자가 지금 있고 active 인지 - 서명 state 에 실린 u 를 저장 직전에 다시 확인할 때 쓴다 (탈퇴·삭제된 사용자는 False)
+    @staticmethod
+    async def services_auth_user_active(db:AsyncSession, u_id:int) -> bool:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        return db_user is not None and db_user.status == "active"
+
+
     # 사용자 이메일 (복호화한 값) - 알림 메일 받는 사람. 없거나 탈퇴한 사용자면 None. 주소는 로그·오류에 싣지 않는다
     @staticmethod
     async def services_auth_user_email(db:AsyncSession, u_id:int) -> str | None:

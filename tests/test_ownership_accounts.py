@@ -883,3 +883,47 @@ async def test_github_install_url_requires_oauth_config_on_mode(client, monkeypa
     monkeypatch.setattr(settings, "auth_enabled", False)
     monkeypatch.setattr(settings, "github_app_client_secret", None)
     assert (await client.get("/api/accounts/github/install-url")).status_code == 200
+
+
+
+# 서명 state 의 사용자가 그 사이 탈퇴(deleted)했거나 없는 사용자면 저장 없이 github_error - 교환·목록·앱 설치 조회 0번 (fail closed)
+@pytest.mark.asyncio
+async def test_github_oauth_callback_requires_active_user(client, monkeypatch):
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    claim_a=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 555))
+    claim_b=claim_state_of(await setup_leg(client, await install_state(client, auth_header(b)), 555))
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET status='deleted' WHERE u_id=:u"), {"u": a})
+        await db.commit()
+
+    error="/accounts?connected=github_error"
+    assert await oauth_leg(client, claim_a) == error
+
+    ghost=accounts_module.Github_Service.services_github_claim_state_issue(a + b + 1000, None, 555)
+    assert await oauth_leg(client, ghost) == error
+
+    assert fake.calls == 0 and client.calls == [] and await installations_count() == 0
+
+    # 살아 있는 사용자는 그대로 통과한다
+    assert await oauth_leg(client, claim_b) == "/accounts?connected=github"
+    assert await installations_count() == 1
+
+
+# 확인 뒤 설치 조회·저장이 실패하면 JSON 500 대신 github_error 로 돌려보낸다 - 저장 없음, 토큰은 폐기, 오류 문구는 주소에 싣지 않는다
+@pytest.mark.asyncio
+async def test_github_oauth_callback_persist_failure_redirects(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+
+    async def broken(installation_id):
+        raise RuntimeError("boom " + USER_TOKEN)
+
+    monkeypatch.setattr(accounts_module.Github_Service, "services_github_installation_fetch", staticmethod(broken))
+
+    location=await oauth_leg(client, claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 555)))
+    assert location == "/accounts?connected=github_error"
+    assert "boom" not in location and USER_TOKEN not in location
+    assert await installations_count() == 0
+    assert fake.exchange_codes == [USER_CODE] and fake.revoked == [USER_TOKEN]

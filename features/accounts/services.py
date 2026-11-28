@@ -567,6 +567,11 @@ class Github_Service:
             return GH_CALLBACK_ERROR
         u_id, c_id, installation_id=decoded
 
+        # 서명 state 는 15분 동안 살아 있으니 그 사이 탈퇴·삭제된 사용자의 주장은 받지 않는다 (GitHub 를 부르기 전에)
+        from features.auth.services import Auth_Service
+        if not await Auth_Service.services_auth_user_active(db, u_id):
+            return GH_CALLBACK_ERROR
+
         if not code or not settings.github_oauth_ready:
             return GH_CALLBACK_UNVERIFIED
 
@@ -589,7 +594,13 @@ class Github_Service:
         if installation_id not in accessible:
             return GH_CALLBACK_UNVERIFIED
 
-        return await Github_Service.services_github_installation_save(db, installation_id, u_id, c_id, verified=True)
+        # 확인한 뒤의 조회·저장 실패는 브라우저에 JSON 500 을 보이지 않고 우리 화면으로 돌려보낸다 (오류 문구는 싣지 않는다)
+        try:
+            return await Github_Service.services_github_installation_save(db, installation_id, u_id, c_id, verified=True)
+
+        except Exception:
+            await db.rollback()
+            return GH_CALLBACK_ERROR
 
 
     # 설치 저장 - 앱 설치 정보를 조회해 저장하고 블록에 잇는다. 같은 설치를 동시에 처음 저장하려던 다른 사용자가 먼저 저장했으면 그대로 두고 github_taken
