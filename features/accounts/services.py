@@ -79,6 +79,8 @@ MESSAGE_ROLE_SERVER_ACCOUNT="이 역할은 서버 자신의 AWS 계정에 있어
 MESSAGE_ROLE_SERVER_UNKNOWN="서버 AWS 계정을 확인하지 못해 역할을 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
 MESSAGE_ROLE_PROBE_FAILED="역할이 ExternalId 를 요구하는지 확인하지 못해 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
 ROLE_ASSUME_DENIED_CODES=("AccessDenied", "AccessDeniedException")
+# 첫 assume 의 확정 거절 - 위 거절 코드에 더해 STS 가 형식이 틀린 ARN 을 돌려주는 ValidationError (관문의 시험 assume 은 위 코드만 증거로 친다)
+ROLE_ASSUME_REJECTED_CODES=ROLE_ASSUME_DENIED_CODES + ("ValidationError",)
 MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
 # 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
 MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
@@ -261,12 +263,12 @@ class Aws_Account_Service:
             return
 
         # 연결이 있으면 그 계정이 쓸 수 있는 상태인지만 본다 - verified 가 아니면 새 작업은 거절, 멈춤·삭제는 build_session 이 판정한다 (AWS 는 부르지 않는다)
+        # cleanup 도 같은 판정(usable)을 거친다 - 작업 종료 미리보기가 실제 실행(build_session)과 같은 결과를 내도록
         if aws_account_id is not None:
-            if not cleanup:
-                account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
+            account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
 
-                if account is not None and not Aws_Account_Service.services_aws_account_usable(account):
-                    raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
+            if account is not None and not Aws_Account_Service.services_aws_account_usable(account, cleanup):
+                raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
 
             return
 
@@ -377,7 +379,7 @@ class Aws_Account_Service:
 
                 if settings.auth_enabled:
                     # 켬 모드 - 붙인 역할은 관문을 거치기 전에는 저장하지 않는다. 확정 거절(AccessDenied·형식 오류)이 아니면(스로틀·만료·5xx) 확인 못 한 것이라 아무것도 바꾸지 않는다
-                    definite=isinstance(e, ParamValidationError) or e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES
+                    definite=isinstance(e, ParamValidationError) or e.response.get("Error", {}).get("Code") in ROLE_ASSUME_REJECTED_CODES
                     if not definite:
                         raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MESSAGE_ROLE_ASSUME_UNKNOWN)
 

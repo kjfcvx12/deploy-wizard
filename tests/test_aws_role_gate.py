@@ -322,7 +322,9 @@ async def test_unverified_account_refused_for_new_work_on_mode(aws, monkeypatch)
         for a_id in (never, earlier):
             with pytest.raises(Aws_Binding_Error):
                 await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id)
-            await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
+        with pytest.raises(Aws_Binding_Error):
+            await Aws_Account_Service.services_aws_account_binding_check(db, never, None, u_id, cleanup=True)
+        await Aws_Account_Service.services_aws_account_binding_check(db, earlier, None, u_id, cleanup=True)
         await Aws_Account_Service.services_aws_account_binding_check(db, verified, None, u_id)
 
     # 끔 모드는 지금과 같다 - 상태를 보지 않는다
@@ -343,3 +345,56 @@ async def test_role_gate_off_mode_first_assume_failure_unchanged(aws):
     assert response.status_code == 400
     row=await account_row(a_id)
     assert row["status"] == "invalid" and row["role_arn"] == ROLE_ARN
+
+
+# M-1: STS 가 형식이 틀린 ARN 을 ValidationError 로 거절하면 확정 400 (일시 오류 503 이 아니다). 이미 잘 연결된 역할은 그대로
+@pytest.mark.asyncio
+async def test_role_gate_server_validation_error_is_definite_400(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    a_id=await account_create(aws, u_id)
+    good=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN}, headers=auth_header(u_id))
+    assert good.status_code == 200
+    before=await account_row(a_id)
+
+    aws.assume_error=ClientError({"Error": {"Code": "ValidationError", "Message": "Invalid RoleArn"}}, "AssumeRole")
+    response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN_OTHER}, headers=auth_header(u_id))
+
+    assert response.status_code == 400 and "확인하지 못했습니다" in response.json()["detail"]
+    assert await account_row(a_id) == before
+
+    # 스로틀·만료·5xx 는 그대로 503
+    for code in ("Throttling", "ExpiredToken", "ServiceUnavailable"):
+        aws.assume_error=ClientError({"Error": {"Code": code, "Message": "x"}}, "AssumeRole")
+        response=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": ROLE_ARN_OTHER}, headers=auth_header(u_id))
+        assert response.status_code == 503, code
+
+
+# M-2: 작업 종료 미리보기(cleanup 판정)도 실제와 같이 verified 가 아니고 확인된 적 없는 계정은 거절한다
+@pytest.mark.asyncio
+async def test_binding_check_cleanup_refuses_never_verified_account(aws, monkeypatch):
+    from datetime import datetime
+    from features.accounts.models import Aws_Account
+    from features.accounts.services import Aws_Account_Service, Aws_Binding_Error
+    from shared.secrets import encrypt_secret
+
+    u_id=await user_on(monkeypatch)
+
+    async def account_with(last_verified_at, status, role_arn=ROLE_ARN) -> int:
+        async with AsyncSessionLocal() as db:
+            account=Aws_Account(label="x", external_id_encrypted=encrypt_secret("ext"), u_id=u_id, role_arn=role_arn,
+                                aws_account_id=USER_ACCOUNT, status=status, last_verified_at=last_verified_at)
+            db.add(account)
+            await db.commit()
+            return account.a_id
+
+    never=await account_with(None, "invalid")
+    no_role=await account_with(datetime(2026, 11, 1), "invalid", role_arn=None)
+    earlier=await account_with(datetime(2026, 11, 1), "invalid")
+    verified=await account_with(None, "verified")
+
+    async with AsyncSessionLocal() as db:
+        for a_id in (never, no_role):
+            with pytest.raises(Aws_Binding_Error):
+                await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
+        for a_id in (earlier, verified):
+            await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
