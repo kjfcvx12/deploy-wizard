@@ -362,6 +362,25 @@ describe('경로 보호 (루트 레이아웃)', () => {
     expect(mockDismissAll).not.toHaveBeenCalled()
   })
 
+  test('로그인한 뒤 로그인 화면을 떠날 때도 쌓인 화면(이전 목록)을 먼저 걷는다', async () => {
+    mockCanDismiss.mockReturnValue(true)
+    await render(<RootLayout />)
+    await fireEvent.press(await screen.findByRole('button', { name: BUTTON }))
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
+    expect(mockDismissAll).toHaveBeenCalled()
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  test('[로그인하지 않고 계속] 도 쌓인 화면을 걷은 뒤 목록으로', async () => {
+    authApi.getConfig.mockResolvedValue(OFF)
+    mockCanDismiss.mockReturnValue(true)
+    await render(<RootLayout />)
+    await fireEvent.press(await screen.findByRole('button', { name: '로그인하지 않고 계속' }))
+    expect(mockReplace).toHaveBeenCalledWith('/')
+    expect(mockDismissAll).toHaveBeenCalledTimes(1)
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
   test('dismissAll 이 던져도 replace 는 한다', async () => {
     mockSegments = []
     mockCanDismiss.mockReturnValue(true)
@@ -499,6 +518,19 @@ describe('로그아웃 (AuthProvider.signOut)', () => {
     expect(order).toEqual(['unregister:token', 'logout:dwr_SECRET_1', 'google:empty:null'])
     expect(getSessionStatus()).toBe('signed_out')
     expect(mockReplace).toHaveBeenLastCalledWith('/login')
+  })
+
+  test('로그아웃 뒤 이동은 쌓인 화면을 먼저 걷는다', async () => {
+    mockSegments = ['me']
+    mockCanDismiss.mockReturnValue(true)
+    await SecureStore.setItemAsync('dw-refresh', 'dwr_SECRET_0')
+    authApi.refresh.mockResolvedValue(TOKEN)
+    await render(<AuthProvider><Probe /></AuthProvider>)
+    await waitFor(() => expect(getSessionStatus()).toBe('signed_in'))
+    await act(async () => { await mockAuthProbe.signOut() })
+    expect(mockReplace).toHaveBeenLastCalledWith('/login')
+    expect(mockDismissAll).toHaveBeenCalled()
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder.at(-1))
   })
 
   test('서버 로그아웃이 실패해도 이 기기에서는 끝내고 serverLoggedOut:false, 끔 모드는 "/" 로', async () => {

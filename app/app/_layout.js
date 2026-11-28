@@ -6,6 +6,7 @@ import { Text } from '../src/components/Text'
 import { Button, Notice } from '../src/components/ui'
 import { AuthProvider, useAuth } from '../src/auth/AuthProvider'
 import { authRoute, notificationRouteAllowed } from '../src/auth/logic'
+import { resetTo } from '../src/auth/resetTo'
 import { useNotificationRouting } from '../src/hooks/useNotificationRouting'
 import { darkColors, lightColors, spacing, useColors } from '../src/theme'
 
@@ -43,16 +44,9 @@ function RootNavigator() {
       setNavFailed(false)
       return
     }
-    // 로그인으로 보낼 때는 쌓인 화면을 먼저 걷어 안드로이드 뒤로가기가 보호된 화면을 거쳐 가지 않게 한다 (걷을 수 없으면 건너뛴다)
-    if (decision === 'to_login') {
-      try {
-        if (router.canDismiss?.()) router.dismissAll?.()
-      } catch {
-        // 걷을 화면이 없거나 아직 받을 수 없는 순간 - replace 만 한다
-      }
-    }
+    // 쌓인 화면을 먼저 걷는다 - 로그인으로 갈 때는 뒤로가기가 보호된 화면을 거쳐 가지 않게, 로그인 뒤에는 이전 목록이 아래에 남지 않게 (걷을 수 없으면 replace 만)
     try {
-      router.replace(target)
+      resetTo(router, target)
       setNavFailed(false)
     } catch {
       // 아직 화면 이동을 받을 수 없는 순간 - 덮개에서 다시 시도할 수 있게 알린다 (효과는 이 값이 바뀌어야 다시 돈다)

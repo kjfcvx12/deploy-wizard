@@ -6,6 +6,7 @@ import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, meViewState, safePictureUrl } from '../src/auth/logic'
+import { resetTo } from '../src/auth/resetTo'
 import { confirmAction } from '../src/confirm'
 import { radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
@@ -76,13 +77,25 @@ export default function MeScreen() {
       return
     }
     try {
-      router.replace(target)
+      // 쌓인 화면(이전 목록)을 걷은 뒤 이동한다 - 끔 모드에서 목록이 둘이 되지 않게
+      resetTo(router, target)
     } catch {
-      // 아직 화면 이동을 받을 수 없는 순간 - 붙들어 둔 것을 풀어 경로 보호가 이동하게 한다 (붙든 채로 두면 이 화면에 갇힌다)
+      // 아직 화면 이동을 받을 수 없는 순간 - 붙들어 둔 것과 진행 표시를 풀어 경로 보호(끔 모드는 이 화면의 처음 화면 이동)가 옮기게 한다 (그대로 두면 이 화면에 갇힌다)
       release.current?.()
       release.current = null
+      busyRef.current = false
+      setBusy(false)
     }
   }, [holdRoute, signOut, router, target])
+
+  // 로그아웃 실패 안내에서 떠나기 - 쌓인 화면을 걷은 뒤
+  const leaveEnded = () => {
+    try {
+      resetTo(router, target)
+    } catch {
+      // 아직 화면 이동을 받을 수 없는 순간 - 다시 누르면 된다
+    }
+  }
 
   // 로그아웃 버튼 - 확인 창(취소가 먼저)을 거친다
   const askLogout = () => {
@@ -97,7 +110,7 @@ export default function MeScreen() {
         <Card style={styles.stack}>
           <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>이 기기에서 로그아웃했습니다</Text>
           <Notice tone="warn">{LOGOUT_FAILED_TEXT}</Notice>
-          <Button variant="primary" label={config?.auth_required ? '로그인 화면으로' : '처음으로'} onPress={() => router.replace(target)} />
+          <Button variant="primary" label={config?.auth_required ? '로그인 화면으로' : '처음으로'} onPress={leaveEnded} />
         </Card>
       </FitScreen>
     )

@@ -13,6 +13,8 @@ import RootLayout from '../../app/_layout'
 let mockSegments = ['me']
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+const mockCanDismiss = jest.fn()
+const mockDismissAll = jest.fn()
 const mockSegmentListeners = new Set()
 jest.mock('expo-router', () => {
   const { View } = require('react-native')
@@ -26,7 +28,7 @@ jest.mock('expo-router', () => {
     DefaultTheme: { colors: {} },
     ThemeProvider: ({ children }) => children,
     Stack,
-    useRouter: () => ({ push: mockPush, replace: mockReplace }),
+    useRouter: () => ({ push: mockPush, replace: mockReplace, canDismiss: mockCanDismiss, dismissAll: mockDismissAll }),
     useSegments: () => require('react').useSyncExternalStore(
       (fn) => { mockSegmentListeners.add(fn); return () => mockSegmentListeners.delete(fn) },
       () => mockSegments,
@@ -72,6 +74,8 @@ beforeEach(async () => {
   mockSegments = ['me']
   mockReplace.mockReset()
   mockPush.mockReset()
+  mockCanDismiss.mockReset().mockReturnValue(false)
+  mockDismissAll.mockReset()
   order = []
   authApi.getConfig.mockReset().mockResolvedValue(ON)
   authApi.refresh.mockReset().mockRejectedValue(httpError(401, '다시 로그인해 주세요'))
@@ -250,6 +254,41 @@ describe('내 정보 화면', () => {
     expect(mockReplace).toHaveBeenNthCalledWith(1, '/login')
     expect(mockReplace).toHaveBeenNthCalledWith(2, '/login')
     expect(getSessionStatus()).toBe('signed_out')
+  })
+
+  test('로그아웃 뒤 이동은 쌓인 화면을 먼저 걷는다 (끔 모드에서 목록이 둘이 되지 않게)', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    mockCanDismiss.mockReturnValue(true)
+    await signedInStart(OFF)
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
+    expect(mockDismissAll).toHaveBeenCalled()
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  test('로그아웃 실패 안내의 이동 버튼도 쌓인 화면을 먼저 걷는다', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    authApi.logout.mockImplementation(async () => { throw httpError(503, '일시적으로 사용할 수 없습니다') })
+    mockCanDismiss.mockReturnValue(true)
+    await signedInStart()
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await fireEvent.press(await screen.findByRole('button', { name: '로그인 화면으로' }))
+    expect(mockReplace).toHaveBeenCalledWith('/login')
+    expect(mockDismissAll).toHaveBeenCalledTimes(1)
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  test('끔 모드: 로그아웃 뒤 화면 이동이 던지면 진행 표시도 풀려 처음 화면으로 간다 (비활성 버튼에 갇히지 않는다)', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    mockReplace.mockImplementationOnce(() => { throw new Error('아직 이동할 수 없음') })
+    await signedInStart(OFF)
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2))
+    expect(mockReplace).toHaveBeenNthCalledWith(2, '/')
+    expect(screen.queryByRole('button', { name: '로그아웃하는 중…' })).toBeNull()
   })
 
   test('끔 모드의 로그아웃은 처음 화면(/)으로 간다', async () => {

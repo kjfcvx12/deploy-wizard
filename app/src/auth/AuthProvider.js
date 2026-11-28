@@ -8,6 +8,7 @@ import {
   CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, normalizeConfig, runBoot, runSignOut, shouldTryRefresh,
 } from './logic'
 import { loginPlatform } from './platform'
+import { resetTo } from './resetTo'
 import {
   clearSession, getRefreshToken, getSessionStatus, getSessionUser, markBooted, refreshSession, setRefresher, setSession, subscribeSession,
 } from './session'
@@ -183,7 +184,8 @@ export function AuthProvider({ children }) {
     const already = target === '/login' ? here?.[0] === 'login' : !here?.length
     if (!already) {
       try {
-        nav.replace(target)
+        // 쌓인 화면(이전 사용자의 목록)을 걷은 뒤 이동한다
+        resetTo(nav, target)
       } catch {
         // 아직 화면 이동을 받을 수 없는 순간 - 경로 보호가 처리한다
       }

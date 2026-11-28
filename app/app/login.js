@@ -8,6 +8,7 @@ import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import GoogleWebButton from '../src/auth/GoogleWebButton'
 import { loginErrorText, loginViewState } from '../src/auth/logic'
+import { resetTo } from '../src/auth/resetTo'
 import { spacing, useColors } from '../src/theme'
 
 const INTRO_TEXT = 'Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.'
@@ -51,6 +52,15 @@ export default function LoginScreen() {
     if (alive.current) setBusy(false)
   }, [signIn])
 
+  // 로그인하지 않고 목록으로 - 쌓인 화면을 걷어 목록이 둘이 되지 않게 한다
+  const continueWithout = () => {
+    try {
+      resetTo(router, '/')
+    } catch {
+      // 아직 화면 이동을 받을 수 없는 순간 - 다시 누르면 된다
+    }
+  }
+
   // GIS 버튼을 불러오지 못했을 때의 안내
   const onWebButtonError = useCallback((text) => setMessage({ tone: 'err', text }), [])
 
@@ -77,7 +87,7 @@ export default function LoginScreen() {
           </>
         )}
         {view.kind === 'unavailable' && <Notice tone="warn">{UNAVAILABLE_TEXT}</Notice>}
-        {view.offNote && <Button label="로그인하지 않고 계속" disabled={busy} onPress={() => router.replace('/')} />}
+        {view.offNote && <Button label="로그인하지 않고 계속" disabled={busy} onPress={continueWithout} />}
       </>
     )
   }

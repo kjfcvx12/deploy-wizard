@@ -15,6 +15,8 @@ import RootLayout from '../../app/_layout'
 let mockSegments = ['delete-account']
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+const mockCanDismiss = jest.fn()
+const mockDismissAll = jest.fn()
 const mockSegmentListeners = new Set()
 jest.mock('expo-router', () => {
   const { View } = require('react-native')
@@ -31,7 +33,7 @@ jest.mock('expo-router', () => {
     DefaultTheme: { colors: {} },
     ThemeProvider: ({ children }) => children,
     Stack,
-    useRouter: () => ({ push: mockPush, replace: mockReplace }),
+    useRouter: () => ({ push: mockPush, replace: mockReplace, canDismiss: mockCanDismiss, dismissAll: mockDismissAll }),
     useSegments: () => require('react').useSyncExternalStore(
       (fn) => { mockSegmentListeners.add(fn); return () => mockSegmentListeners.delete(fn) },
       () => mockSegments,
@@ -81,6 +83,8 @@ beforeEach(async () => {
   mockSegments = ['delete-account']
   mockReplace.mockReset()
   mockPush.mockReset()
+  mockCanDismiss.mockReset().mockReturnValue(false)
+  mockDismissAll.mockReset()
   authApi.getConfig.mockReset().mockResolvedValue(ON)
   authApi.refresh.mockReset().mockRejectedValue(httpError(401, '다시 로그인해 주세요'))
   authApi.logout.mockReset().mockResolvedValue({ message: 'ok' })
@@ -276,6 +280,16 @@ describe('계정 삭제 화면', () => {
     await fireEvent.press(await screen.findByRole('button', { name: '처음으로' }))
     expect(mockReplace).toHaveBeenCalledTimes(1)
     expect(mockReplace).toHaveBeenCalledWith('/login')
+  })
+
+  test('처음으로는 쌓인 화면(내 정보·이전 목록)을 먼저 걷은 뒤 이동한다', async () => {
+    mockCanDismiss.mockReturnValue(true)
+    await signedInStart()
+    await confirmDelete()
+    await fireEvent.press(await screen.findByRole('button', { name: '처음으로' }))
+    expect(mockReplace).toHaveBeenCalledWith('/login')
+    expect(mockDismissAll).toHaveBeenCalledTimes(1)
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
   })
 
   test('끔 모드의 처음으로는 /', async () => {

@@ -8,6 +8,7 @@ import { Button, Card, Notice } from '../src/components/ui'
 import { authApi } from '../src/api'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, deleteResultView, meViewState, parseLiveDeploys } from '../src/auth/logic'
+import { resetTo } from '../src/auth/resetTo'
 import { confirmAction } from '../src/confirm'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
@@ -110,6 +111,15 @@ export default function DeleteAccountScreen() {
     confirmAction({ title: '계정을 삭제할까요?', message: DELETE_DESCRIPTION, cancelText: '취소', confirmText: '삭제', onConfirm: remove })
   }
 
+  // 결과에서 떠나기 - 쌓인 화면(내 정보·이전 사용자의 목록)을 걷은 뒤 로그인(끔 모드는 처음) 화면으로
+  const leaveResult = () => {
+    try {
+      resetTo(router, afterLogoutPath(config))
+    } catch {
+      // 아직 화면 이동을 받을 수 없는 순간 - 다시 누르면 된다
+    }
+  }
+
   // 남은 저장소 이름을 한 줄에 하나씩 복사한다 - false 로 끝나면 복사되지 않은 것이다
   const copyNames = async () => {
     try {
@@ -147,7 +157,7 @@ export default function DeleteAccountScreen() {
               <Notice tone="warn">{ECR_GUIDE_TEXT}</Notice>
             </>
           )}
-          <Button variant="primary" label="처음으로" onPress={() => router.replace(afterLogoutPath(config))} />
+          <Button variant="primary" label="처음으로" onPress={leaveResult} />
         </Card>
       </FitScreen>
     )
