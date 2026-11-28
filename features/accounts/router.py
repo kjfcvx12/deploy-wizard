@@ -74,6 +74,12 @@ async def router_aws_account_delete(a_id:int, db:AsyncSession=Depends(get_db), u
     return await Aws_Account_Service.services_aws_account_delete(db, a_id, user.u_id)
 
 
+# GET 서버의 AWS 계정으로 배포해도 되는 사용자인가 - 끔 모드는 항상 true. 새 배포 폼·MCP 가 연결 없는 배포를 미리 막는 데 쓴다
+@router.get('/server-aws', response_model=dict)
+async def router_aws_account_server_allowed(db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
+    return {"allowed": await Aws_Account_Service.services_aws_account_server_allowed(db, user.u_id)}
+
+
 # GET GitHub App 설치 화면 주소 - state 에 서명한 (사용자, 블록)이 실린다. c_id 를 주면 설치가 끝난 뒤 그 블록에 이어진다 (남의 블록 404)
 @router.get('/github/install-url', response_model=dict)
 async def router_github_install_url(c_id:int|None=None, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
@@ -82,9 +88,15 @@ async def router_github_install_url(c_id:int|None=None, db:AsyncSession=Depends(
 
 # GET GitHub App 설치 콜백 (공개) - 서명된 state 를 확인해 설치를 그 사용자에게 저장하고(그 블록에 잇고) 화면으로 돌려보낸다
 @router.get('/github/callback', include_in_schema=False)
-async def router_github_callback(installation_id:int, setup_action:str|None=None, state:str|None=None,
+async def router_github_callback(installation_id:int|None=None, setup_action:str|None=None, state:str|None=None,
                                  db:AsyncSession=Depends(get_db)):
     return RedirectResponse(url=await Github_Service.services_github_callback(db, installation_id, state, setup_action))
+
+
+# GET GitHub 사용자 인증 콜백 (공개) - 켬 모드에서 Setup URL 레그가 보낸 authorize 가 돌아오는 곳. code 와 서명된 gh_claim state 로 설치 접근을 확인해 저장하고 화면으로 돌려보낸다
+@router.get('/github/oauth-callback', include_in_schema=False)
+async def router_github_oauth_callback(code:str|None=None, state:str|None=None, db:AsyncSession=Depends(get_db)):
+    return RedirectResponse(url=await Github_Service.services_github_oauth_callback(db, code, state))
 
 
 # GET 전 연결 블록 조회 - 블록마다 AWS 계정과 GitHub 설치를 함께

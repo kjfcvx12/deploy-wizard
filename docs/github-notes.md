@@ -28,6 +28,7 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 |------|------|------|
 | `POST https://github.com/login/oauth/access_token` | `client_id`(필수) `client_secret` `code` `redirect_uri` | 기본은 form 인코딩, `Accept` 헤더로 JSON 선택: `access_token` `scope` `token_type`. 만료형 토큰이면 `refresh_token` `expires_in` `refresh_token_expires_in`도 |
 | `GET https://api.github.com/user/installations` | `per_page`(최대 100, 기본 30) `page`(기본 1), 사용자 토큰 | `{total_count, installations:[{id, account, repository_selection(all\|selected), permissions...}]}` |
+| `GET https://github.com/login/oauth/authorize` | `client_id`(필수) `redirect_uri` `state` (G10) | 돌아올 때 쿼리 `code` `state` |
 | `DELETE https://api.github.com/applications/{client_id}/token` | Basic 인증(`client_id`:`client_secret`), 본문 `access_token`, Bearer 헤더 보내지 않음 | 204, 422 |
 | 설치 주소 `https://github.com/apps/<앱 이름>/installations/new?state=<값>` | `state` | — (U6) |
 
@@ -59,6 +60,10 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 | G9a | Client secret 만드는 화면 | 확인됨(경로) | 앱 설정(Developer settings > GitHub Apps > Edit)의 "Client secrets" 아래 **Generate a new client secret**, "Client ID" 옆에 값 표시 (REST 인증 문서·"Login with GitHub" 튜토리얼 안내) |
 | G9b | Client ID 형식 | **확인 안 됨** | 읽은 문서에 형식(`Iv…`)이 없다. App ID 와 Client ID 는 다르다는 경고만 있음 |
 | G9c | 사용자 토큰 접두사 | 확인됨 | U13: 사용자 액세스 토큰 `ghu_`, 갱신 토큰 `ghr_` |
+| G10a | authorize 주소와 인자 | 확인됨 | U9·U1 (2026-11-28 다시 읽음): `GET https://github.com/login/oauth/authorize`. `client_id` "Required"(U1 "The client ID for your GitHub App."), `redirect_uri` "Strongly recommended"("The URL in your application where users will be sent after authorization", 생략하면 첫 Callback URL, U1 "must match" 등록된 Callback URL), `state` "Strongly recommended"(U9 "An unguessable random string. It is used to protect against cross-site request forgery attacks.", U1 "the value should contain a random string to protect against forgery attacks"). 그 밖에 `login`·`allow_signup`·`scope`·`prompt`·`code_challenge(_method)` 가 있으나 우리는 `client_id`·`state`(+설정에 있으면 `redirect_uri`)만 쓴다 |
+| G10b | 돌아올 때 쿼리에 `code`·`state` | 확인됨 | U9 "a temporary `code` in a code parameter as well as the state you provided in the previous step in a `state` parameter." U1 "provide a `code` query parameter", 보낸 `state` 는 그대로 돌려준다. U9 "If the states don't match, then a third party created the request, and you should abort the process." |
+| G10c | 사용자가 승인을 거절했을 때 돌아오는 쿼리 | **확인 안 됨** | 웹 애플리케이션 흐름 설명(U9·U1)에 거절 때의 `error` 등 쿼리가 없다. (`access_denied` 는 device flow 에만 적혀 있다.) 코드는 `code` 없음을 `github_unverified` 로 닫는다(P4 에서 실제 거절 쿼리를 본다) |
+| G11 | 이미 앱을 승인한 사용자가 authorize 주소를 열면 승인 화면 없이 바로 `redirect_uri` 로 돌려보내지는가 (우리는 토큰만 폐기하고 사용자의 앱 승인은 남긴다) | **확인 안 됨** | 읽은 문서에 명시가 없다. 일반적인 OAuth 웹 흐름 동작이라 그럴 것으로 보이나 근거를 읽지 못했다. 그렇다면 공격자의 authorize 주소를 피해자가 열기만 해도 한 번의 방문으로 `gh_claim` 이 끝나므로 D7(state 를 브라우저에 묶기)의 무게가 커진다. 코드는 이 사실에 기대지 않는다(P4 에서 한 번 승인한 계정으로 authorize 주소를 열어 본다) |
 
 ## 설계에 영향을 주는 것 (Task 1 결과)
 
@@ -67,6 +72,7 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 3. G4c: 설치 목록에 있다는 것은 "접근 가능"이지 "설치자"가 아니다. 계획의 소유권 규칙을 "목록에 있고 + 그 `installation_id`가 서명된 우리 state 로 이 사용자에게 묶여 있음"으로 쓰는 편이 안전하다 (소유자 결정 필요).
 4. G5 확인됨 → 계획대로 `finally`에서 폐기 호출을 넣는다. G7 확인됨 → 갱신 불필요.
 5. G3d·G3f 때문에 교환 코드는 HTTP 상태와 상관없이 본문 `error`를 먼저 보고, `code`를 재시도하지 않는다.
+6. (구현됨, 보안 관문 Task 3) 위 2번의 길로 만들었다: 설치 중 OAuth 요청은 끄고 Setup URL(`/api/accounts/github/callback`)에서 서명 `gh_claim` state 를 실어 authorize 로 보내며, 돌아오는 `/api/accounts/github/oauth-callback` 이 `code`·`state`(G10b)로 `GET /user/installations`(G4)를 확인해 저장한다. 확인 안 됨으로 남은 G1b·G2·G6·G10c·G4c·G4d·G3d·G3f·G9b 는 모두 `github_unverified`/`github_error` 로 **닫히는** 쪽으로 쓰였고 P4(실제 GitHub 연결)에서 눈으로 확인한다.
 
 ## 실제로 본 것
 

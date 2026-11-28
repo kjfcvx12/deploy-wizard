@@ -155,6 +155,13 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 - [ ] 루트 자격증명은 `sts:AssumeRole`을 못 한다 — 우리 쪽(위임하는 쪽)은 IAM 사용자여야 한다
 - [ ] `sts:AssumeRole`의 기본 세션 수명(1시간)이 배포 하나(클론~배포 완료)를 끝내기에 충분한가 — 대형 레포/느린 빌드일 때
 
+### 역할 등록 관문 - 틀린 ExternalId 시험 (2026-11-29, 켬 모드만, 실제 AWS 미검증)
+
+켬 모드(`AUTH_ENABLED=true`)에서 역할을 등록·재확인할 때 `get_assumed_session` 을 **틀린 난수 ExternalId** 로 한 번 더 부른다 (`services_aws_account_role_gate`). 새 AWS 호출은 없다 - 이미 쓰는 `sts:AssumeRole` 과 `sts:GetCallerIdentity`(서버 계정 id 비교)뿐이고 `ExternalId` 는 AssumeRole 의 표준 파라미터다.
+- 이 시험이 성공하면 역할의 신뢰 정책이 `sts:ExternalId` 를 요구하지 않는다는 뜻이다(AWS 는 필요 없는 ExternalId 를 무시한다) - 서버 자격증명으로 assume 되는 임의의 역할이 사용자 배포에 쓰이는 것을 막으려고 거절한다.
+- 코드는 `AccessDenied`/`AccessDeniedException` 만 "ExternalId 를 본다"의 증거로 본다. 다른 오류(스로틀·네트워크)는 확인 실패로 닫는다(503, 상태 변경 없음). 첫 assume 의 확정 아닌 오류도 같다 - 붙인 역할을 저장하지 않는다.
+- [ ] 실제 AWS 에서 ExternalId 조건이 있는 역할에 틀린 ExternalId 로 assume 하면 `ClientError` 코드가 `AccessDenied` 인가 — 문서상 그렇지만 이 계정에서 한 번도 확인하지 않았다. 다른 코드가 오면 정상 역할이 503 으로 막힌다(안전한 쪽)
+
 ### 운영 복구 (2026-11-10, 실제 AWS 미검증)
 
 자동 복구(`features/incidents/recovery.py`)가 쓰는 AWS 호출은 위 "API" 표의 `update_express_gateway_service` 하나뿐이다 (`services_express_update`, 대기는 `services_express_wait`). 다른 호출은 쓰지 않는다 — 삭제·사양 변경·크기 조절·로그/이벤트 수집 없음.

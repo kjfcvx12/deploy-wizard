@@ -21,6 +21,7 @@ from shared.secrets import encrypt_secret, decrypt_secret
 from shared.masking import mask_text
 
 from features.accounts.crud import Aws_Account_Crud, Github_Installation_Crud, Connection_Crud
+from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Template_Status, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
 
@@ -53,9 +54,39 @@ GH_STATE_KEY_LABEL=b"deploy-wizard:github-install-state"
 GH_CALLBACK_OK="/accounts?connected=github"
 GH_CALLBACK_ERROR="/accounts?connected=github_error"
 GH_CALLBACK_TAKEN="/accounts?connected=github_taken"
+# 켬 모드에서 GitHub 사용자 인증으로 설치 접근을 확인하지 못함 / 조직 관리자 승인을 기다리는 중
+GH_CALLBACK_UNVERIFIED="/accounts?connected=github_unverified"
+GH_CALLBACK_REQUESTED="/accounts?connected=github_requested"
+# 설치 주장 state (보안 관문 계획 Task 3) - Setup URL 콜백이 installation_id 를 (사용자, 블록)에 묶어 GitHub authorize 로 보내는 서명 JWT. gh_state·액세스 토큰과 종류(typ)로 서로 대신 못 쓴다
+GH_CLAIM_STATE_TYPE="gh_claim"
+GH_CLAIM_STATE_SECONDS=900
 # GitHub 쪽에서 설치를 바꾸고 돌아온 요청(setup_action=update, state 없음) - 오류가 아니라 조용히 목록 화면으로
 GH_CALLBACK_NEUTRAL="/accounts"
 GH_SETUP_ACTION_UPDATE="update"
+# 조직 소유자 승인을 기다리는 설치 요청 (값 자체는 G6a 확인 안 됨 - 달라도 installation_id 없음으로 닫힌다)
+GH_SETUP_ACTION_REQUEST="request"
+
+# 배포의 AWS 묶음 (보안 관문 계획 Task 4) - deploys.aws_binding. server = 처음부터 서버 자신의 AWS 계정(소유자 개발 배포), account = AWS 계정 연결이 있었다(끊겨도 그대로)
+AWS_BINDING_SERVER="server"
+AWS_BINDING_ACCOUNT="account"
+MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
+MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
+MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요. 서버 운영자라면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 서버 계정 사용을 허락하세요"
+
+# 역할 등록 관문 (최종 수정 I2) - 켬 모드에서만. 서버 자격증명으로 assume 되는 역할이 사용자 배포에 쓰이면 서버 계정 허락 플래그를 우회한다
+MESSAGE_ROLE_NO_EXTERNAL_ID="이 역할은 ExternalId 를 요구하지 않아 연결할 수 없습니다. 역할의 신뢰 정책(Trust policy)이 sts:ExternalId 조건으로 화면이 보여준 ExternalId 를 요구해야 합니다. 배포 마법사 템플릿으로 만든 역할을 쓰세요"
+MESSAGE_ROLE_SERVER_ACCOUNT="이 역할은 서버 자신의 AWS 계정에 있어 연결할 수 없습니다. 본인의 AWS 계정에 템플릿으로 만든 역할을 쓰세요"
+MESSAGE_ROLE_SERVER_UNKNOWN="서버 AWS 계정을 확인하지 못해 역할을 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
+MESSAGE_ROLE_PROBE_FAILED="역할이 ExternalId 를 요구하는지 확인하지 못해 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
+ROLE_ASSUME_DENIED_CODES=("AccessDenied", "AccessDeniedException")
+MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
+# 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
+MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
+
+
+# 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
+class Aws_Binding_Error(ValueError):
+    pass
 
 
 class Aws_Account_Service:
@@ -180,9 +211,20 @@ class Aws_Account_Service:
                                 detail=f"AWS 계정 등록 실패 :{e}")
 
 
-    # 파이프라인이 쓸 세션 - 연결된 계정 없으면 개발 세션 그대로 (M1~M5 동작 유지). HTTPException 은 던지지 않는다
+    # 계정을 써도 되는가 (켬 모드, 다중 방어) - verified 면 항상. 아니면 cleanup(멈춤·삭제)이고 역할이 남아 있고 전에 확인된 적(last_verified_at)이 있을 때만. 끔 모드는 상태를 보지 않는다(지금처럼)
+    # 확인된 적 없는 계정(관문을 못 거친 역할이 저장된 옛 행 포함)은 멈춤·삭제여도 쓰지 않는다
     @staticmethod
-    async def services_aws_account_build_session(db:AsyncSession, aws_account_id:int|None) -> boto3.Session:
+    def services_aws_account_usable(account, cleanup:bool=False) -> bool:
+        if not settings.auth_enabled or account.status == "verified":
+            return True
+
+        return cleanup and bool(account.role_arn) and account.last_verified_at is not None
+
+
+    # 파이프라인이 쓸 세션 - 연결된 계정 없으면 개발 세션 그대로 (M1~M5 동작 유지). HTTPException 은 던지지 않는다
+    # 켬 모드에서 verified 가 아닌 계정은 거절(cleanup=True 인 멈춤·삭제·작업 종료만 위 예외)
+    @staticmethod
+    async def services_aws_account_build_session(db:AsyncSession, aws_account_id:int|None, cleanup:bool=False) -> boto3.Session:
         if aws_account_id is None:
             return get_aws_session()
 
@@ -191,8 +233,62 @@ class Aws_Account_Service:
         if not account or not account.role_arn:
             raise ValueError("AWS 계정 연결이 완료되지 않았습니다")
 
+        if not Aws_Account_Service.services_aws_account_usable(account, cleanup):
+            raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
+
         external_id=decrypt_secret(account.external_id_encrypted)
         return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
+
+
+    # 서버 자신의 AWS 계정으로 배포해도 되는 사용자인가 - 끔 모드는 항상 True(지금처럼), 켬 모드는 주인 없는 행(None)이면 False, 아니면 사용자의 허락 플래그
+    @staticmethod
+    async def services_aws_account_server_allowed(db:AsyncSession, u_id:int|None) -> bool:
+        if not settings.auth_enabled:
+            return True
+
+        if u_id is None:
+            return False
+
+        from features.auth.services import Auth_Service
+        return await Auth_Service.services_auth_server_aws_allowed(db, u_id)
+
+
+    # AWS 를 부르지 않는 세션 판정 - 막아야 하면 Aws_Binding_Error. cleanup 은 요금을 줄이는 동작(멈춤·삭제·session_end)만 쓴다: 서버 계정에 떠 있는 것은 서버 계정에서만 내릴 수 있기 때문
+    # 연결 있음 -> 통과 / 끔 모드 -> 통과(지금처럼 서버 세션) / 켬 모드: 끊긴 연결(없음+account)은 cleanup 이어도 실패, 서버 계정(없음+server·NULL)은 cleanup 이거나 허락된 사용자만
+    @staticmethod
+    async def services_aws_account_binding_check(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> None:
+        if not settings.auth_enabled:
+            return
+
+        # 연결이 있으면 그 계정이 쓸 수 있는 상태인지만 본다 - verified 가 아니면 새 작업은 거절, 멈춤·삭제는 build_session 이 판정한다 (AWS 는 부르지 않는다)
+        if aws_account_id is not None:
+            if not cleanup:
+                account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
+
+                if account is not None and not Aws_Account_Service.services_aws_account_usable(account):
+                    raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
+
+            return
+
+        if aws_binding == AWS_BINDING_ACCOUNT:
+            raise Aws_Binding_Error(MESSAGE_AWS_UNLINKED)
+
+        if cleanup or await Aws_Account_Service.services_aws_account_server_allowed(db, u_id):
+            return
+
+        raise Aws_Binding_Error(MESSAGE_SERVER_AWS_DENIED)
+
+
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤 연결이 있으면 위임 세션, 없으면 서버 세션 (배포의 세션은 모두 여기로 모은다)
+    @staticmethod
+    async def services_aws_account_session_for_deploy(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> boto3.Session:
+        await Aws_Account_Service.services_aws_account_binding_check(db, aws_account_id, aws_binding, u_id, cleanup)
+
+        # cleanup 은 True 일 때만 인자로 넘긴다 - 다른 호출·시험의 호출 모양을 바꾸지 않는다
+        if cleanup and aws_account_id is not None:
+            return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id, cleanup=True)
+
+        return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
 
 
     # 연결된 계정의 ECS 실행·인프라 역할 ARN - CFN 템플릿이 그 계정에 고정 이름으로 만든다. 연결 없으면 None (.env 값 사용)
@@ -206,20 +302,67 @@ class Aws_Account_Service:
         if not account or not account.role_arn:
             raise ValueError("AWS 계정 연결이 완료되지 않았습니다")
 
+        if not Aws_Account_Service.services_aws_account_usable(account):
+            raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
+
         prefix=account.role_arn.rsplit("/", 1)[0]
         return f"{prefix}/{CFN_EXECUTION_ROLE_NAME}", f"{prefix}/{CFN_INFRASTRUCTURE_ROLE_NAME}"
 
 
+    # 역할 등록 관문 (켬 모드만) - 반환: (거절 문구, 확정 거절인가). 통과면 (None, False)
+    # (a) 서버 자신의 계정 id 와 같으면 허락 플래그가 있는 사용자만 (b) 틀린 ExternalId 로 한 번 더 assume - 되면 역할이 ExternalId 를 안 본다는 뜻이라 거절. AccessDenied 만 "안 보인다"의 증거다
+    # 확인 자체가 안 되면(서버 계정 조회 실패, AccessDenied 아닌 오류) 확정 거절이 아니라 닫힌 실패 - 호출자가 상태를 바꾸지 않는다
+    @staticmethod
+    async def services_aws_account_role_gate(db:AsyncSession, u_id:int|None, role_arn:str, verified_account_id:str) -> tuple[str|None, bool]:
+        if not settings.auth_enabled:
+            return None, False
+
+        try:
+            server_account_id=await asyncio.to_thread(lambda: get_account_id(get_aws_session()))
+        except Exception:
+            return MESSAGE_ROLE_SERVER_UNKNOWN, False
+
+        if verified_account_id == server_account_id and not await Aws_Account_Service.services_aws_account_server_allowed(db, u_id):
+            return MESSAGE_ROLE_SERVER_ACCOUNT, True
+
+        try:
+            await asyncio.to_thread(get_assumed_session, role_arn, py_secrets.token_urlsafe(24))
+
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
+                return None, False
+            return MESSAGE_ROLE_PROBE_FAILED, False
+
+        except Exception:
+            return MESSAGE_ROLE_PROBE_FAILED, False
+
+        return MESSAGE_ROLE_NO_EXTERNAL_ID, True
+
+
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
+    # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified. 실패한 역할은 저장하지 않고(같은 ARN 의 재확인이면 invalid 표시만), 확인 못 한 일시 오류는 503 으로 아무것도 안 바꾼다
     @staticmethod
     async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
         try:
             account=await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
             external_id=decrypt_secret(account.external_id_encrypted)
+            # 켬 모드에서 실패를 적어도 되는 경우 - 저장된 역할이 없거나 지금 확인하는 역할과 같을 때. 다른 ARN 의 실패는 이미 잘 연결된 역할을 건드리지 않는다
+            may_record=account.role_arn is None or account.role_arn == role_arn
 
             try:
                 session=await asyncio.to_thread(get_assumed_session, role_arn, external_id)
                 verified_account_id=await asyncio.to_thread(get_account_id, session)
+
+                message, rejected=await Aws_Account_Service.services_aws_account_role_gate(db, account.u_id, role_arn, verified_account_id)
+
+                if message and not rejected:
+                    raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=message)
+
+                if message:
+                    if may_record:
+                        await Aws_Account_Crud.crud_aws_account_update(db, a_id, {"status": "invalid", "last_error": message})
+                        await db.commit()
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
 
                 updated=await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
                     "role_arn": role_arn,
@@ -231,6 +374,19 @@ class Aws_Account_Service:
 
             except (ClientError, ParamValidationError) as e:
                 masked=mask_text(str(e))
+
+                if settings.auth_enabled:
+                    # 켬 모드 - 붙인 역할은 관문을 거치기 전에는 저장하지 않는다. 확정 거절(AccessDenied·형식 오류)이 아니면(스로틀·만료·5xx) 확인 못 한 것이라 아무것도 바꾸지 않는다
+                    definite=isinstance(e, ParamValidationError) or e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES
+                    if not definite:
+                        raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE, detail=MESSAGE_ROLE_ASSUME_UNKNOWN)
+
+                    if may_record:
+                        await Aws_Account_Crud.crud_aws_account_update(db, a_id, {"status": "invalid", "last_error": masked})
+                        await db.commit()
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                        detail=f"AWS 역할을 확인하지 못했습니다 :{masked}")
+
                 updated=await Aws_Account_Crud.crud_aws_account_update(db, a_id, {
                     "role_arn": role_arn,
                     "status": "invalid",
@@ -327,6 +483,7 @@ class Aws_Account_Service:
 
 
     # AWS 계정 연결 삭제 - 쓰던 배포는 남기고 연결만 뗀다. 남의 계정은 404
+    # 켬 모드에서는 그 계정에 서비스·이미지가 남은 배포가 있으면 409 - 떼는 순간 우리가 그 리소스를 다시 못 내려 요금이 계속 나간다 (끔 모드는 지금처럼)
     @staticmethod
     async def services_aws_account_delete(db:AsyncSession, a_id:int, u_id:int|None=None) -> dict:
         try:
@@ -334,6 +491,10 @@ class Aws_Account_Service:
 
             # deploys 는 순환 임포트를 피하려고 여기서만 불러온다
             from features.deploys.services import Deploy_Service
+
+            if settings.auth_enabled and await Deploy_Service.services_deploy_count_with_resources(db, a_id) > 0:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_AWS_RESOURCES_LEFT)
+
             await Deploy_Service.services_deploy_unlink_aws_account(db, a_id)
             await Connection_Crud.crud_connection_unlink_aws_account(db, a_id)
 
@@ -426,6 +587,49 @@ class Github_Service:
         return u_id, c_id
 
 
+    # 설치 주장 state 만들기 - 사용자(u)·블록(c)·이번 installation_id(i)를 한 덩어리로 서명한 15분짜리 JWT. gh_state 와 같은 키, 종류(typ)만 다르다
+    @staticmethod
+    def services_github_claim_state_issue(u_id:int, c_id:int|None, installation_id:int) -> str:
+        key=Github_Service.services_github_state_key()
+
+        if not key:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail='GitHub 연결에 쓸 서명 키가 없습니다. 서버의 .env 에 AUTH_JWT_KEY 또는 SECRET_KEY 를 설정해야 합니다.')
+
+        now=int(time.time())
+        claims={"typ": GH_CLAIM_STATE_TYPE, "u": u_id, "c": c_id, "i": installation_id, "iat": now, "exp": now + GH_CLAIM_STATE_SECONDS}
+        return jwt.encode(claims, key, algorithm=GH_STATE_ALGORITHM)
+
+
+    # 설치 주장 state 확인 - 서명·만료·종류·u·i 가 맞으면 (u_id, c_id, installation_id), 하나라도 어긋나면 None. 원문은 어디에도 남기지 않는다
+    @staticmethod
+    def services_github_claim_state_decode(state:str|None) -> tuple[int, int|None, int]|None:
+        key=Github_Service.services_github_state_key()
+
+        if not key or not state:
+            return None
+
+        try:
+            claims=jwt.decode(state, key, algorithms=[GH_STATE_ALGORITHM], options={"require": ["exp", "iat", "typ"]})
+        except jwt.PyJWTError:
+            return None
+
+        if claims.get("typ") != GH_CLAIM_STATE_TYPE:
+            return None
+
+        u_id, c_id, installation_id=claims.get("u"), claims.get("c"), claims.get("i")
+
+        # u·i 는 반드시 정수, c 는 정수 또는 None (bool 은 int 의 하위형이라 따로 막는다)
+        for value in (u_id, installation_id):
+            if not isinstance(value, int) or isinstance(value, bool):
+                return None
+
+        if c_id is not None and (not isinstance(c_id, int) or isinstance(c_id, bool)):
+            return None
+
+        return u_id, c_id, installation_id
+
+
     # GitHub App 설치 화면 주소 - 사용자가 여기서 레포를 고르고 설치한다. state 에 서명한 (사용자, 블록)을 싣는다
     @staticmethod
     def services_github_install_url(c_id:int|None, u_id:int|None) -> str:
@@ -433,6 +637,11 @@ class Github_Service:
         if not settings.github_app_slug:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                                 detail='GitHub 연결이 아직 준비되지 않았습니다. 서비스 운영자가 GitHub App을 등록하고 서버의 .env 에 GITHUB_APP_ID, GITHUB_APP_SLUG, 개인 키를 설정해야 합니다.')
+
+        # 켬 모드는 설치를 저장하기 전에 GitHub 사용자 인증으로 접근을 확인한다 - 그 설정이 없으면 시작하게 두지 않는다
+        if settings.auth_enabled and not settings.github_oauth_ready:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail='GitHub 연결 확인 설정이 없습니다. 서비스 운영자가 GitHub App 의 Client ID·Client secret 을 서버 .env 의 GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET 에 넣어야 합니다.')
 
         url=f"https://github.com/apps/{settings.github_app_slug}/installations/new"
 
@@ -449,12 +658,12 @@ class Github_Service:
         return Github_Service.services_github_install_url(c_id, u_id)
 
 
-    # 설치 콜백 - state 를 확인해 설치를 그 사용자에게 주고 그 사용자의 블록에 잇는다. 돌아갈 화면 주소를 돌려준다
+    # 설치 콜백 (Setup URL 레그) - state 를 확인한다. 돌아갈 주소(우리 화면 또는 GitHub authorize)를 돌려준다
+    # 끔 모드: 지금처럼 바로 저장 (state 없음도 받는다). 켬 모드: 저장하지 않고 installation_id 를 실은 gh_claim state 로 GitHub authorize 로 보낸다 - 저장은 OAuth 콜백 레그가 한다
     # 서명 불량·만료·옛 숫자 state -> 저장 없이 github_error. 이미 다른 사용자의 설치 -> 그대로 두고 github_taken (브라우저 리다이렉트라 409 대신)
-    # state 없음은 인증 끔 모드에서만 받는다 (GitHub 쪽에서 설치를 바꾸고 돌아온 경우, 지금까지처럼 블록 없이 저장)
     # 켬 모드에서 state 없이 setup_action=update 로 온 것은 GitHub 가 설치 변경 뒤 돌려보낸 것이라 오류로 보지 않고 아무것도 저장하지 않은 채 /accounts 로 보낸다
     @staticmethod
-    async def services_github_callback(db:AsyncSession, installation_id:int, state:str|None, setup_action:str|None=None) -> str:
+    async def services_github_callback(db:AsyncSession, installation_id:int|None, state:str|None, setup_action:str|None=None) -> str:
         if state is None:
             if settings.auth_enabled:
                 return GH_CALLBACK_NEUTRAL if setup_action == GH_SETUP_ACTION_UPDATE else GH_CALLBACK_ERROR
@@ -470,12 +679,86 @@ class Github_Service:
         if settings.auth_enabled and u_id is None:
             return GH_CALLBACK_ERROR
 
+        # 조직 소유자 승인을 기다리는 중 - 저장할 설치가 아직 없다 (켬 모드만)
+        if settings.auth_enabled and setup_action == GH_SETUP_ACTION_REQUEST:
+            return GH_CALLBACK_REQUESTED
+
+        if installation_id is None:
+            return GH_CALLBACK_ERROR
+
+        if settings.auth_enabled and not settings.github_oauth_ready:
+            return GH_CALLBACK_UNVERIFIED
+
         # 주인 확인은 GitHub 에 묻기 전에 - 주인 없는 옛 설치도 남의 것으로 본다 (주인 지정은 이전 스크립트가 한다)
         existing=await Github_Installation_Crud.crud_github_installation_get_by_installation_id(db, installation_id)
         if existing and u_id is not None and existing.u_id != u_id:
             return GH_CALLBACK_TAKEN
 
-        installation=await Github_Service.services_github_installation_upsert(db, installation_id, u_id)
+        # 켬 모드 - installation_id 는 위조할 수 있다(G4e). 저장하지 않고 사용자 인증으로 보낸다. 이 레그는 GitHub 를 부르지 않는다(주소만 만든다)
+        if settings.auth_enabled:
+            claim_state=Github_Service.services_github_claim_state_issue(u_id, c_id, installation_id)
+
+            try:
+                return Github_Oauth.github_oauth_authorize_url(claim_state)
+            except Github_Oauth_Error:
+                return GH_CALLBACK_UNVERIFIED
+
+        return await Github_Service.services_github_installation_save(db, installation_id, u_id, c_id)
+
+
+    # 설치 콜백 (OAuth Callback URL 레그, 켬 모드만) - code 를 사용자 토큰으로 바꿔 GET /user/installations 에 state 의 i 가 있을 때만 저장한다
+    # 쿼리의 installation_id 는 받지 않는다 (state 에 묶인 값만 쓴다). 토큰은 지역 변수로만 쓰고 끝나면 폐기한다. 확인하지 못한 모든 경우 -> 저장 없이 github_unverified
+    @staticmethod
+    async def services_github_oauth_callback(db:AsyncSession, code:str|None, state:str|None) -> str:
+        if not settings.auth_enabled:
+            return GH_CALLBACK_ERROR
+
+        decoded=Github_Service.services_github_claim_state_decode(state)
+
+        if decoded is None:
+            return GH_CALLBACK_ERROR
+        u_id, c_id, installation_id=decoded
+
+        # 서명 state 는 15분 동안 살아 있으니 그 사이 탈퇴·삭제된 사용자의 주장은 받지 않는다 (GitHub 를 부르기 전에)
+        from features.auth.services import Auth_Service
+        if not await Auth_Service.services_auth_user_active(db, u_id):
+            return GH_CALLBACK_ERROR
+
+        if not code or not settings.github_oauth_ready:
+            return GH_CALLBACK_UNVERIFIED
+
+        existing=await Github_Installation_Crud.crud_github_installation_get_by_installation_id(db, installation_id)
+        if existing and existing.u_id != u_id:
+            return GH_CALLBACK_TAKEN
+
+        token=None
+        try:
+            token=await Github_Oauth.github_oauth_exchange_code(code)
+            accessible=await Github_Oauth.github_oauth_installation_ids(token)
+
+        except Github_Oauth_Error:
+            return GH_CALLBACK_UNVERIFIED
+
+        finally:
+            if token:
+                await Github_Oauth.github_oauth_revoke(token)
+
+        if installation_id not in accessible:
+            return GH_CALLBACK_UNVERIFIED
+
+        # 확인한 뒤의 조회·저장 실패는 브라우저에 JSON 500 을 보이지 않고 우리 화면으로 돌려보낸다 (오류 문구는 싣지 않는다)
+        try:
+            return await Github_Service.services_github_installation_save(db, installation_id, u_id, c_id, verified=True)
+
+        except Exception:
+            await db.rollback()
+            return GH_CALLBACK_ERROR
+
+
+    # 설치 저장 - 앱 설치 정보를 조회해 저장하고 블록에 잇는다. 같은 설치를 동시에 처음 저장하려던 다른 사용자가 먼저 저장했으면 그대로 두고 github_taken
+    @staticmethod
+    async def services_github_installation_save(db:AsyncSession, installation_id:int, u_id:int|None, c_id:int|None, verified:bool=False) -> str:
+        installation=await Github_Service.services_github_installation_upsert(db, installation_id, u_id, verified)
 
         # 같은 설치를 동시에 처음 저장하려던 다른 사용자의 콜백이 먼저 저장했을 수 있다 - 다시 읽은 주인이 다르면 그대로 두고 github_taken
         if u_id is not None and installation.u_id != u_id:
@@ -508,16 +791,17 @@ class Github_Service:
             return response.json()
 
 
-    # 설치 정보 저장 - GitHub 콜백에서 installation_id 만 받아서 나머지는 조회해 채운다. 새 설치의 주인은 u_id
+    # 설치 정보 저장 - GitHub 콜백에서 installation_id 만 받아서 나머지는 조회해 채운다. 새 설치의 주인은 u_id. verified 면 사용자 인증으로 접근을 확인한 시각을 적는다
     # 같은 새 설치를 동시에 저장하려다 유일 제약(installation_id)에 걸리면 되돌리고 먼저 저장된 줄을 다시 읽어 돌려준다 (호출한 쪽이 주인을 비교한다)
     @staticmethod
-    async def services_github_installation_upsert(db:AsyncSession, installation_id:int, u_id:int|None=None):
+    async def services_github_installation_upsert(db:AsyncSession, installation_id:int, u_id:int|None=None, verified:bool=False):
         try:
             data=await Github_Service.services_github_installation_fetch(installation_id)
             account=data.get("account") or {}
 
             installation=await Github_Installation_Crud.crud_github_installation_upsert(
-                db, installation_id, account.get("login", "unknown"), account.get("type"), data.get("repository_selection"), u_id)
+                db, installation_id, account.get("login", "unknown"), account.get("type"), data.get("repository_selection"), u_id,
+                datetime.now(timezone.utc).replace(tzinfo=None) if verified else None)
 
             await db.commit()
             await db.refresh(installation)

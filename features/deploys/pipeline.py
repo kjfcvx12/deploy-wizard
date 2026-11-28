@@ -111,11 +111,23 @@ class Deploy_Pipeline:
             await Env_Service.services_env_save_found(db, d_id, found)
 
 
-    # AWS 세션 준비 (M6) - 연결된 계정 있으면 위임 세션, 없으면 기존 개발 세션 (M1~M5 그대로 동작)
+    # AWS 세션 준비 (M6) - 연결된 계정 있으면 위임 세션, 없으면 개발 세션 (끔 모드는 M1~M5 그대로). 끊긴 연결·허락 없는 서버 계정은 판정 함수가 막는다 (Aws_Binding_Error)
+    # deploys/services.py 가 이 파일을 임포트하므로 순환을 피해 함수 안에서 임포트한다
     @staticmethod
-    async def pipeline_get_aws_session(aws_account_id:int|None):
+    async def pipeline_get_aws_session(deploy):
+        from features.deploys.services import Deploy_Service
+
         async with AsyncSessionLocal() as db:
-            return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
+            return await Deploy_Service.services_deploy_session(db, deploy)
+
+
+    # AWS 를 부르기 전에 세션 판정만 먼저 - 끊긴 연결이면 클론·빌드를 하기 전에 멈춘다 (실패 단계는 시작하려던 단계)
+    @staticmethod
+    async def pipeline_check_aws(deploy) -> None:
+        from features.deploys.services import Deploy_Service
+
+        async with AsyncSessionLocal() as db:
+            await Deploy_Service.services_deploy_binding_check(db, deploy)
 
 
     # GitHub 설치 토큰 (M6) - 배포에 저장된 것은 우리 g_id 다. GitHub 의 installation_id 로 바꿔서 토큰을 받는다. 연결 없으면 None (public 클론)
@@ -213,6 +225,11 @@ class Deploy_Pipeline:
 
         resume_index=STEP_ORDER.index(resume)
 
+        # 끊긴 연결·허락 없는 서버 계정은 시작 전에 막는다 - 클론·빌드를 헛돌리지 않는다. 오류 기록은 이 단계로 남는다
+        buffer.step=resume
+        await Deploy_Pipeline.pipeline_check_aws(deploy)
+        buffer.step='queued'
+
         await Deploy_Pipeline.pipeline_update(d_id, error_step=None, error_msg=None, explain=None)
 
         if resume != 'cloning':
@@ -307,7 +324,7 @@ class Deploy_Pipeline:
             buffer.buffer_add(f"이미 빌드된 이미지를 그대로 씁니다 :{image_tag}")
 
         # 5. ECR 푸시
-        session=await Deploy_Pipeline.pipeline_get_aws_session(deploy.aws_account_id)
+        session=await Deploy_Pipeline.pipeline_get_aws_session(deploy)
 
         if resume_index <= 4:
             await Deploy_Pipeline.pipeline_step(buffer, 'pushing', "ECR에 이미지를 올립니다")

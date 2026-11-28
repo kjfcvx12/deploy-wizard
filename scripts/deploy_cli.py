@@ -18,6 +18,7 @@ from features.auth import models as auth_models
 from features.deploys.crud import Deploy_Crud
 from features.deploys.scheme import Deploy_Create
 from features.deploys.pipeline import Deploy_Pipeline
+from features.accounts.services import AWS_BINDING_SERVER
 
 from features.repos.services import Repo_Service
 
@@ -54,7 +55,8 @@ async def main():
     branch=Repo_Service.services_repo_check_branch(args.branch)
 
     async with AsyncSessionLocal() as db:
-        deploy=await Deploy_Crud.crud_deploy_create(db, Deploy_Create(repo_url=repo_url, branch=branch))
+        # 이 CLI 는 서버의 AWS 계정으로 직접 배포하는 개발 도구다. 주인이 없으니 로그인 켬 모드에서는 파이프라인이 판정에서 막힌다 (웹·MCP 로 배포한다)
+        deploy=await Deploy_Crud.crud_deploy_create(db, Deploy_Create(repo_url=repo_url, branch=branch), aws_binding=AWS_BINDING_SERVER)
         await db.commit()
         d_id=deploy.d_id
 

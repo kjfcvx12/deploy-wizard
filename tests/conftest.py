@@ -28,6 +28,9 @@ os.environ["AUTH_ENABLED"]="false"
 os.environ["AUTH_ALLOWED_EMAILS"]=""
 os.environ["GOOGLE_CLIENT_ID_WEB"]=""
 os.environ["GOOGLE_CLIENT_ID_ANDROID"]=""
+os.environ["GITHUB_APP_CLIENT_ID"]=""
+os.environ["GITHUB_APP_CLIENT_SECRET"]=""
+os.environ["GITHUB_APP_OAUTH_REDIRECT_URI"]=""
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

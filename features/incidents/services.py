@@ -15,7 +15,6 @@ from features.incidents.crud import Incident_Crud
 from features.incidents.models import Incident
 from features.incidents.scheme import Incident_Explain, Incident_Detail, Recovery_Action_Read, INCIDENT_STATUSES
 from features.express.services import Express_Service
-from features.accounts.services import Aws_Account_Service
 from features.notifications.services import Notification_Service
 
 # deploys / health / recovery 서비스는 이 파일을 거꾸로 import 한다 (순환) - 쓰는 함수 안에서 불러온다
@@ -142,7 +141,7 @@ class Incident_Service:
         if deploy.service_arn:
             if session is None and deploy.aws_account_id is not None:
                 try:
-                    session=await Aws_Account_Service.services_aws_account_build_session(db, deploy.aws_account_id)
+                    session=await Deploy_Service.services_deploy_session(db, deploy)
                 except Exception as e:
                     lines.append(f"서비스 상태: 확인하지 못함 (AWS 세션 준비 실패 - {type(e).__name__})")
 

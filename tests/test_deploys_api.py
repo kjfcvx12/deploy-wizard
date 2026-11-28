@@ -189,7 +189,7 @@ async def test_deploy_delete_uses_connected_aws_account(client, monkeypatch):
         await db.commit()
 
     seen=[]
-    async def spy_build_session(db, aws_account_id):
+    async def spy_build_session(db, aws_account_id, cleanup=False):
         seen.append(aws_account_id)
         return object()
 
@@ -224,7 +224,7 @@ async def test_deploy_stop_start_delete(client, monkeypatch):
         await db.commit()
 
     seen=[]
-    async def spy_build_session(db, aws_account_id):
+    async def spy_build_session(db, aws_account_id, cleanup=False):
         seen.append(aws_account_id)
         return object()
 
@@ -279,7 +279,7 @@ async def test_deploy_session_end(client, monkeypatch):
     building=await make(status="building")
     idle=await make(status="failed", error_step="cloning")
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     deleted_services, deleted_repos=[], []
@@ -335,7 +335,7 @@ async def test_deploy_session_end_keep_images(client, monkeypatch):
         await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running", "service_arn": "arn:svc:1", "repository_name": "deploy-wizard/r-1", "image_uri": "img:1"})
         await db.commit()
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     def no_repo_delete(*a, **kw):
@@ -376,7 +376,7 @@ async def test_pipeline_start_step_deploying_skips_build(client, monkeypatch):
     def fail(*_a, **_kw):
         raise AssertionError("다시 켜기에서는 이 단계를 건너뛰어야 한다")
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     created=[]
@@ -578,7 +578,7 @@ async def test_stop_clears_running_since(client, monkeypatch):
         await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running", "service_arn": "arn:svc:1", "running_since": datetime(2026, 11, 16, 9, 0, 0)})
         await db.commit()
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     monkeypatch.setattr(deploys_services_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
@@ -622,7 +622,7 @@ async def test_session_end_clears_running_since(client, monkeypatch):
         await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running", "service_arn": "arn:svc:1", "running_since": datetime(2026, 11, 16, 9, 0, 0)})
         await db.commit()
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     monkeypatch.setattr(deploys_services_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
@@ -699,7 +699,7 @@ async def test_session_end_clears_running_since_on_failed_row_with_service(clien
                                                         "running_since": datetime(2026, 11, 16, 9, 0, 0)})
         await db.commit()
 
-    async def fake_build_session(db, aws_account_id):
+    async def fake_build_session(db, aws_account_id, cleanup=False):
         return object()
 
     monkeypatch.setattr(deploys_services_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))

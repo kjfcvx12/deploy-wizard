@@ -8,7 +8,7 @@ from fastapi import HTTPException, status
 from shared.settings import settings
 from shared.database import AsyncSessionLocal
 
-from features.deploys.services import Deploy_Service
+from features.deploys.services import Deploy_Service, Deploy_Aws_Blocked
 from features.repos.services import Repo_Service
 from features.accounts.services import Github_Service
 from features.notifications.services import Notification_Service
@@ -59,6 +59,8 @@ class Watch_Service:
             elif deploy.auto_redeploy:
                 try:
                     await Deploy_Service.services_deploy_redeploy(db, deploy.d_id)
+                except Deploy_Aws_Blocked as e:
+                    await Deploy_Service.services_deploy_log_auto_redeploy_blocked(db, deploy.d_id, str(e.detail))
                 except Exception:
                     pass  # 이미 진행 중이면 다음 폴링 때 다시 시도
             else:
@@ -175,6 +177,8 @@ class Watch_Service:
                 if deploy.auto_redeploy and deploy.status == 'running':
                     try:
                         await Deploy_Service.services_deploy_redeploy(db, d_id)
+                    except Deploy_Aws_Blocked as e:
+                        await Deploy_Service.services_deploy_log_auto_redeploy_blocked(db, d_id, str(e.detail))
                     except HTTPException:
                         pass  # 이미 진행 중이면 다음 웹훅·폴링이 다시 잡는다
 

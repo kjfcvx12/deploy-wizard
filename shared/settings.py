@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     github_app_slug:str|None=Field(None, alias="GITHUB_APP_SLUG")
     github_app_private_key_path:str|None=Field(None, alias="GITHUB_APP_PRIVATE_KEY_PATH")
     github_webhook_secret:str|None=Field(None, alias="GITHUB_WEBHOOK_SECRET")
+    # 로그인 켬 모드의 GitHub 설치 접근 확인 - GitHub App 설정의 Client ID·Client secret (사용자 인증, docs/github-notes.md G9·G10)
+    github_app_client_id:str|None=Field(None, alias="GITHUB_APP_CLIENT_ID")
+    github_app_client_secret:str|None=Field(None, alias="GITHUB_APP_CLIENT_SECRET")
+    # 선택 - Callback URL 전체 주소. 있으면 authorize·교환 모두 이 값을 보내고, 없으면 redirect_uri 를 빼서 첫 Callback URL 이 쓰인다 (G3b·G8)
+    github_app_oauth_redirect_uri:str|None=Field(None, alias="GITHUB_APP_OAUTH_REDIRECT_URI")
 
     # M6 - watches 폴링 주기 (초). 웹훅을 놓쳤을 때의 백업
     watch_poll_seconds:int=Field(3600, alias="WATCH_POLL_SECONDS")
@@ -155,6 +160,11 @@ class Settings(BaseSettings):
     @property
     def auth_allowed_email_set(self) -> set[str]:
         return {email.strip().lower() for email in self.auth_allowed_emails.split(",") if email.strip()}
+
+    # GitHub 사용자 인증(Client ID·secret)이 둘 다 설정됐는지
+    @property
+    def github_oauth_ready(self) -> bool:
+        return bool(self.github_app_client_id and self.github_app_client_secret)
 
     # GitHub App 개인키 파일 내용 - JWT 서명에 쓴다
     @property

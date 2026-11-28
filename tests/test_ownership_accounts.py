@@ -19,6 +19,13 @@ from auth_helpers import make_user, auth_header
 
 ROLE_ARN="arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole"
 
+# GitHub 사용자 인증 시험 값 - 실제 값이 아니다
+CLIENT_ID="Iv1.testclientid"
+CLIENT_SECRET="secret-value-abcdef0123456789"
+USER_TOKEN="ghu_"+"t"*36
+USER_CODE="code-value-0123456789abcd"
+AUTHORIZE_URL="https://github.com/login/oauth/authorize"
+
 
 class Fake_Response:
     def __init__(self, json_data):
@@ -59,6 +66,10 @@ async def client(monkeypatch):
 
     monkeypatch.setattr(settings, "auth_enabled", False)
     monkeypatch.setattr(settings, "github_app_slug", "deploy-wizard-test")
+    # GitHub 사용자 인증 설정 - 실제 .env 값이 새지 않게 시험 값으로 고정 (켬 모드 설치 연결이 이 설정을 요구한다)
+    monkeypatch.setattr(settings, "github_app_client_id", CLIENT_ID)
+    monkeypatch.setattr(settings, "github_app_client_secret", CLIENT_SECRET)
+    monkeypatch.setattr(settings, "github_app_oauth_redirect_uri", None)
 
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)
@@ -125,6 +136,89 @@ async def install_state(client, headers=None, c_id:int|None=None) -> str:
     response=await client.get("/api/accounts/github/install-url", params=params, headers=headers or {})
     assert response.status_code == 200, response.text
     return parse_qs(urlparse(response.json()["url"]).query)["state"][0]
+
+
+# GitHub 사용자 인증 가짜 - 교환·목록·폐기를 적는다 (실제 GitHub 는 부르지 않는다). authorize 주소 만들기는 진짜 함수(네트워크 없음)
+class Fake_Github_Oauth:
+    def __init__(self, accessible:set[int]):
+        self.accessible=accessible
+        self.exchange_codes=[]
+        self.list_tokens=[]
+        self.revoked=[]
+        self.exchange_error=None
+        self.list_error=None
+
+    @property
+    def calls(self) -> int:
+        return len(self.exchange_codes) + len(self.list_tokens) + len(self.revoked)
+
+
+def fake_github_oauth(monkeypatch, accessible:set[int]|None=None) -> Fake_Github_Oauth:
+    from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error
+
+    fake=Fake_Github_Oauth(accessible if accessible is not None else set())
+
+    async def exchange(code, transport=None):
+        fake.exchange_codes.append(code)
+        if fake.exchange_error:
+            raise Github_Oauth_Error(fake.exchange_error)
+        return USER_TOKEN
+
+    async def listing(token, transport=None):
+        fake.list_tokens.append(token)
+        if fake.list_error:
+            raise Github_Oauth_Error(fake.list_error)
+        return set(fake.accessible)
+
+    async def revoke(token, transport=None):
+        fake.revoked.append(token)
+
+    monkeypatch.setattr(Github_Oauth, "github_oauth_exchange_code", staticmethod(exchange))
+    monkeypatch.setattr(Github_Oauth, "github_oauth_installation_ids", staticmethod(listing))
+    monkeypatch.setattr(Github_Oauth, "github_oauth_revoke", staticmethod(revoke))
+    return fake
+
+
+# Setup URL 레그 (켬 모드) - 돌아온 주소를 그대로 돌려준다
+async def setup_leg(client, state, installation_id:int|None=555, **extra) -> str:
+    params={}
+    if installation_id is not None:
+        params["installation_id"]=installation_id
+    if state is not None:
+        params["state"]=state
+    params.update(extra)
+
+    response=await client.get("/api/accounts/github/callback", params=params, follow_redirects=False)
+    assert response.status_code in (302, 307)
+    return response.headers["location"]
+
+
+# GitHub authorize 주소에서 우리가 실은 gh_claim state 를 꺼낸다
+def claim_state_of(location:str) -> str:
+    assert location.startswith(AUTHORIZE_URL + "?"), location
+    query=parse_qs(urlparse(location).query)
+    assert query["client_id"] == [CLIENT_ID]
+    return query["state"][0]
+
+
+# OAuth Callback 레그 - 돌아온 주소를 그대로 돌려준다
+async def oauth_leg(client, state, code:str|None=USER_CODE, **extra) -> str:
+    params={}
+    if code is not None:
+        params["code"]=code
+    if state is not None:
+        params["state"]=state
+    params.update(extra)
+
+    response=await client.get("/api/accounts/github/oauth-callback", params=params, follow_redirects=False)
+    assert response.status_code in (302, 307)
+    return response.headers["location"]
+
+
+# 두 왕복을 한 번에 - Setup 레그가 GitHub authorize 로 보내면 그 state 로 OAuth 레그를 부른다. 반환: (Setup 레그 주소, OAuth 레그 주소)
+async def two_legs(client, state, installation_id:int=555, code:str=USER_CODE) -> tuple[str, str]:
+    first=await setup_leg(client, state, installation_id)
+    return first, await oauth_leg(client, claim_state_of(first), code)
 
 
 ROUTES_404=[
@@ -248,6 +342,7 @@ async def test_github_callback_signed_state(client, monkeypatch):
     from features.accounts.models import Github_Installation, Connection
 
     a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
     created=await client.post("/api/accounts/connections", json={"label": "a 블록"}, headers=auth_header(a))
     c_id=created.json()["c_id"]
 
@@ -269,12 +364,21 @@ async def test_github_callback_signed_state(client, monkeypatch):
 
     async with AsyncSessionLocal() as db:
         assert (await db.execute(select(Github_Installation))).scalars().all() == []
-    assert client.calls == []
+    assert client.calls == [] and fake.calls == 0
 
-    # 진짜 state - 설치의 주인은 A, A 의 블록에 이어진다. 리다이렉트 주소에 state 가 실리지 않는다
-    response=await client.get("/api/accounts/github/callback", params={"installation_id": 555, "state": state}, follow_redirects=False)
-    assert response.headers["location"] == "/accounts?connected=github"
-    assert state not in response.headers["location"]
+    # 진짜 state - Setup 레그는 저장하지 않고 GitHub authorize 로 보낸다 (두 왕복 중 첫 번째)
+    first=await setup_leg(client, state, 555)
+    claim=claim_state_of(first)
+    assert state not in first
+    async with AsyncSessionLocal() as db:
+        assert (await db.execute(select(Github_Installation))).scalars().all() == []
+    assert client.calls == [] and fake.calls == 0
+
+    # 두 번째 왕복(OAuth 레그) - 설치의 주인은 A, A 의 블록에 이어진다. 우리 화면으로 가는 주소에 state 가 실리지 않는다
+    location=await oauth_leg(client, claim)
+    assert location == "/accounts?connected=github"
+    assert state not in location and claim not in location
+    assert fake.exchange_codes == [USER_CODE] and fake.revoked == [USER_TOKEN]
 
     async with AsyncSessionLocal() as db:
         installation=(await db.execute(select(Github_Installation))).scalars().one()
@@ -292,17 +396,19 @@ async def test_github_callback_taken_by_other(client, monkeypatch):
     from features.accounts.models import Github_Installation
 
     a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {777})
     _, g_b, _=await accounts_make(b, 777, "b")
 
+    # Setup 레그에서 이미 막힌다 (authorize 로 보내지 않는다)
     state=await install_state(client, auth_header(a))
-    response=await client.get("/api/accounts/github/callback", params={"installation_id": 777, "state": state}, follow_redirects=False)
-    assert response.headers["location"] == "/accounts?connected=github_taken"
+    location=await setup_leg(client, state, 777)
+    assert location == "/accounts?connected=github_taken"
 
     async with AsyncSessionLocal() as db:
         installation=await db.get(Github_Installation, g_b)
         assert installation.u_id == b and installation.account_login == "login-b"
 
-    assert client.calls == []
+    assert client.calls == [] and fake.calls == 0
 
 
 # 끔 모드 - 같은 서명 형식(u=None)으로 지금처럼 이어지고, state 없는 콜백(GitHub 쪽에서 바로 온 것)도 받는다
@@ -418,13 +524,15 @@ async def test_github_callback_race_same_user(client, monkeypatch):
     from features.accounts.models import Github_Installation
 
     a, _=await users_on(monkeypatch)
-    state_one=await install_state(client, auth_header(a))
-    state_two=await install_state(client, auth_header(a))
+    fake_github_oauth(monkeypatch, {888})
+    # 첫 왕복(Setup 레그)을 먼저 마치고, 저장하는 OAuth 레그 둘을 동시에 돌린다
+    claim_one=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 888))
+    claim_two=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 888))
     race_two_callbacks(monkeypatch)
 
     first, second=await asyncio.gather(
-        client.get("/api/accounts/github/callback", params={"installation_id": 888, "state": state_one}, follow_redirects=False),
-        client.get("/api/accounts/github/callback", params={"installation_id": 888, "state": state_two}, follow_redirects=False))
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_one}, follow_redirects=False),
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_two}, follow_redirects=False))
 
     assert first.status_code in (302, 307) and second.status_code in (302, 307)
     assert first.headers["location"] == "/accounts?connected=github" and second.headers["location"] == "/accounts?connected=github"
@@ -441,13 +549,14 @@ async def test_github_callback_race_different_users(client, monkeypatch):
     from features.accounts.models import Github_Installation
 
     a, b=await users_on(monkeypatch)
-    state_a=await install_state(client, auth_header(a))
-    state_b=await install_state(client, auth_header(b))
+    fake_github_oauth(monkeypatch, {889})
+    claim_a=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 889))
+    claim_b=claim_state_of(await setup_leg(client, await install_state(client, auth_header(b)), 889))
     race_two_callbacks(monkeypatch)
 
     first, second=await asyncio.gather(
-        client.get("/api/accounts/github/callback", params={"installation_id": 889, "state": state_a}, follow_redirects=False),
-        client.get("/api/accounts/github/callback", params={"installation_id": 889, "state": state_b}, follow_redirects=False))
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_a}, follow_redirects=False),
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_b}, follow_redirects=False))
 
     locations=sorted([first.headers["location"], second.headers["location"]])
     assert locations == ["/accounts?connected=github", "/accounts?connected=github_taken"]
@@ -456,6 +565,36 @@ async def test_github_callback_race_different_users(client, monkeypatch):
         installation=(await db.execute(select(Github_Installation))).scalars().one()
         winner=a if first.headers["location"] == "/accounts?connected=github" else b
         assert installation.u_id == winner
+
+
+# 경쟁에서 진 쪽은 이긴 쪽의 행을 건드리지 않는다 (최종 수정 m1) - "남의 것인가" 확인 뒤 upsert 사이에 이긴 쪽이 저장하면, 진 쪽의 upsert 가 이긴 쪽 행의 계정 정보·상태·확인 시각을 덮어쓰지 않고 github_taken
+@pytest.mark.asyncio
+async def test_github_callback_race_loser_leaves_winner_row_untouched(client, monkeypatch):
+    from datetime import datetime
+    from features.accounts.models import Github_Installation
+
+    a, b=await users_on(monkeypatch)
+    fake_github_oauth(monkeypatch, {890})
+    claim_b=claim_state_of(await setup_leg(client, await install_state(client, auth_header(b)), 890))
+    verified_at=datetime(2026, 11, 1, 9, 0, 0)
+
+    # B 의 확인(없음)이 끝난 뒤 A 가 먼저 저장을 마친 상황 - 앱 설치 조회 시점에 A 의 행을 커밋해 둔다
+    async def fetch_after_winner_saved(installation_id):
+        async with AsyncSessionLocal() as other:
+            other.add(Github_Installation(installation_id=installation_id, account_login="winner-login", account_type="User",
+                                          repository_selection="selected", status="active", u_id=a, claim_verified_at=verified_at))
+            await other.commit()
+        return {"account": {"login": "loser-login", "type": "Organization"}, "repository_selection": "all"}
+
+    monkeypatch.setattr(accounts_module.Github_Service, "services_github_installation_fetch", staticmethod(fetch_after_winner_saved))
+
+    response=await client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_b}, follow_redirects=False)
+    assert response.headers["location"] == "/accounts?connected=github_taken"
+
+    async with AsyncSessionLocal() as db:
+        installation=(await db.execute(select(Github_Installation))).scalars().one()
+        assert installation.u_id == a and installation.account_login == "winner-login" and installation.account_type == "User"
+        assert installation.repository_selection == "selected" and installation.claim_verified_at == verified_at
 
 
 # 켬 모드에서 GitHub 가 설치를 바꾸고 돌려보낸 요청(setup_action=update, state 없음) - 오류가 아니라 /accounts 로 조용히 돌려보내고 아무것도 저장하지 않는다
@@ -476,4 +615,424 @@ async def test_github_callback_update_without_state_is_neutral(client, monkeypat
 
     async with AsyncSessionLocal() as db:
         assert (await db.execute(select(Github_Installation))).scalars().all() == []
+    assert client.calls == []
+
+
+# 보안 관문 계획 Task 3 - 켬 모드 설치 연결은 두 왕복이다. Setup URL 레그는 저장하지 않고 GitHub authorize 로 보내며, OAuth Callback 레그가 접근을 확인한 뒤에만 저장한다
+
+# GitHub 사용자 인증 쪽 상태를 한 번에 센다 - 설치 행 수
+async def installations_count() -> int:
+    from features.accounts.models import Github_Installation
+
+    async with AsyncSessionLocal() as db:
+        return len((await db.execute(select(Github_Installation))).scalars().all())
+
+
+# Setup 레그 - 저장 없이 authorize 로 보내고, state 는 (사용자, 블록, installation_id)에 묶인다. GitHub 는 한 번도 부르지 않는다
+@pytest.mark.asyncio
+async def test_github_callback_setup_redirects_to_authorize(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    c_id=(await client.post("/api/accounts/connections", json={"label": "a 블록"}, headers=auth_header(a))).json()["c_id"]
+
+    state=await install_state(client, auth_header(a), c_id)
+    location=await setup_leg(client, state, 555)
+
+    claim=claim_state_of(location)
+    query=parse_qs(urlparse(location).query)
+    assert sorted(query) == ["client_id", "state"]
+    assert CLIENT_SECRET not in location and USER_CODE not in location
+    assert accounts_module.Github_Service.services_github_claim_state_decode(claim) == (a, c_id, 555)
+    assert pyjwt.decode(claim, options={"verify_signature": False})["typ"] == "gh_claim"
+
+    assert await installations_count() == 0
+    assert fake.calls == 0 and client.calls == []
+
+
+# Setup 레그의 막는 경우 - 모두 저장 0, 교환·목록·앱 설치 조회 0번
+@pytest.mark.asyncio
+async def test_github_callback_setup_guards(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    state=await install_state(client, auth_header(a))
+    now=int(time.time())
+    claim_typ=pyjwt.encode({"typ": "gh_claim", "u": a, "c": None, "i": 555, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
+    no_user=pyjwt.encode({"typ": "gh_state", "u": None, "c": None, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
+    error="/accounts?connected=github_error"
+
+    assert await setup_leg(client, "garbage", 555) == error
+    assert await setup_leg(client, claim_typ, 555) == error
+    assert await setup_leg(client, no_user, 555) == error
+    assert await setup_leg(client, None, 555, setup_action="update") == "/accounts"
+    assert await setup_leg(client, None, 555) == error
+    assert await setup_leg(client, None, 555, setup_action="install") == error
+    assert await setup_leg(client, state, 555, setup_action="request") == "/accounts?connected=github_requested"
+    assert await setup_leg(client, state, None) == error
+
+    monkeypatch.setattr(settings, "github_app_client_secret", None)
+    assert await setup_leg(client, state, 555) == "/accounts?connected=github_unverified"
+
+    assert await installations_count() == 0
+    assert fake.calls == 0 and client.calls == []
+
+
+# 이미 남이 가진 installation_id 는 authorize 로 보내기 전에 github_taken
+@pytest.mark.asyncio
+async def test_github_callback_setup_taken_before_authorize(client, monkeypatch):
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {777})
+    await accounts_make(b, 777, "b")
+    await accounts_make(None, 778, "old")
+
+    state=await install_state(client, auth_header(a))
+    assert await setup_leg(client, state, 777) == "/accounts?connected=github_taken"
+    # 주인 없는 옛 설치도 남의 것으로 본다
+    assert await setup_leg(client, state, 778) == "/accounts?connected=github_taken"
+    assert fake.calls == 0 and client.calls == []
+
+
+# OAuth 레그 - 목록에 있으면 저장: 주인 A, 확인 시각, 블록에 이어짐, 교환 1번(받은 code)·폐기 1번
+@pytest.mark.asyncio
+async def test_github_oauth_callback_verified_saves(client, monkeypatch):
+    from features.accounts.models import Github_Installation, Connection
+
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555, 556})
+    c_id=(await client.post("/api/accounts/connections", json={"label": "a 블록"}, headers=auth_header(a))).json()["c_id"]
+
+    first, second=await two_legs(client, await install_state(client, auth_header(a), c_id), 555, code="c1")
+    assert first.startswith(AUTHORIZE_URL) and second == "/accounts?connected=github"
+
+    assert fake.exchange_codes == ["c1"] and fake.list_tokens == [USER_TOKEN] and fake.revoked == [USER_TOKEN]
+    assert client.calls == [("github", "https://api.github.com/app/installations/555")]
+
+    async with AsyncSessionLocal() as db:
+        installation=(await db.execute(select(Github_Installation))).scalars().one()
+        assert installation.installation_id == 555 and installation.u_id == a
+        assert installation.claim_verified_at is not None
+        assert (await db.get(Connection, c_id)).github_installation_id == installation.g_id
+
+    assert [x["installation_id"] for x in (await client.get("/api/accounts/github", headers=auth_header(a))).json()] == [555]
+    assert (await client.get("/api/accounts/github", headers=auth_header(b))).json() == []
+
+
+# state 의 i 가 사용자 접근 목록에 없으면 저장 없음·앱 설치 조회 0번·토큰은 폐기
+@pytest.mark.asyncio
+async def test_github_oauth_callback_rejects_foreign_installation(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {999})
+
+    first, second=await two_legs(client, await install_state(client, auth_header(a)), 555)
+    assert second == "/accounts?connected=github_unverified"
+
+    assert await installations_count() == 0
+    assert client.calls == []
+    assert fake.exchange_codes == [USER_CODE] and fake.revoked == [USER_TOKEN]
+
+
+# gh_claim state 의 묶음 - 변조·만료·i 없음·다른 키·다른 종류는 github_error, 교환·목록 0번. 쿼리의 installation_id 는 무시한다
+@pytest.mark.asyncio
+async def test_github_oauth_callback_state_binding(client, monkeypatch):
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555, 666})
+    now=int(time.time())
+    key=settings.auth_jwt_key
+
+    def claim(typ="gh_claim", u=a, c=None, key=key, exp=now + 900, **extra):
+        claims={"typ": typ, "u": u, "c": c, "iat": now, "exp": exp, **extra}
+        return pyjwt.encode(claims, key, algorithm="HS256")
+
+    good=claim(i=555)
+    tampered=good[:-4] + ("AAAA" if not good.endswith("AAAA") else "BBBB")
+    access=auth_header(a)["Authorization"].split(" ", 1)[1]
+    bad_states=[tampered, claim(i=555, exp=now - 10), claim(), claim(i="555"), claim(i=True), claim(i=555, u=None), claim(i=555, u="1"),
+                claim(i=555, key="wrong-key"), claim(typ="gh_state", i=555), access, await install_state(client, auth_header(a)), "garbage", None, ""]
+
+    for bad in bad_states:
+        assert await oauth_leg(client, bad) == "/accounts?connected=github_error", bad
+
+    assert fake.calls == 0 and await installations_count() == 0 and client.calls == []
+
+    # 서로 대신 쓰지 못한다
+    service=accounts_module.Github_Service
+    assert service.services_github_state_decode(good) is None
+    assert service.services_github_claim_state_decode(await install_state(client, auth_header(a))) is None
+    assert service.services_github_claim_state_decode(good) == (a, None, 555)
+
+    # 쿼리에 installation_id 를 붙여도 무시된다 - 저장되는 id 는 state 의 i
+    location=await oauth_leg(client, good, installation_id=666)
+    assert location == "/accounts?connected=github"
+    assert client.calls == [("github", "https://api.github.com/app/installations/555")]
+
+    from features.accounts.models import Github_Installation
+    async with AsyncSessionLocal() as db:
+        assert [x.installation_id for x in (await db.execute(select(Github_Installation))).scalars().all()] == [555]
+
+    # 같은 state 는 새 code 가 있어야 다시 쓰인다 (code 없이는 안 됨), 같은 사용자의 같은 행을 다시 확인할 뿐
+    assert await oauth_leg(client, good, code=None) == "/accounts?connected=github_unverified"
+    assert await oauth_leg(client, good, code="c2") == "/accounts?connected=github"
+    assert await installations_count() == 1
+
+
+# code 없음·교환 실패·목록 실패·설정 없음 - 모두 github_unverified, 저장 없음. 토큰을 받았다면 폐기, 못 받았으면 폐기 0번
+@pytest.mark.asyncio
+async def test_github_oauth_callback_code_and_failures(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    claim=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 555))
+    unverified="/accounts?connected=github_unverified"
+
+    # code 없음 (사용자가 승인을 거절한 경우 포함)
+    assert await oauth_leg(client, claim, code=None) == unverified
+    assert await oauth_leg(client, claim, code="") == unverified
+    assert await oauth_leg(client, claim, code=None, error="access_denied") == unverified
+    assert fake.calls == 0
+
+    # 교환 실패 - 폐기할 토큰이 없다
+    for reason in ("exchange_failed", "not_configured"):
+        fake.exchange_error=reason
+        assert await oauth_leg(client, claim) == unverified
+    assert len(fake.exchange_codes) == 2 and fake.list_tokens == [] and fake.revoked == []
+    fake.exchange_error=None
+
+    # 교환은 됐는데 목록이 실패 - 토큰은 폐기
+    fake.list_error="list_failed"
+    assert await oauth_leg(client, claim) == unverified
+    assert fake.revoked == [USER_TOKEN]
+    fake.list_error=None
+
+    # 설정 없음 - GitHub 를 부르지 않는다
+    before=fake.calls
+    monkeypatch.setattr(settings, "github_app_client_secret", None)
+    assert await oauth_leg(client, claim) == unverified
+    assert fake.calls == before
+
+    assert await installations_count() == 0 and client.calls == []
+
+
+# 남이 가진 i 는 GitHub 를 부르기 전에 github_taken
+@pytest.mark.asyncio
+async def test_github_oauth_callback_taken_before_github_call(client, monkeypatch):
+    from features.accounts.models import Github_Installation
+
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {777})
+    claim=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 777))
+
+    # Setup 레그 뒤에 남이 먼저 저장한 경우를 만든다
+    _, g_b, _=await accounts_make(b, 777, "b")
+    assert await oauth_leg(client, claim) == "/accounts?connected=github_taken"
+    assert fake.calls == 0 and client.calls == []
+
+    async with AsyncSessionLocal() as db:
+        installation=await db.get(Github_Installation, g_b)
+        assert installation.u_id == b and installation.claim_verified_at is None
+
+
+# 두 레그가 우리 화면으로 돌려보내는 주소에는 code·토큰·state 가 없다 (authorize 로 가는 주소의 state 만 예외). DB·로그에도 없다
+@pytest.mark.asyncio
+async def test_github_callback_never_leaks_code_or_token(client, monkeypatch, caplog):
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    caplog.set_level("DEBUG")
+    secrets=(USER_TOKEN, USER_CODE, CLIENT_SECRET)
+
+    gh_state=await install_state(client, auth_header(a))
+    first=await setup_leg(client, gh_state, 555)
+    claim=claim_state_of(first)
+    assert all(value not in first for value in secrets) and gh_state not in first
+
+    screens=[]
+    screens.append(await oauth_leg(client, claim))
+    # 실패한 경우들 - 거절·교환 실패·목록에 없음·변조
+    screens.append(await oauth_leg(client, claim, code=None))
+    fake.exchange_error="exchange_failed"
+    screens.append(await oauth_leg(client, claim, code=USER_CODE + "-2"))
+    fake.exchange_error=None
+    fake.accessible={999}
+    screens.append(await oauth_leg(client, claim, code=USER_CODE + "-3"))
+    screens.append(await oauth_leg(client, claim + "x", code=USER_CODE + "-4"))
+    screens.append(await setup_leg(client, "garbage", 555))
+    screens.append(await setup_leg(client, gh_state, 555, setup_action="request"))
+
+    for location in screens:
+        assert location.startswith("/accounts"), location
+        assert "?" not in location or location.count("=") == 1, location
+        for value in (*secrets, claim, gh_state, "code", "token", "state"):
+            assert value not in location, (value, location)
+
+    async with AsyncSessionLocal() as db:
+        raw=str((await db.execute(text("SELECT * FROM github_installations"))).all()) + str((await db.execute(text("SELECT * FROM deploy_logs"))).all())
+    for value in secrets:
+        assert value not in raw
+
+    # 시험용 클라이언트(httpx)가 자기 요청 주소를 적는 줄은 서버 쪽 로그가 아니다 - 서버·앱 로그만 본다
+    server_log=chr(10).join(r.getMessage() for r in caplog.records if not r.name.startswith("httpx"))
+    for value in secrets:
+        assert value not in server_log
+
+
+# 끔 모드는 지금 그대로 - Setup 레그가 authorize 로 보내지 않고 바로 저장(확인 시각 없음), code 는 무시, 새 OAuth 콜백은 아무것도 하지 않는다
+@pytest.mark.asyncio
+async def test_github_callback_off_mode_unchanged(client, monkeypatch):
+    from features.accounts.models import Github_Installation
+
+    fake=fake_github_oauth(monkeypatch, {555})
+    c_id=(await client.post("/api/accounts/connections", json={"label": "블록"})).json()["c_id"]
+    state=await install_state(client, None, c_id)
+
+    assert await setup_leg(client, state, 555, code=USER_CODE) == "/accounts?connected=github"
+    assert await setup_leg(client, None, 556, code=USER_CODE) == "/accounts?connected=github"
+    assert await setup_leg(client, None, None) == "/accounts?connected=github_error"
+    assert fake.calls == 0
+
+    async with AsyncSessionLocal() as db:
+        installations=(await db.execute(select(Github_Installation).order_by(Github_Installation.installation_id))).scalars().all()
+        assert [(x.installation_id, x.u_id, x.claim_verified_at) for x in installations] == [(555, None, None), (556, None, None)]
+
+    claim=pyjwt.encode({"typ": "gh_claim", "u": 1, "c": None, "i": 557, "iat": int(time.time()), "exp": int(time.time()) + 900}, settings.auth_jwt_key, algorithm="HS256")
+    assert await oauth_leg(client, claim) == "/accounts?connected=github_error"
+    assert await oauth_leg(client, None, code=None) == "/accounts?connected=github_error"
+    assert fake.calls == 0 and await installations_count() == 2
+
+
+# 켬 모드에서 GitHub 사용자 인증 설정이 없으면 설치 주소를 만들지 않는다 (503, 한국어). 끔 모드는 지금처럼 된다
+@pytest.mark.asyncio
+async def test_github_install_url_requires_oauth_config_on_mode(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    monkeypatch.setattr(settings, "github_app_client_secret", None)
+
+    response=await client.get("/api/accounts/github/install-url", headers=auth_header(a))
+    assert response.status_code == 503
+    assert "GITHUB_APP_CLIENT_ID" in response.json()["detail"] and "GITHUB_APP_CLIENT_SECRET" in response.json()["detail"]
+    assert "Client secret" in response.json()["detail"]
+
+    monkeypatch.setattr(settings, "github_app_client_secret", CLIENT_SECRET)
+    assert (await client.get("/api/accounts/github/install-url", headers=auth_header(a))).status_code == 200
+
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    monkeypatch.setattr(settings, "github_app_client_secret", None)
+    assert (await client.get("/api/accounts/github/install-url")).status_code == 200
+
+
+
+# 서명 state 의 사용자가 그 사이 탈퇴(deleted)했거나 없는 사용자면 저장 없이 github_error - 교환·목록·앱 설치 조회 0번 (fail closed)
+@pytest.mark.asyncio
+async def test_github_oauth_callback_requires_active_user(client, monkeypatch):
+    a, b=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+    claim_a=claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 555))
+    claim_b=claim_state_of(await setup_leg(client, await install_state(client, auth_header(b)), 555))
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET status='deleted' WHERE u_id=:u"), {"u": a})
+        await db.commit()
+
+    error="/accounts?connected=github_error"
+    assert await oauth_leg(client, claim_a) == error
+
+    ghost=accounts_module.Github_Service.services_github_claim_state_issue(a + b + 1000, None, 555)
+    assert await oauth_leg(client, ghost) == error
+
+    assert fake.calls == 0 and client.calls == [] and await installations_count() == 0
+
+    # 살아 있는 사용자는 그대로 통과한다
+    assert await oauth_leg(client, claim_b) == "/accounts?connected=github"
+    assert await installations_count() == 1
+
+
+# 확인 뒤 설치 조회·저장이 실패하면 JSON 500 대신 github_error 로 돌려보낸다 - 저장 없음, 토큰은 폐기, 오류 문구는 주소에 싣지 않는다
+@pytest.mark.asyncio
+async def test_github_oauth_callback_persist_failure_redirects(client, monkeypatch):
+    a, _=await users_on(monkeypatch)
+    fake=fake_github_oauth(monkeypatch, {555})
+
+    async def broken(installation_id):
+        raise RuntimeError("boom " + USER_TOKEN)
+
+    monkeypatch.setattr(accounts_module.Github_Service, "services_github_installation_fetch", staticmethod(broken))
+
+    location=await oauth_leg(client, claim_state_of(await setup_leg(client, await install_state(client, auth_header(a)), 555)))
+    assert location == "/accounts?connected=github_error"
+    assert "boom" not in location and USER_TOKEN not in location
+    assert await installations_count() == 0
+    assert fake.exchange_codes == [USER_CODE] and fake.revoked == [USER_TOKEN]
+
+
+# 보안 관문 계획 Task 5 - 서버 계정 허락 확인과 리소스가 남은 계정 연결 해제 막기
+
+# 배포 행을 바로 만든다 - 반환: d_id
+async def deploy_with(u_id:int|None, a_id:int|None, **values) -> int:
+    from features.deploys.models import Deploy
+
+    async with AsyncSessionLocal() as db:
+        deploy=Deploy(repo_url="https://github.com/o/r", status=values.pop("status", "stopped"), u_id=u_id, aws_account_id=a_id,
+                      aws_binding="account" if a_id is not None else "server", **values)
+        db.add(deploy)
+        await db.commit()
+        return deploy.d_id
+
+
+# 켬 모드 - 리소스(서비스·이미지)가 남은 배포가 쓰는 AWS 계정은 못 뗀다(409). 리소스가 없으면 떼고 배포는 account 묶음으로 남는다. 끔 모드는 리소스가 있어도 지금처럼 뗀다
+@pytest.mark.asyncio
+async def test_aws_account_delete_blocked_with_resources_on_mode(client, monkeypatch):
+    from features.deploys.models import Deploy
+    from features.accounts.models import Aws_Account
+
+    a, b=await users_on(monkeypatch)
+    blocked_id, _, blocked_c=await accounts_make(a, 111, "blocked")
+    free_id, _, free_c=await accounts_make(a, 222, "free")
+    off_id, _, _=await accounts_make(a, 333, "off")
+
+    held=await deploy_with(a, blocked_id, status="running", service_arn="arn:aws:ecs:x:2:service/s")
+    image_only=await deploy_with(a, blocked_id, status="stopped", repository_name="deploy-wizard/r-1")
+    gone=await deploy_with(a, free_id, status="deleted", service_arn="arn:leftover", repository_name="deploy-wizard/r-2")
+    clean=await deploy_with(a, free_id, status="stopped")
+
+    # 계정 삭제도 블록 삭제도 막힌다 - 계정·배포의 연결은 그대로
+    for method, url in (("DELETE", f"/api/accounts/aws/{blocked_id}"), ("DELETE", f"/api/accounts/connections/{blocked_c}")):
+        response=await client.request(method, url, headers=auth_header(a))
+        assert response.status_code == 409, response.text
+        assert "AWS 리소스(서비스·이미지)가 남아 있습니다" in response.json()["detail"]
+
+    async with AsyncSessionLocal() as db:
+        assert await db.get(Aws_Account, blocked_id) is not None
+        assert (await db.get(Deploy, held)).aws_account_id == blocked_id
+        assert (await db.get(Deploy, image_only)).aws_account_id == blocked_id
+    assert client.calls == []
+
+    # 리소스가 없거나 이미 지운(deleted) 배포뿐이면 뗀다 - 배포는 account 묶음으로 남는다
+    freed=await client.delete(f"/api/accounts/aws/{free_id}", headers=auth_header(a))
+    assert freed.status_code == 200, freed.text
+
+    async with AsyncSessionLocal() as db:
+        assert await db.get(Aws_Account, free_id) is None
+        for d_id in (gone, clean):
+            row=await db.get(Deploy, d_id)
+            assert (row.aws_account_id, row.aws_binding) == (None, "account")
+
+    # 끔 모드는 리소스가 있어도 지금처럼 뗀다
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    off_deploy=await deploy_with(a, off_id, status="running", service_arn="arn:aws:ecs:x:2:service/off")
+    assert (await client.delete(f"/api/accounts/aws/{off_id}")).status_code == 200
+
+    async with AsyncSessionLocal() as db:
+        row=await db.get(Deploy, off_deploy)
+        assert (row.aws_account_id, row.aws_binding) == (None, "account")
+
+
+# GET /api/accounts/server-aws - 끔 모드 항상 true, 켬 모드는 사용자의 허락 플래그, 토큰이 없으면 401
+@pytest.mark.asyncio
+async def test_server_aws_endpoint(client, monkeypatch):
+    off=await client.get("/api/accounts/server-aws")
+    assert off.status_code == 200 and off.json() == {"allowed": True}
+
+    a, b=await users_on(monkeypatch)
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET server_aws_allowed=1 WHERE u_id=:u"), {"u": a})
+        await db.commit()
+
+    assert (await client.get("/api/accounts/server-aws", headers=auth_header(a))).json() == {"allowed": True}
+    assert (await client.get("/api/accounts/server-aws", headers=auth_header(b))).json() == {"allowed": False}
+    assert (await client.get("/api/accounts/server-aws")).status_code == 401
     assert client.calls == []

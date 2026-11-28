@@ -54,7 +54,7 @@ def fake_success(monkeypatch):
     monkeypatch.setattr(pipeline_module.Express_Service, "services_express_wait",
                         staticmethod(lambda *a, **kw: Express_Status(service_arn="arn:svc", endpoint="https://x.example")))
 
-    async def fake_session(db, aws_account_id):
+    async def fake_session(db, aws_account_id, cleanup=False):
         return object()
 
     monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_session))

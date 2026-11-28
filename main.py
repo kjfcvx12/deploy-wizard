@@ -15,6 +15,7 @@ from shared.settings import settings
 from shared.masking import mask_text
 from shared.database import async_engine, AsyncSessionLocal, bootstrap_schema
 from shared.migrate import migrate_check_startup
+from shared.access_log import access_log_install
 
 # 모델을 import 해야 create_all 이 테이블을 안다
 from features.deploys import models as deploy_models
@@ -46,6 +47,9 @@ from features.auth.services import Auth_Service
 DIST_DIR=Path(__file__).parent / "dist"
 
 logger=logging.getLogger(__name__)
+
+# 접근 로그에 GitHub 콜백의 쿼리(code·state)가 남지 않게 한다
+access_log_install()
 
 
 @asynccontextmanager

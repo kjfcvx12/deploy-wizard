@@ -159,7 +159,7 @@ async def test_recovery_final_check_before_update(db, notified, monkeypatch, cha
     d_id=await make_deploy(db)
     i_id=await make_incident(db, d_id, kind=kind)
 
-    async def flipping_build(db, aws_account_id):
+    async def flipping_build(db, aws_account_id, cleanup=False):
         await change_deploy(d_id, **change)
         return "FAKE_SESSION"
 

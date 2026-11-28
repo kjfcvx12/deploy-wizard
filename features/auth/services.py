@@ -31,8 +31,8 @@ PAT_PREFIX="dwp_"
 PAT_TOUCH_SECONDS=60
 
 # 인증 없이 열린 경로 (로그인 계획 Task 4). 여기에 없는 /api 경로는 모두 services_auth_current_user 를 거쳐야 한다 (tests/test_auth_current_user.py 가 지킨다)
-# 웹훅은 서명(GITHUB_WEBHOOK_SECRET), GitHub 콜백은 서명된 state(Task 6), 템플릿은 사용자 정보 없는 정적 파일
-PUBLIC_PATHS={"/api/health", "/api/watches/webhook", "/api/accounts/github/callback", "/api/accounts/aws/template",
+# 웹훅은 서명(GITHUB_WEBHOOK_SECRET), GitHub 콜백 둘은 서명된 state(Task 6, 보안 관문 Task 3), 템플릿은 사용자 정보 없는 정적 파일
+PUBLIC_PATHS={"/api/health", "/api/watches/webhook", "/api/accounts/github/callback", "/api/accounts/github/oauth-callback", "/api/accounts/aws/template",
               "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config"}
 
 MESSAGE_EXPIRED="로그인이 만료되었습니다. 다시 로그인해 주세요"
@@ -412,6 +412,20 @@ class Auth_Service:
             if db_user.status == "active":
                 return db_user
         return None
+
+
+    # 서버 자신의 AWS 계정으로 배포해도 되는 사용자인가 - 사용자 행의 플래그. 없는 사용자·탈퇴(deleted)한 사용자는 False
+    @staticmethod
+    async def services_auth_server_aws_allowed(db:AsyncSession, u_id:int) -> bool:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        return db_user is not None and db_user.status == "active" and bool(db_user.server_aws_allowed)
+
+
+    # 사용자가 지금 있고 active 인지 - 서명 state 에 실린 u 를 저장 직전에 다시 확인할 때 쓴다 (탈퇴·삭제된 사용자는 False)
+    @staticmethod
+    async def services_auth_user_active(db:AsyncSession, u_id:int) -> bool:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        return db_user is not None and db_user.status == "active"
 
 
     # 사용자 이메일 (복호화한 값) - 알림 메일 받는 사람. 없거나 탈퇴한 사용자면 None. 주소는 로그·오류에 싣지 않는다

@@ -292,3 +292,31 @@ async def test_monitor_hook_does_not_run_recovery_inline(db, monkeypatch):
 
     assert spawned == [incident.i_id]
     assert started == []
+
+
+# 보안 관문 Task 5 - 켬 모드에서 연결이 끊긴 배포의 자동 복구는 AWS 를 부르지 않고 시도가 실패, 인시던트는 needs_action
+@pytest.mark.asyncio
+async def test_recovery_unlinked_no_aws_call(db, notified, monkeypatch):
+    from sqlalchemy import text
+    from features.accounts import services as accounts_module
+    from features.accounts.services import MESSAGE_AWS_UNLINKED
+
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id)
+    await db.execute(text("UPDATE deploys SET aws_binding='account', aws_account_id=NULL WHERE d_id=:d"), {"d": d_id})
+    await db.commit()
+
+    server_calls=[]
+    monkeypatch.setattr(accounts_module, "get_aws_session", lambda: server_calls.append("server") or object())
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    fakes=Fakes(healthy_images=(CUR_IMAGE, PREV_IMAGE))
+
+    await Recovery_Service.services_recovery_start(db, i_id, **fakes.kwargs())
+
+    assert fakes.updates == [] and fakes.waits == []
+    assert server_calls == []
+    assert await actions_of(i_id) == [('restart', 'failed'), ('rollback', 'failed')]
+    assert all(MESSAGE_AWS_UNLINKED in row.detail for row in await action_rows(i_id))
+    assert (await fresh_incident(i_id)).status == 'needs_action'
+    assert notified == [(i_id, 'incident_needs_action')]
+    assert (await fresh_deploy(d_id)).image_uri == CUR_IMAGE

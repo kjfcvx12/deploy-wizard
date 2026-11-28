@@ -4,7 +4,7 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
-from sqlalchemy import select
+from sqlalchemy import select, text
 
 from shared.database import Base, async_engine, AsyncSessionLocal
 from shared.settings import settings
@@ -38,7 +38,7 @@ async def client(monkeypatch):
         calls.append(("pipeline", d_id))
         return True
 
-    async def fake_build(db, aws_account_id):
+    async def fake_build(db, aws_account_id, cleanup=False):
         calls.append(("aws_session", aws_account_id))
         return "FAKE_SESSION"
 
@@ -86,7 +86,7 @@ async def accounts_make(u_id:int|None, installation_id:int=111) -> tuple[int, in
     from features.accounts.models import Aws_Account, Github_Installation
 
     async with AsyncSessionLocal() as db:
-        account=Aws_Account(label="mine", external_id_encrypted="x", u_id=u_id)
+        account=Aws_Account(label="mine", external_id_encrypted="x", u_id=u_id, status="verified")
         installation=Github_Installation(installation_id=installation_id, account_login="someone", u_id=u_id)
         db.add_all([account, installation])
         await db.commit()
@@ -236,6 +236,8 @@ async def test_ownership_create_sets_u_id(client, monkeypatch):
     from features.deploys.models import Deploy
 
     a, b=await users_on(monkeypatch)
+    # 연결 없이 만들려면 서버 계정 허락이 있어야 한다 (보안 관문 Task 5)
+    await server_allow(a)
 
     created=await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"}, headers=auth_header(a))
     assert created.status_code == 201, created.text
@@ -310,3 +312,172 @@ def test_ownership_table_coverage():
     assert len(tables) > 10
     missing=[name for name in tables if name != "users" and not owned(name)]
     assert missing == [], "소유권이 빠진 표: " + ", ".join(sorted(missing))
+
+
+# 보안 관문 계획 Task 5 - 켬 모드에서 서버 AWS 계정으로 새지 않게 (요청 시점 검사)
+
+UNLINKED_ARN="arn:aws:ecs:ap-northeast-2:222222222222:service/gone"
+
+
+# 서버 계정 허락 플래그를 바로 켠다
+async def server_allow(u_id:int) -> None:
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET server_aws_allowed=1 WHERE u_id=:u"), {"u": u_id})
+        await db.commit()
+
+
+# 서버 세션이 불린 횟수를 적는다 - 판정이 막아야 할 곳에서는 0 이어야 한다
+@pytest.fixture
+def server_calls(monkeypatch):
+    from features.accounts import services as accounts_module
+
+    calls=[]
+
+    def fake_server_session():
+        calls.append("server")
+        return "SERVER_SESSION"
+
+    monkeypatch.setattr(accounts_module, "get_aws_session", fake_server_session)
+    return calls
+
+
+# 배포 행의 상태
+async def deploy_status(d_id:int) -> str:
+    from features.deploys.models import Deploy
+
+    async with AsyncSessionLocal() as db:
+        return (await db.get(Deploy, d_id)).status
+
+
+# 켬 모드 - 서버 계정 허락이 없는 사용자는 연결 없이 배포를 못 만든다 (400, 행 없음). 허락이 있으면 만들고 binding 은 server
+@pytest.mark.asyncio
+async def test_deploy_create_without_account_on_mode(client, monkeypatch, server_calls):
+    a, b=await users_on(monkeypatch)
+    body={"repo_url": "https://github.com/o/r"}
+
+    denied=await client.post("/api/deploys", json=body, headers=auth_header(b))
+    assert denied.status_code == 400, denied.text
+    assert "블록을 골라" in denied.json()["detail"]
+    assert await deploy_count() == 0
+    assert client.calls == []
+
+    await server_allow(b)
+    allowed=await client.post("/api/deploys", json=body, headers=auth_header(b))
+    assert allowed.status_code == 201, allowed.text
+    assert allowed.json()["aws_binding"] == "server"
+    assert await deploy_count() == 1
+    assert server_calls == []
+
+
+# 켬 모드 - 연결이 끊긴(binding account, 계정 없음) 배포는 다시 배포·다시 켜기·이어서 배포가 409 (상태 그대로, 파이프라인 0번), 멈춤·삭제도 409 + 안내. 서버 세션·Express 는 0번
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status_value,method,path", [
+    ("running", "POST", "/api/deploys/{d_id}/redeploy"),
+    ("stopped", "POST", "/api/deploys/{d_id}/start"),
+    ("needs_input", "POST", "/api/deploys/{d_id}/env/continue"),
+    ("running", "POST", "/api/deploys/{d_id}/stop"),
+    ("stopped", "DELETE", "/api/deploys/{d_id}"),
+    ("running", "DELETE", "/api/deploys/{d_id}"),
+])
+async def test_deploy_actions_on_unlinked_on_mode(client, monkeypatch, server_calls, status_value, method, path):
+    from features.accounts.services import MESSAGE_AWS_UNLINKED
+
+    a, b=await users_on(monkeypatch)
+    await server_allow(a)
+    d_id=await deploy_make(a, status=status_value, aws_binding="account", aws_account_id=None, service_arn=UNLINKED_ARN,
+                           image_uri="img", repository_name="deploy-wizard/r-1")
+
+    response=await client.request(method, path.format(d_id=d_id), headers=auth_header(a))
+
+    assert response.status_code == 409, response.text
+    assert "연결이 해제됐습니다" in response.json()["detail"]
+    assert response.json()["detail"] == MESSAGE_AWS_UNLINKED
+    assert await deploy_status(d_id) == status_value
+    assert client.calls == []
+    assert server_calls == []
+
+
+# 켬 모드 - 끊긴 연결이어도 지울 AWS 리소스(서비스·이미지)가 없으면 삭제는 세션 없이 deleted 로 끝난다
+@pytest.mark.asyncio
+async def test_deploy_delete_unlinked_without_resources_ok(client, monkeypatch, server_calls):
+    a, b=await users_on(monkeypatch)
+    d_id=await deploy_make(a, status="stopped", aws_binding="account", aws_account_id=None)
+
+    response=await client.delete(f"/api/deploys/{d_id}", headers=auth_header(a))
+
+    assert response.status_code == 200, response.text
+    assert await deploy_status(d_id) == "deleted"
+    assert client.calls == []
+    assert server_calls == []
+
+
+# 켬 모드 - 서버 계정 허락이 없는 사용자의 서버 계정 배포도 멈춤·삭제(요금을 줄이는 일)는 서버 세션으로 된다. 다시 배포는 막힌다
+@pytest.mark.asyncio
+async def test_deploy_stop_server_bound_cleanup_allowed(client, monkeypatch, server_calls):
+    a, b=await users_on(monkeypatch)
+    d_id=await deploy_make(b, status="running", aws_binding="server", aws_account_id=None, service_arn=UNLINKED_ARN, image_uri="img")
+
+    # 허락 없음 - 다시 배포는 막힌다 (상태 그대로)
+    denied=await client.post(f"/api/deploys/{d_id}/redeploy", headers=auth_header(b))
+    assert denied.status_code == 409, denied.text
+    assert "블록을 골라" in denied.json()["detail"]
+    assert await deploy_status(d_id) == "running"
+    assert client.calls == [] and server_calls == []
+
+    stopped=await client.post(f"/api/deploys/{d_id}/stop", headers=auth_header(b))
+    assert stopped.status_code == 200, stopped.text
+    assert stopped.json()["status"] == "stopped"
+    # 서버 계정(연결 없음)의 세션은 build_session(None) 한 번 - 판정을 거쳐 만들었다
+    assert [call[0] for call in client.calls] == ["aws_session", "express"] and client.calls[0] == ("aws_session", None)
+    assert server_calls == []
+
+    # 멈춘 배포의 다시 켜기도 막힌다 (요금이 새로 생기는 일) - 서버 계정 허락이 있어야 한다
+    start=await client.post(f"/api/deploys/{d_id}/start", headers=auth_header(b))
+    assert start.status_code == 409, start.text
+    assert await deploy_status(d_id) == "stopped"
+
+    removed=await client.delete(f"/api/deploys/{d_id}", headers=auth_header(b))
+    assert removed.status_code == 200, removed.text
+    assert await deploy_status(d_id) == "deleted"
+
+
+# 켬 모드 - 허락된 사용자의 서버 계정 배포는 다시 배포·다시 켜기가 된다 (파이프라인이 시작된다)
+@pytest.mark.asyncio
+async def test_deploy_redeploy_server_bound_allowed(client, monkeypatch, server_calls):
+    a, b=await users_on(monkeypatch)
+    await server_allow(a)
+    d_id=await deploy_make(a, status="failed", aws_binding="server", aws_account_id=None)
+
+    response=await client.post(f"/api/deploys/{d_id}/redeploy", headers=auth_header(a))
+
+    assert response.status_code == 200, response.text
+    assert client.calls == [("pipeline", d_id)]
+
+
+# 켬 모드 session_end - 끊긴 연결은 failed 에 안내가 남고(그대로), 서버 계정 배포는 stopped
+@pytest.mark.asyncio
+async def test_session_end_reports_unlinked(client, monkeypatch, server_calls):
+    from features.accounts.services import MESSAGE_AWS_UNLINKED
+    from features.deploys.models import Deploy
+    from features.deploys.services import Deploy_Service
+
+    a, b=await users_on(monkeypatch)
+    unlinked=await deploy_make(a, status="running", aws_binding="account", aws_account_id=None, service_arn=UNLINKED_ARN)
+    server=await deploy_make(None, status="running", aws_binding="server", aws_account_id=None, service_arn=UNLINKED_ARN + "2")
+
+    async with AsyncSessionLocal() as db:
+        preview=await Deploy_Service.services_deploy_session_end(db, dry_run=True)
+    assert any(MESSAGE_AWS_UNLINKED in line for line in preview["failed"])
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db)
+
+    assert len(report["failed"]) == 1 and MESSAGE_AWS_UNLINKED in report["failed"][0] and f"#{unlinked} " in report["failed"][0]
+    assert len(report["stopped"]) == 1 and f"#{server} " in report["stopped"][0]
+    assert await deploy_status(unlinked) == "running"
+    assert await deploy_status(server) == "stopped"
+    assert [call for call in client.calls if call[0] == "aws_session"] == [("aws_session", None)]
+    assert server_calls == []
+
+    async with AsyncSessionLocal() as db:
+        assert (await db.get(Deploy, unlinked)).service_arn == UNLINKED_ARN

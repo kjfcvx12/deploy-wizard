@@ -816,3 +816,276 @@ async def test_lifespan_refuses_old_db_before_changing_schema(tmp_path, monkeypa
     assert "암호화 전 값이 4건" in str(error.value) and "migrate_login.py backup" in str(error.value)
     assert OLD_ROLE_ARN not in str(error.value)
     assert schema_of() == before
+
+
+# --- 보안 관문 계획 Task 6 - 서버 AWS 계정 허락과 관문 점검 ---
+
+# 이전을 끝낸 옛 DB (열·표 보정과 암호화까지) 와 인자
+def make_migrated_db(tmp_path:Path, script, monkeypatch):
+    monkeypatch.setattr(script, "port_in_use", lambda port=8081: False)
+    db_path=make_old_db(tmp_path / "wizard.db")
+    backups=tmp_path / "backups"
+    args=["--db", str(db_path), "--backup-dir", str(backups)]
+    assert script.main(["encrypt", "--yes"] + args) == 0
+    return db_path, backups, args
+
+
+def server_aws_of(db_path:Path, u_id:int) -> int:
+    check=sqlite3.connect(db_path)
+    try:
+        return check.execute("SELECT server_aws_allowed FROM users WHERE u_id=?", (u_id,)).fetchone()[0]
+    finally:
+        check.close()
+
+
+def test_migrate_server_aws_set_function(tmp_path):
+    from shared.migrate import migrate_server_aws_set
+    db_path=make_old_db(tmp_path / "wizard.db")
+    engine=sync_engine(db_path)
+
+    with engine.begin() as conn:
+        migrate_bootstrap(conn)
+    user=add_user(engine, "owner@example.com", "sub-a")
+
+    with engine.begin() as conn:
+        # 보기만 - 바뀔 것이면 True, 쓰지 않는다
+        assert migrate_server_aws_set(conn, user, True, dry_run=True) is True
+        assert conn.execute(text("SELECT server_aws_allowed FROM users WHERE u_id=:u"), {"u": user}).scalar() == 0
+        assert migrate_server_aws_set(conn, user, False, dry_run=True) is False
+
+        assert migrate_server_aws_set(conn, user, True, dry_run=False) is True
+        assert conn.execute(text("SELECT server_aws_allowed FROM users WHERE u_id=:u"), {"u": user}).scalar() == 1
+        assert migrate_server_aws_set(conn, user, True, dry_run=False) is False
+        assert migrate_server_aws_set(conn, user, False, dry_run=False) is True
+        assert conn.execute(text("SELECT server_aws_allowed FROM users WHERE u_id=:u"), {"u": user}).scalar() == 0
+
+        with pytest.raises(ValueError) as error:
+            migrate_server_aws_set(conn, 999, True, dry_run=True)
+        assert "999" in str(error.value)
+    engine.dispose()
+
+
+def test_migrate_server_aws_set_needs_column(tmp_path):
+    from shared.migrate import migrate_server_aws_set
+    db_path=make_old_db(tmp_path / "wizard.db")
+    engine=sync_engine(db_path)
+
+    # 열을 더하기 전(users 표만 옛 모양)
+    with engine.begin() as conn:
+        conn.execute(text("CREATE TABLE users (u_id INTEGER PRIMARY KEY, status VARCHAR(10))"))
+        conn.execute(text("INSERT INTO users (u_id, status) VALUES (1, 'active')"))
+        with pytest.raises(ValueError) as error:
+            migrate_server_aws_set(conn, 1, True, dry_run=True)
+    assert "encrypt --yes" in str(error.value)
+    engine.dispose()
+
+
+# 암호화는 끝났고 새 열(users.server_aws_allowed)만 없을 때 - "암호화 전"이 아니라 실제 원인을 말한다 (최종 수정 m4). 암호화 전이면 옛 문구 그대로
+def test_migrate_new_column_missing_message(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    add_user(engine, "owner@example.com", "sub-a")
+    engine.dispose()
+
+    check=sqlite3.connect(db_path)
+    try:
+        check.execute("ALTER TABLE users DROP COLUMN server_aws_allowed")
+        check.commit()
+    finally:
+        check.close()
+    capsys.readouterr()
+
+    for command in (["assign-owner"], ["server-aws", "--allow"]):
+        assert script.main(command + ["--email", "owner@example.com", "--yes"] + args) == 1
+        out=capsys.readouterr().out
+        assert "users.server_aws_allowed" in out and "새 열" in out and "아직 없습니다" in out
+        assert "아직 암호화" not in out and "owner@example.com" not in out
+
+    # 암호화 전(평문이 남은 옛 DB)은 지금처럼 이전 안내
+    old_path=make_old_db(tmp_path / "old.db")
+    old_args=["--db", str(old_path), "--backup-dir", str(tmp_path / "old-backups")]
+    assert script.main(["server-aws", "--allow", "--email", "owner@example.com"] + old_args) == 1
+    assert "아직 암호화(이전) 전입니다" in capsys.readouterr().out
+
+
+def test_migrate_assign_owner_grants_server_aws(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    owner=add_user(engine, "owner@example.com", "sub-a")
+    engine.dispose()
+    capsys.readouterr()
+
+    # 보기만 - 계획만 보이고 아무것도 바뀌지 않는다 (백업도 없다)
+    before=len(list(backups.glob("wizard-*.db")))
+    assert script.main(["assign-owner", "--email", "owner@example.com"] + args) == 0
+    plan=capsys.readouterr().out
+    assert "서버 AWS 계정 사용 허락" in plan
+    assert server_aws_of(db_path, owner) == 0
+    assert len(list(backups.glob("wizard-*.db"))) == before
+
+    # --yes - 주인 지정과 함께 허락, 백업 하나
+    assert script.main(["assign-owner", "--email", "owner@example.com", "--yes"] + args) == 0
+    out=capsys.readouterr().out
+    assert "서버 AWS 계정 사용 허락" in out
+    assert server_aws_of(db_path, owner) == 1
+    assert len(list(backups.glob("wizard-*.db"))) == before + 1
+    check=sqlite3.connect(db_path)
+    try:
+        assert check.execute("SELECT u_id FROM deploys").fetchone()[0] == owner
+    finally:
+        check.close()
+
+    # 이메일·값이 출력에 없다
+    for secret in ("owner@example.com", OLD_ROLE_ARN, OLD_ACCOUNT_ID, OLD_LOGIN, OLD_TOKEN):
+        assert secret not in plan + out
+
+    # 다시 해도 바꿀 것이 없다 - 백업도 더 만들지 않는다
+    assert script.main(["assign-owner", "--email", "owner@example.com", "--yes"] + args) == 0
+    assert len(list(backups.glob("wizard-*.db"))) == before + 1
+    assert server_aws_of(db_path, owner) == 1
+
+
+# 주인 지정을 이미 한 뒤에도 assign-owner 를 다시 돌리면 허락만 더해진다 (P3 의 "이미 돌렸다면" 경로와 같은 결과)
+def test_migrate_assign_owner_grants_when_rows_already_assigned(tmp_path, monkeypatch):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    owner=add_user(engine, "owner@example.com", "sub-a")
+    with engine.begin() as conn:
+        migrate_assign_owner(conn, owner, dry_run=False)
+    engine.dispose()
+
+    before=len(list(backups.glob("wizard-*.db")))
+    assert server_aws_of(db_path, owner) == 0
+    assert script.main(["assign-owner", "--email", "owner@example.com", "--yes"] + args) == 0
+    assert server_aws_of(db_path, owner) == 1
+    assert len(list(backups.glob("wizard-*.db"))) == before + 1
+
+
+# 주인 지정과 허락은 한 트랜잭션 - 허락이 실패하면 주인 지정도 되돌려진다
+def test_migrate_assign_owner_grant_is_atomic(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    owner=add_user(engine, "owner@example.com", "sub-a")
+    engine.dispose()
+
+    real=script.migrate_server_aws_set
+    def boom(conn, u_id, allowed, dry_run=True):
+        if dry_run:
+            return real(conn, u_id, allowed, dry_run)
+        raise RuntimeError("허락 쓰기 실패")
+    monkeypatch.setattr(script, "migrate_server_aws_set", boom)
+
+    assert script.main(["assign-owner", "--email", "owner@example.com", "--yes"] + args) == 1
+    check=sqlite3.connect(db_path)
+    try:
+        assert check.execute("SELECT COUNT(*) FROM deploys WHERE u_id IS NULL").fetchone()[0] == 1
+    finally:
+        check.close()
+    assert server_aws_of(db_path, owner) == 0
+    assert "owner@example.com" not in capsys.readouterr().out
+
+
+def test_migrate_server_aws_allow_deny(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+    user=add_user(engine, "Someone@Example.com", "sub-s")
+    engine.dispose()
+    base=len(list(backups.glob("wizard-*.db")))
+    capsys.readouterr()
+
+    # --yes 없이는 바뀌지 않고 백업도 없다
+    original=db_path.read_bytes()
+    assert script.main(["server-aws", "--email", "someone@example.com", "--allow"] + args) == 0
+    assert db_path.read_bytes() == original and len(list(backups.glob("wizard-*.db"))) == base
+
+    # 허락 - 백업을 먼저 만든다
+    assert script.main(["server-aws", "--email", "someone@example.com", "--allow", "--yes"] + args) == 0
+    assert server_aws_of(db_path, user) == 1
+    assert len(list(backups.glob("wizard-*.db"))) == base + 1
+
+    # 같은 값이면 바꿀 것이 없다 (백업도 더 만들지 않는다)
+    assert script.main(["server-aws", "--email", "someone@example.com", "--allow", "--yes"] + args) == 0
+    assert len(list(backups.glob("wizard-*.db"))) == base + 1
+
+    # 거두기
+    assert script.main(["server-aws", "--email", "someone@example.com", "--deny", "--yes"] + args) == 0
+    assert server_aws_of(db_path, user) == 0
+    assert len(list(backups.glob("wizard-*.db"))) == base + 2
+
+    # 없는 이메일 - 한국어 안내와 1, 아무것도 바뀌지 않는다
+    snapshot=db_path.read_bytes()
+    assert script.main(["server-aws", "--email", "nobody@example.com", "--allow", "--yes"] + args) == 1
+    err=capsys.readouterr().out
+    assert "사용자가 없습니다" in err
+    assert db_path.read_bytes() == snapshot and len(list(backups.glob("wizard-*.db"))) == base + 2
+
+    # --allow 와 --deny 둘 다 없으면 인자 오류
+    with pytest.raises(SystemExit):
+        script.main(["server-aws", "--email", "someone@example.com"] + args)
+
+    # 이메일이 출력에 없다
+    assert "someone@example.com" not in err.lower()
+
+
+def test_migrate_server_aws_before_column_is_added(tmp_path, monkeypatch, capsys):
+    script=load_script("migrate_login")
+    monkeypatch.setattr(script, "port_in_use", lambda port=8081: False)
+    db_path=make_old_db(tmp_path / "wizard.db")
+    backups=tmp_path / "backups"
+    args=["--db", str(db_path), "--backup-dir", str(backups)]
+
+    # 암호화 이전 전 - 안내하고 1, 파일은 그대로
+    original=db_path.read_bytes()
+    assert script.main(["server-aws", "--email", "owner@example.com", "--allow", "--yes"] + args) == 1
+    assert "encrypt --yes" in capsys.readouterr().out
+    assert db_path.read_bytes() == original and not backups.exists()
+
+
+def test_migrate_status_reports_gates(tmp_path, monkeypatch, capsys):
+    from shared.migrate import migrate_gate_counts
+    script=load_script("migrate_login")
+    db_path, backups, args=make_migrated_db(tmp_path, script, monkeypatch)
+    engine=sync_engine(db_path)
+
+    with engine.begin() as conn:
+        # 설치: 옛 줄 하나(확인 안 됨) + 확인 안 된 하나 + 확인된 하나 → 확인 안 됨 2
+        conn.execute(text("INSERT INTO github_installations (installation_id, account_login, status) VALUES (801, 'x', 'active')"))
+        conn.execute(text("INSERT INTO github_installations (installation_id, account_login, status, claim_verified_at) VALUES (802, 'y', 'active', CURRENT_TIMESTAMP)"))
+        # 배포: 옛 줄(계정 1, 묶음 NULL) 하나 + 서버 묶음 / 묶음 NULL·계정 없음 / 지워진 서버 묶음 / 끊긴 연결 2 / 정상 계정 연결 하나
+        for binding, account, state in (("server", None, "running"), (None, None, "stopped"), ("server", None, "deleted"),
+                                        ("account", None, "running"), ("account", None, "stopped"), ("account", 1, "running")):
+            conn.execute(text("INSERT INTO deploys (repo_url, status, aws_account_id, aws_binding) VALUES ('https://github.com/o/z', :s, :a, :b)"),
+                         {"s": state, "a": account, "b": binding})
+
+    with engine.connect() as conn:
+        counts=migrate_gate_counts(conn)
+    engine.dispose()
+
+    assert counts == {"github_unverified": 2, "deploys_server": 2, "deploys_unlinked": 2}
+
+    capsys.readouterr()
+    snapshot=db_path.read_bytes()
+    assert script.main(["status"] + args) == 0
+    out=capsys.readouterr().out
+    assert db_path.read_bytes() == snapshot
+    for needle in ("claim_verified_at 없음", "aws_binding server", "연결이 끊긴"):
+        assert any(needle in line and line.rstrip().endswith("2건") for line in out.splitlines()), (needle, out)
+
+
+# 옛 모양 DB(열이 아직 없다)에서도 status 가 죽지 않는다
+def test_migrate_gate_counts_on_old_db(tmp_path):
+    from shared.migrate import migrate_gate_counts
+    db_path=make_old_db(tmp_path / "wizard.db")
+    engine=sync_engine(db_path)
+
+    with engine.connect() as conn:
+        counts=migrate_gate_counts(conn)
+    engine.dispose()
+
+    # 설치 1줄은 확인 표시가 없고, 배포 1줄은 계정이 있어 서버 계정 배포가 아니다
+    assert counts == {"github_unverified": 1, "deploys_server": 0, "deploys_unlinked": 0}

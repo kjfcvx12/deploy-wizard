@@ -158,7 +158,7 @@ def fake_success(monkeypatch):
     monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image_exists", staticmethod(lambda tag: True))
     monkeypatch.setattr(pipeline_module.Build_Service, "services_build_remove_local", staticmethod(lambda *a, **kw: None))
 
-    async def fake_session(db, aws_account_id):
+    async def fake_session(db, aws_account_id, cleanup=False):
         return object()
 
     monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_session))

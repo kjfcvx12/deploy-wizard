@@ -161,7 +161,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
   - 가운데 버튼은 보이는 계정의 상태에 따라 바뀐다: AWS가 `pending`이면 [역할 ARN 입력], `invalid`면 [다시 확인], 그 밖에는 [연결 확인]. [스택 업데이트]·[템플릿 파일 삭제]는 상자 가운데 계정 정보 밑에 뜬다.
   - [연결 해제]는 이 블록이 쓰는 계정을 보고 있을 때 눌린다(AWS는 어느 블록도 안 쓰는 계정을 보고 있을 때도 — 확인 뒤 연결을 지운다). GitHub는 블록에서 떼기만 한다. AWS는 다른 블록도 그 계정을 쓰면 이 블록에서만 떼고, 이 블록만 쓰면 확인 대화상자 뒤 연결을 지운다(`DELETE /aws/{a_id}`).
 - **연결은 "안내 창 + 작업 창"으로 한다** (`/guide/github`, `/guide/aws` — `ConnectGuidePage.jsx`, 상단 바 없는 좁은 팝업, `guideWindow.js`의 `openGuideWindow`). 팝업은 반드시 클릭 처리 안에서 바로 연다(서버 응답을 기다린 뒤 열면 차단된다).
-  - GitHub: [GitHub 연결] → 안내 창이 뜨고 원래 창은 GitHub 설치 화면으로 이동 → 설치가 끝나면 GitHub가 원래 창을 `/accounts?connected=github`로 돌려보낸다 → 원래 창이 주소를 정리하고 `BroadcastChannel('dw-accounts')`로 `github-connected`를 보내 안내 창을 닫게 하고, `GET /github/{g_id}/check` 결과를 초록 알림으로 보여준다. 실패로 돌아오면(`?connected=github_error` / `github_taken`) 주소를 정리하고 빨간 알림으로 "GitHub 연결에 실패했습니다. 다시 시도해 주세요" / "이 GitHub 설치는 이미 다른 사용자가 연결했습니다"를 보인다 (`features/accounts/ui/constants.js`·`logic.js`). `/accounts`(값 없음)로 조용히 돌아오는 경우(설치 변경)에는 알림이 없다.
+  - GitHub: [GitHub 연결] → 안내 창이 뜨고 원래 창은 GitHub 설치 화면으로 이동 → 설치가 끝나면 GitHub가 원래 창을 `/accounts?connected=github`로 돌려보낸다 (로그인을 켠 서버는 설치 뒤 GitHub 계정 확인 화면을 한 번 더 거친다 - 아래 api-spec Accounts) → 원래 창이 주소를 정리하고 `BroadcastChannel('dw-accounts')`로 `github-connected`를 보내 안내 창을 닫게 하고, `GET /github/{g_id}/check` 결과를 초록 알림으로 보여준다. 실패로 돌아오면(`?connected=github_error` / `github_taken` / `github_unverified` / `github_requested`) 주소를 정리하고 빨간 알림으로 "GitHub 연결에 실패했습니다. 다시 시도해 주세요" / "이 GitHub 설치는 이미 다른 사용자가 연결했습니다" / "GitHub 계정으로 이 설치에 접근할 수 있는지 확인하지 못했습니다. GitHub 연결을 다시 시작해 주세요" / "조직 관리자의 승인을 기다리고 있습니다. 승인된 뒤 다시 연결해 주세요"를 보인다 (`features/accounts/ui/constants.js`·`logic.js`). `/accounts`(값 없음)로 조용히 돌아오는 경우(설치 변경)에는 알림이 없다.
   - AWS: [새 AWS 계정 연결] → 이름 → [다음] → 안내 창이 뜨고(값은 `postMessage`로 전달, ExternalId를 주소에 싣지 않는다) 원래 창의 대화상자는 닫힌다 → 안내 창 7번에서 RoleArn을 넣고 [확인] → 안내 창이 `aws-connected`를 알리고 닫히며 원래 창이 앞으로 온다 → 원래 창이 목록을 새로 읽고 확인 결과를 알린다. 팝업이 차단되면 예전처럼 원래 창 안의 대화상자로 안내한다.
   - 연결된 줄마다 [연결 확인] — AWS는 역할을 다시 빌려 보고(`reverify`), GitHub는 설치 토큰으로 레포를 세어 본다.
 - 배포 상세(`/deploys/:d_id`): `running`이면 [다시 배포] [멈춤] [삭제], `stopped`이면 안내 카드의 [다시 켜기] + [삭제]. 멈춤·삭제는 확인 대화상자, 다시 켜기는 버튼 한 번 → `PATCH /aws/{a_id}/role-arn`.
@@ -385,6 +385,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 
 - 사양 수준 선택 UI와 `size_tier` (결정 D10, 위 "수준 선택 3칸은 아직 없다")
 - 시크릿 종류 변수의 값 입력 (결정 D8)
+- TODO(로그인 화면 계획으로 넘김): 새 배포 폼이 `GET /api/accounts/server-aws` 로 서버 AWS 계정 사용이 허락되지 않은 사용자에게 "연결 안 함" 선택지를 숨기는 것 - 지금은 서버의 400 한국어 문구(`이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다 ...`)가 그대로 보인다
 - 자동 재배포 설정, 대상 브랜치 변경 (M6) — 배포별 `자동 재배포` 스위치는 계획 E 에서 생겼지만 대상 브랜치 변경은 아직 없다
 - 웹의 푸시·기기 등록(S-17은 앱 전용), 인시던트 목록 화면, 운영 에이전트, 오프라인 저장 (계획 E 범위 밖; 로그인·"내 정보"는 로그인 화면 계획에서 생겼다 - 위 5절)
 - 학습 모드 토글 (M10), 갤러리 (M11)
