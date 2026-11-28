@@ -6,6 +6,7 @@ import * as Clipboard from 'expo-clipboard'
 import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
 import { authApi, deviceApi } from '../api'
 import { googleSignOut } from '../auth/google'
+import { forgetPushDevice } from '../ops/push'
 import { getSessionStatus, resetSessionForTest, setSession, subscribeSession } from '../auth/session'
 import { installRefresher } from '../auth/AuthProvider'
 import RootLayout from '../../app/_layout'
@@ -44,6 +45,11 @@ jest.mock('../api', () => ({
   authApi: { getConfig: jest.fn(), loginGoogle: jest.fn(), refresh: jest.fn(), logout: jest.fn(), getMe: jest.fn(), deleteMe: jest.fn() },
   deviceApi: { register: jest.fn(), remove: jest.fn() },
 }))
+// 기기 번호 잊기 - 실제 동작을 감싸 두고 테스트가 던지게 바꾼다
+jest.mock('../ops/push', () => {
+  const actual = jest.requireActual('../ops/push')
+  return { ...actual, forgetPushDevice: jest.fn(actual.forgetPushDevice) }
+})
 jest.mock('../auth/google', () => ({
   ...jest.requireActual('../auth/googleError'),
   googleSignIn: jest.fn(),
@@ -81,6 +87,7 @@ beforeEach(async () => {
   authApi.deleteMe.mockReset().mockResolvedValue(DONE)
   deviceApi.remove.mockReset().mockResolvedValue(null)
   googleSignOut.mockReset().mockResolvedValue(undefined)
+  forgetPushDevice.mockReset().mockImplementation(jest.requireActual('../ops/push').forgetPushDevice)
   Clipboard.setStringAsync.mockReset().mockResolvedValue(true)
   Notifications.addNotificationResponseReceivedListener.mockReset().mockImplementation(() => ({ remove: jest.fn() }))
   Notifications.getLastNotificationResponse.mockReset().mockReturnValue(null)
@@ -340,6 +347,56 @@ describe('계정 삭제 화면', () => {
     await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
     expect(getSessionStatus()).toBe('signed_out')
     expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+  })
+
+  test('앞 단계(기기 번호 잊기)가 던져도 뒤 단계(사용자 저장값·Google)는 한다', async () => {
+    forgetPushDevice.mockRejectedValue(new Error('storage down'))
+    await signedInStart()
+    await confirmDelete()
+    await screen.findByText('계정을 삭제했습니다')
+    await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
+    expect(forgetPushDevice).toHaveBeenCalledTimes(1)
+    expect(getSessionStatus()).toBe('signed_out')
+    expect(await AsyncStorage.getItem('dw-picked-block')).toBeNull()
+  })
+
+  test('결과가 그려지기 전에 화면이 사라져도(setEnded 와 커밋 사이) 기기 정리는 한 번 한다', async () => {
+    const pending = deferred()
+    authApi.deleteMe.mockReturnValue(pending.promise)
+    await signedInStart()
+    await confirmDelete()
+    await screen.findByRole('button', { name: '삭제하는 중…' })
+    // 200 이 와서 결과 상태가 정해진 같은 묶음 안에서 화면이 사라진다 - 결과가 그려지지 않아 정리 효과가 돌지 못한다
+    await act(async () => {
+      pending.resolve(DONE)
+      for (let i = 0; i < 5; i += 1) await Promise.resolve()
+      mockSegments = []
+      for (const fn of [...mockSegmentListeners]) fn()
+    })
+    expect(screen.queryByTestId('delete-account-screen')).toBeNull()
+    await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
+    expect(getSessionStatus()).toBe('signed_out')
+    expect(await AsyncStorage.getItem('dw-push-device')).toBeNull()
+    expect(await AsyncStorage.getItem('dw-picked-block')).toBeNull()
+    expect(forgetPushDevice).toHaveBeenCalledTimes(1)
+  })
+
+  test('결과가 그려진 뒤 화면이 사라져도 정리는 한 번만 한다', async () => {
+    await signedInStart()
+    await confirmDelete()
+    await screen.findByText('계정을 삭제했습니다')
+    await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
+    await leaveScreen()
+    expect(googleSignOut).toHaveBeenCalledTimes(1)
+    expect(forgetPushDevice).toHaveBeenCalledTimes(1)
+  })
+
+  test('로그인하지 않은 끔 모드에서 열면 내용을 그리지 않고 처음 화면으로 보낸다', async () => {
+    authApi.getConfig.mockResolvedValue(OFF)
+    await render(<RootLayout />)
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
+    expect(screen.queryByRole('button', { name: '계정 삭제' })).toBeNull()
+    expect(screen.queryByText(DESCRIPTION)).toBeNull()
   })
 
   test('화면에 토큰이 없다', async () => {

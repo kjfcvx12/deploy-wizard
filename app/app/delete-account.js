@@ -7,7 +7,7 @@ import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { authApi } from '../src/api'
 import { useAuth } from '../src/auth/AuthProvider'
-import { afterLogoutPath, deleteResultView, parseLiveDeploys } from '../src/auth/logic'
+import { afterLogoutPath, deleteResultView, meViewState, parseLiveDeploys } from '../src/auth/logic'
 import { confirmAction } from '../src/confirm'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
@@ -27,7 +27,7 @@ const LIST_MAX_HEIGHT = 180
 export default function DeleteAccountScreen() {
   const colors = useColors()
   const router = useRouter()
-  const { config, forgetAfterDelete, holdRoute } = useAuth()
+  const { config, configError, status, forgetAfterDelete, holdRoute } = useAuth()
   const [busy, setBusy] = useState(false)
   // 실패 안내 - { message, items: [{ d_id, label }] }
   const [error, setError] = useState(null)
@@ -39,6 +39,11 @@ export default function DeleteAccountScreen() {
   const alive = useRef(true)
   const release = useRef(null)
   const copyTimer = useRef(null)
+  // 결과 상태는 정했는데 그 정리 효과가 아직 돌지 않은 동안 true - 그 사이 화면이 사라지면 사라질 때 정리한다
+  const endedPending = useRef(false)
+  // 사라질 때 쓰는 최신 정리 함수
+  const forgetRef = useRef(forgetAfterDelete)
+  forgetRef.current = forgetAfterDelete
 
   useEffect(() => {
     alive.current = true
@@ -47,12 +52,30 @@ export default function DeleteAccountScreen() {
       clearTimeout(copyTimer.current)
       release.current?.()
       release.current = null
+      // 서버는 이미 지웠는데 결과가 그려지기 전에 사라졌으면 이 기기의 정리를 여기서 한다
+      if (endedPending.current) {
+        endedPending.current = false
+        forgetRef.current().catch(() => {})
+      }
     }
   }, [])
 
+  // 로그인 없이 열렸는지 - 로그인이 필요 없는 서버면 처음 화면으로 (로그인이 필요한 서버는 경로 보호가 맡는다). 삭제 중·결과는 세션이 지워져도 그대로 둔다
+  const view = meViewState({ config, configError, status, ended: Boolean(ended), hold: busy })
+  useEffect(() => {
+    if (view.kind !== 'redirect') return
+    try {
+      router.replace(view.to)
+    } catch {
+      // 아직 화면 이동을 받을 수 없는 순간 - 다음 렌더에서 다시 정한다
+    }
+  }, [view.kind, view.to, router])
+
   // 결과가 그려진 뒤에야 이 기기의 세션·기기 번호·저장값·Google 로그인을 지운다 (먼저 지우면 경로 보호가 결과를 내려 버린다)
   useEffect(() => {
-    if (ended) forgetAfterDelete().catch(() => {})
+    if (!ended) return
+    endedPending.current = false
+    forgetAfterDelete().catch(() => {})
   }, [ended, forgetAfterDelete])
 
   // 확인 창에서 [삭제]를 눌렀을 때 - 409 는 살아 있는 서비스 목록으로 나누고, 그 밖(403·503·500·연결 실패)은 서버 문구 그대로
@@ -70,6 +93,7 @@ export default function DeleteAccountScreen() {
       }
       // 세션이 지워져도 이 화면에 머물도록 먼저 붙들어 둔다 (정리는 결과가 그려진 뒤)
       release.current = holdRoute(SEGMENT)
+      endedPending.current = true
       setEnded(deleteResultView(response))
     } catch (e) {
       busyRef.current = false
@@ -125,6 +149,16 @@ export default function DeleteAccountScreen() {
           )}
           <Button variant="primary" label="처음으로" onPress={() => router.replace(afterLogoutPath(config))} />
         </Card>
+      </FitScreen>
+    )
+  }
+
+  // 로그인 확인 전·이동 중에는 내용을 그리지 않는다 (경로 보호가 덮개·이동을 맡는다)
+  if (view.kind !== 'ready') {
+    return (
+      <FitScreen testID="delete-account-screen">
+        <Stack.Screen options={{ title: '계정 삭제' }} />
+        <Text style={[styles.body, { color: colors.muted }]}>불러오는 중…</Text>
       </FitScreen>
     )
   }

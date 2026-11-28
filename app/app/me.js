@@ -7,7 +7,7 @@ import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, meViewState, safePictureUrl } from '../src/auth/logic'
 import { confirmAction } from '../src/confirm'
-import { radius, spacing, useColors } from '../src/theme'
+import { radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
 const LOGOUT_CONFIRM_TEXT = '로그아웃할까요? 이 기기의 푸시 알림 등록도 해제됩니다.'
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
@@ -78,7 +78,9 @@ export default function MeScreen() {
     try {
       router.replace(target)
     } catch {
-      // 아직 화면 이동을 받을 수 없는 순간 - 경로 보호가 처리한다
+      // 아직 화면 이동을 받을 수 없는 순간 - 붙들어 둔 것을 풀어 경로 보호가 이동하게 한다 (붙든 채로 두면 이 화면에 갇힌다)
+      release.current?.()
+      release.current = null
     }
   }, [holdRoute, signOut, router, target])
 
@@ -124,13 +126,13 @@ export default function MeScreen() {
           />
         )}
         <View style={styles.id}>
-          {!!shown?.name && <Text style={[styles.name, { color: colors.text }]}>{shown.name}</Text>}
-          {!!shown?.email && <Text style={[styles.email, { color: colors.muted }]}>{shown.email}</Text>}
+          {!!shown?.name && <Text style={[styles.name, wrapAnywhere, { color: colors.text }]}>{shown.name}</Text>}
+          {!!shown?.email && <Text style={[styles.email, wrapAnywhere, { color: colors.muted }]}>{shown.email}</Text>}
         </View>
       </Card>
 
       <Card style={styles.stack}>
-        <Button label="알림 설정" onPress={() => router.push('/notification-settings')} />
+        <Button label="알림 설정" disabled={busy} onPress={() => router.push('/notification-settings')} />
         <Text style={[styles.note, { color: colors.muted }]}>{MCP_NOTE_TEXT}</Text>
       </Card>
 

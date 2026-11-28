@@ -225,6 +225,33 @@ describe('내 정보 화면', () => {
     expect(deviceApi.remove).toHaveBeenCalledTimes(1)
   })
 
+  test('로그아웃하는 동안 알림 설정 버튼도 비활성이다', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    const pending = deferred()
+    deviceApi.remove.mockImplementation(() => pending.promise)
+    await signedInStart()
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await screen.findByRole('button', { name: '로그아웃하는 중…' })
+    const settings = screen.getByRole('button', { name: '알림 설정' })
+    expect(settings.props.accessibilityState).toEqual(expect.objectContaining({ disabled: true }))
+    await act(async () => { pending.resolve(null) })
+    await waitFor(() => expect(order).toContain('google'))
+  })
+
+  test('로그아웃 뒤 화면 이동이 던지면 붙들어 둔 것을 풀어 경로 보호가 로그인 화면으로 보낸다', async () => {
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    // 처음 한 번(로그아웃 뒤 이동)만 던지고, 경로 보호의 이동은 받는다
+    mockReplace.mockImplementationOnce(() => { throw new Error('아직 이동할 수 없음') })
+    await signedInStart()
+    await fireEvent.press(await screen.findByRole('button', { name: '로그아웃' }))
+    await pressAlert('로그아웃')
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledTimes(2))
+    expect(mockReplace).toHaveBeenNthCalledWith(1, '/login')
+    expect(mockReplace).toHaveBeenNthCalledWith(2, '/login')
+    expect(getSessionStatus()).toBe('signed_out')
+  })
+
   test('끔 모드의 로그아웃은 처음 화면(/)으로 간다', async () => {
     jest.spyOn(Alert, 'alert').mockImplementation(() => {})
     await signedInStart(OFF)
