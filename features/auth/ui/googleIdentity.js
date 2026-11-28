@@ -1,5 +1,5 @@
 export const GIS_SRC = 'https://accounts.google.com/gsi/client'
-export const GIS_LOAD_ERROR_TEXT = 'Google 로그인 버튼을 불러오지 못했습니다. 새로고침해 주세요'
+export const GIS_LOAD_ERROR_TEXT = 'Google 로그인 버튼을 불러오지 못했습니다. 아래 [다시 시도] 를 눌러 주세요'
 
 // 문서마다 진행 중인 불러오기 (같은 문서에서 스크립트가 둘이 되지 않게)
 const pending = new WeakMap()
@@ -68,7 +68,6 @@ export function renderGoogleButton(gisId, element, { client_id, onCredential }) 
     state.onCredential = onCredential
   } else {
     const next = { clientId: client_id, onCredential }
-    initialized.set(gisId, next)
     gisId.initialize({
       client_id,
       auto_select: false,
@@ -77,8 +76,21 @@ export function renderGoogleButton(gisId, element, { client_id, onCredential }) 
         if (typeof credential === 'string' && credential) next.onCredential(credential)
       },
     })
+    // initialize 가 끝난 뒤에만 기억한다 (던졌으면 다음 그리기에서 다시 한다)
+    initialized.set(gisId, next)
   }
   // 다시 그려도 버튼이 겹치지 않게 비운다
   element.replaceChildren?.()
-  gisId.renderButton(element, { type: 'standard', theme: gisButtonTheme(), size: 'large', text: 'signin_with', locale: 'ko' })
+  gisId.renderButton(element, gisButtonOptions(element))
+}
+
+// GIS 버튼의 최대 너비 (GIS 가 받는 가장 큰 값)
+const GIS_MAX_WIDTH = 400
+
+// renderButton 옵션 - 좁은 화면에서 잘리지 않게 상자 너비(최대 400)를 넘긴다. 너비를 모르면(0·없음) GIS 기본 너비
+export function gisButtonOptions(element) {
+  const options = { type: 'standard', theme: gisButtonTheme(), size: 'large', text: 'signin_with', locale: 'ko' }
+  const box = Math.floor(Number(element?.clientWidth))
+  if (Number.isFinite(box) && box > 0) options.width = Math.min(GIS_MAX_WIDTH, box)
+  return options
 }

@@ -148,3 +148,32 @@ test('renderGoogleButton never opens One Tap', () => {
   }
   renderGoogleButton(gisId, {}, { client_id: 'c', onCredential() {} })
 })
+
+// 불러오기 실패 문구는 [다시 시도] 버튼이 있으니 새로고침을 시키지 않는다
+test('load error text points at the retry button, not a reload', () => {
+  assert.equal(GIS_LOAD_ERROR_TEXT.includes('새로고침'), false)
+  assert.equal(GIS_LOAD_ERROR_TEXT.includes('다시 시도'), true)
+})
+
+// 좁은 화면에서 버튼이 잘리지 않게 상자 너비(최대 400)를 GIS 에 넘긴다 - 너비를 모르면 넘기지 않는다
+test('renderGoogleButton passes the box width capped at 400', () => {
+  const renders = []
+  const gisId = { initialize() {}, renderButton: (el, options) => renders.push(options) }
+  renderGoogleButton(gisId, { clientWidth: 254.6 }, { client_id: 'w1', onCredential() {} })
+  renderGoogleButton(gisId, { clientWidth: 900 }, { client_id: 'w1', onCredential() {} })
+  renderGoogleButton(gisId, { clientWidth: 0 }, { client_id: 'w1', onCredential() {} })
+  assert.equal(renders[0].width, 254)
+  assert.equal(renders[1].width, 400)
+  assert.equal('width' in renders[2], false)
+})
+
+// initialize 가 던지면 다음 그리기에서 다시 initialize 한다 (한 번 실패로 영영 막히지 않게)
+test('renderGoogleButton retries initialize after it threw', () => {
+  let inits = 0
+  let fail = true
+  const gisId = { initialize: () => { inits += 1; if (fail) throw new Error('x') }, renderButton() {} }
+  assert.throws(() => renderGoogleButton(gisId, {}, { client_id: 'r1', onCredential() {} }))
+  fail = false
+  renderGoogleButton(gisId, {}, { client_id: 'r1', onCredential() {} })
+  assert.equal(inits, 2)
+})
