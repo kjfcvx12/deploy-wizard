@@ -141,6 +141,7 @@ def build_server(client:Wizard_Client, store:Confirm_Store, max_live:int=3) -> M
         description=(
             "GitHub 레포를 AWS에 새로 배포한다. ECR·ECS 서비스·ALB가 만들어지고 떠 있는 동안 요금이 발생한다. "
             + CONFIRM_FLOW + " private 레포는 connection_id 를 쓴다. "
+            "로그인 켬 서버에서는 AWS 가 연결된 블록(connection_id)이 있어야 배포할 수 있을 수 있고, 없으면 미리보기 전에 한국어로 안내한다(list_connections 로 블록을 고른다). "
             "미리보기에 구성 요소별 시간당 가격과 한 달 금액이 나온다. "
             "cpu·memory 는 사양 프리셋(CPU 단위/MiB) 중 하나로 256/512, 512/1024, 1024/2048, 2048/4096 이고 둘 다 주거나 둘 다 뺀다(빼면 기본 사양). "
             "planned_hours 는 예정 사용 시간(시간)이며, 넘기면 알림만 가고 자동으로 끄지 않는다. "

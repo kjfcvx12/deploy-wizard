@@ -591,6 +591,8 @@ class Fake_Wizard:
         self.estimate_status:int=200
         self.estimate_detail:str="가격 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도하세요"
         self.estimate_edit=None
+        self.server_aws_allowed:bool=True
+        self.server_aws_status:int=200
 
     # 기록된 요청 중 메서드·경로가 같은 것의 개수
     def count(self, method:str, path:str) -> int:
@@ -610,6 +612,10 @@ class Fake_Wizard:
             return httpx.Response(200, json=self.deploys)
         if request.method == "GET" and path == "/api/accounts/connections":
             return httpx.Response(200, json=self.connections)
+        if request.method == "GET" and path == "/api/accounts/server-aws":
+            if self.server_aws_status != 200:
+                return httpx.Response(self.server_aws_status, json={"detail":"없음"})
+            return httpx.Response(200, json={"allowed":self.server_aws_allowed})
         if request.method == "GET" and path.startswith("/api/deploys/"):
             d_id=int(path.rsplit("/", 1)[1])
             known=next((row for row in self.deploys if row["d_id"] == d_id), None)
@@ -1223,3 +1229,129 @@ async def test_mcp_deploy_partial_autoscaling_rejected_at_preview():
         await client.aclose()
     assert "네 값" in exc_info.value.message
     assert store.tokens == {}
+
+
+# 서버 AWS 계정을 못 쓰는 서버에서 연결 블록 없이 배포하면 미리보기 전에 막는다 - 토큰 0, /api/deploys 요청 0
+@pytest.mark.asyncio
+async def test_mcp_deploy_requires_connection_when_server_aws_denied():
+    fake=Fake_Wizard(connections=[raw_connection(2)])
+    fake.server_aws_allowed=False
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO)
+    finally:
+        await client.aclose()
+    message=exc_info.value.message
+    assert "연결 블록 없이 배포할 수 없습니다" in message
+    assert "서버 AWS 계정 사용을 허락하지 않았습니다" in message
+    assert "list_connections" in message and "connection_id" in message
+    assert len(store.tokens) == 0
+    assert not [1 for m, p, _ in fake.requests if p in ("/api/deploys", "/api/deploys/advice", "/api/pricing/estimate") and m == "POST"]
+    assert fake.count("POST", "/api/deploys") == 0
+
+
+# 토큰을 받은 뒤 허락이 사라져도 실행 직전에 다시 막는다
+@pytest.mark.asyncio
+async def test_mcp_deploy_server_aws_rechecked_on_confirm():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        fake.server_aws_allowed=False
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO, confirm_token=preview["confirm_token"])
+    finally:
+        await client.aclose()
+    assert "연결 블록 없이 배포할 수 없습니다" in exc_info.value.message
+    assert fake.count("POST", "/api/deploys") == 0
+
+
+# 허락된 서버(끔 모드 포함)는 지금과 같은 미리보기
+@pytest.mark.asyncio
+async def test_mcp_deploy_server_aws_allowed_unchanged():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, confirm_token=preview["confirm_token"])
+    finally:
+        await client.aclose()
+    assert preview["status"] == "confirmation_required"
+    assert fake.count("GET", "/api/accounts/server-aws") == 2
+    assert fake.body("POST", "/api/deploys") == {"repo_url":REPO}
+
+
+# 옛 서버(그 경로가 없는 404)는 허락된 것으로 보고 실제 오류는 만들기 요청이 알린다
+@pytest.mark.asyncio
+async def test_mcp_deploy_server_aws_missing_endpoint_is_allowed():
+    fake=Fake_Wizard()
+    fake.server_aws_status=404
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+    finally:
+        await client.aclose()
+    assert preview["status"] == "confirmation_required"
+
+
+# 연결이 허락 확인보다 앞선다 - AWS 가 있는 블록이면 /server-aws 를 부르지 않는다
+@pytest.mark.asyncio
+async def test_mcp_deploy_with_connection_skips_check():
+    fake=Fake_Wizard(connections=[raw_connection(2)])
+    fake.server_aws_allowed=False
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO, connection_id=2)
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, connection_id=2, confirm_token=preview["confirm_token"])
+    finally:
+        await client.aclose()
+    assert fake.count("GET", "/api/accounts/server-aws") == 0
+    assert fake.body("POST", "/api/deploys")["aws_account_id"] == 7
+
+
+# 로그인 켬 서버의 허락 확인에서 401 이면 토큰 안내를 그대로 보여 준다 (허락된 것으로 넘기지 않는다)
+@pytest.mark.asyncio
+async def test_mcp_deploy_server_aws_check_401_shows_token_message():
+    def handler(request:httpx.Request) -> httpx.Response:
+        if request.url.path == "/api/deploys":
+            return httpx.Response(200, json=[])
+        return httpx.Response(401, json={"detail":"로그인이 필요합니다"})
+
+    client=make_client(handler)
+    store=Confirm_Store(300)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO)
+    finally:
+        await client.aclose()
+    assert "WIZARD_API_TOKEN" in exc_info.value.message
+    assert len(store.tokens) == 0
+
+
+# 연결이 끊긴 배포의 다시 켜기·다시 배포 409 는 REST detail 그대로 보이고 토큰 문자열은 없다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, call", [
+    ("start", lambda client, store, token:Mcp_Service.services_mcp_start(client, store, 5, token)),
+    ("redeploy", lambda client, store, token:Mcp_Service.services_mcp_redeploy(client, store, 5, token)),
+])
+async def test_mcp_start_unlinked_shows_detail(name, call):
+    detail="이 배포는 AWS 계정 연결이 끊겨 실행할 수 없습니다. 연결을 다시 만든 뒤 시도하세요"
+    fake=Fake_Wizard(deploys=[raw_deploy(5, "stopped")])
+    fake.fail_detail=detail
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await call(client, store, None)
+        with pytest.raises(Wizard_Error) as exc_info:
+            await call(client, store, preview["confirm_token"])
+    finally:
+        await client.aclose()
+    assert exc_info.value.message == detail
+    assert exc_info.value.status_code == 409
+    assert preview["confirm_token"] not in exc_info.value.message

@@ -28,6 +28,7 @@ DEFAULT_SPEC_NOTE="기본 사양(AWS 문서 기준, 실제 확인 전)"
 SCALING_ERROR="자동 증설은 min_tasks, max_tasks, scale_metric, scale_target 네 값을 모두 주거나 모두 빼 주세요."
 WAIT_MAX_SECONDS=120
 LOG_TAIL_MAX=200
+SERVER_AWS_DENIED="연결 블록 없이 배포할 수 없습니다 (이 서버는 서버 AWS 계정 사용을 허락하지 않았습니다). list_connections 로 AWS 가 연결된 블록을 고른 뒤 connection_id 를 넣어 주세요."
 TOKEN_ERROR="확인 토큰이 없거나 만료됐거나 이미 썼습니다. 미리보기부터 다시 하세요"
 CONFIRM_INSTRUCTION="사용자에게 이 내용을 보여 주고 명시적으로 승인을 받은 뒤에만 같은 도구를 confirm_token과 함께 다시 부르세요"
 # 도구 이름 -> (HTTP 메서드, 경로 형식, 하는 일, 경고 문구들)
@@ -199,6 +200,18 @@ class Mcp_Service:
         github=row.get("github")
         return aws["a_id"], (github["g_id"] if github else None), row["label"]
 
+    # 연결 블록 없이 서버 AWS 계정으로 배포해도 되는지 서버에 묻고, 안 되면 Wizard_Error (그 경로가 없는 옛 서버 404 는 허락으로 본다 - 401 등 나머지 오류는 그대로 알린다)
+    @staticmethod
+    async def services_mcp_server_aws_check(client:Wizard_Client) -> None:
+        try:
+            raw=await client.client_request("GET", "/api/accounts/server-aws")
+        except Wizard_Error as e:
+            if e.status_code == 404:
+                return
+            raise
+        if not (raw or {}).get("allowed"):
+            raise Wizard_Error(SERVER_AWS_DENIED)
+
     # 확인 토큰을 소비한다 - 맞지 않으면 Wizard_Error
     @staticmethod
     def services_mcp_consume(store:Confirm_Store, token:str, tool:str, args:dict) -> None:
@@ -325,6 +338,8 @@ class Mcp_Service:
         label=None
         if connection_id is not None:
             aws_id, github_id, label=await Mcp_Service.services_mcp_resolve_connection(client, connection_id)
+        if aws_id is None:
+            await Mcp_Service.services_mcp_server_aws_check(client)
 
         if confirm_token:
             body={"repo_url":repo_url}

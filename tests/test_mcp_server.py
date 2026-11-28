@@ -431,3 +431,30 @@ async def test_server_deploy_token_flow_with_options(env, monkeypatch):
     rows=(await env.get("/api/deploys")).json()
     assert len(rows) == 1
     assert (rows[0]["min_tasks"], rows[0]["max_tasks"], rows[0]["scale_metric"], rows[0]["scale_target"]) == (1, 2, "AVERAGE_CPU", 60)
+
+
+@pytest.mark.asyncio
+async def test_server_deploy_tool_mentions_connection(env):
+    async with Client(env.srv, mode="legacy") as c:
+        tools={t.name: t for t in (await c.list_tools()).tools}
+
+    text=tools["deploy"].description
+    assert "로그인 켬 서버" in text and "connection_id" in text and "list_connections" in text
+
+
+# 서버 AWS 계정 허락이 없는 서버 - 연결 없는 deploy 는 미리보기 전에 한국어 도구 오류로 막히고 배포는 만들어지지 않는다 (진짜 앱, 허락 판정만 거짓으로)
+@pytest.mark.asyncio
+async def test_server_deploy_without_connection_denied_when_server_aws_not_allowed(env, monkeypatch):
+    from features.accounts.services import Aws_Account_Service
+
+    async def not_allowed(db, u_id):
+        return False
+
+    monkeypatch.setattr(Aws_Account_Service, "services_aws_account_server_allowed", staticmethod(not_allowed))
+    async with Client(env.srv, mode="legacy") as c:
+        result=await c.call_tool("deploy", {"repo_url":REPO})
+
+    assert result.is_error is True
+    assert "연결 블록 없이 배포할 수 없습니다" in result.content[0].text
+    assert "confirm_token" not in result.content[0].text
+    assert (await env.get("/api/deploys")).json() == []
