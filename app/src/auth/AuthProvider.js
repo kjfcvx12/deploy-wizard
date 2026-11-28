@@ -5,7 +5,7 @@ import { forgetPushDevice, reRegisterIfGranted, unregister } from '../ops/push'
 import { useOnForeground } from '../hooks/useOnForeground'
 import { googleSignIn, googleSignOut } from './google'
 import {
-  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, afterLogoutPath, normalizeConfig, runBoot, runSignOut, shouldTryRefresh,
+  CONFIG_OFF, UNSUPPORTED_PLATFORM_TEXT, acceptConfig, afterLogoutPath, normalizeConfig, runBoot, runSignOut, shouldTryRefresh,
 } from './logic'
 import { loginPlatform } from './platform'
 import {
@@ -57,7 +57,12 @@ export function AuthProvider({ children }) {
   // 콜백 안에서 쓰는 최신 값
   const latest = useRef({})
   latest.current = { config, router, segments }
-
+  // 지금 반영된 설정 - 상태보다 먼저 바뀌어 겹친 읽기가 "아직 없다" 를 바로 알 수 있다
+  const configRef = useRef(null)
+  const applyConfig = useCallback((loaded) => {
+    configRef.current = loaded
+    setConfig(loaded)
+  }, [])
   // 설정 읽기 → (필요하면) 갱신 → 첫 확인 끝내기. 다시 시도도 이 함수
   const boot = useCallback(async () => {
     bootSeq.current += 1
@@ -75,11 +80,16 @@ export function AuthProvider({ children }) {
       markBooted,
       clearStored: clearRefreshToken,
       live,
-      // 더 새로 읽은 설정이 있으면 덮어쓰지 않는다
-      onConfig: (loaded) => { if (configAt === configSeq.current) setConfig(loaded) },
+      // 더 새로 읽은 설정이 있으면 덮어쓰지 않는다 - 단 아직 설정이 없으면 받는다 (겹친 다시 읽기가 실패해도 시작의 설정은 살린다)
+      onConfig: (loaded) => {
+        if (!acceptConfig({ mine: configAt, latest: configSeq.current, hasConfig: Boolean(configRef.current) })) return
+        applyConfig(loaded)
+        // 겹친 다시 읽기가 실패해 띄운 연결 오류는 설정이 들어왔으니 거둔다
+        setConfigError(false)
+      },
     })
     if (result.error && live()) setConfigError(true)
-  }, [])
+  }, [applyConfig])
 
   // 설정을 다시 읽는다 (서버가 도중에 켜졌거나 꺼졌을 수 있다) - 실패하면 지금 설정을 둔다
   const reloadConfig = useCallback(async () => {
@@ -87,11 +97,12 @@ export function AuthProvider({ children }) {
     const configAt = configSeq.current
     try {
       const loaded = await loadConfig()
-      if (configAt === configSeq.current) setConfig(loaded)
+      if (acceptConfig({ mine: configAt, latest: configSeq.current, hasConfig: Boolean(configRef.current) })) applyConfig(loaded)
     } catch {
-      // 연결이 안 되면 지금 알고 있는 설정으로 계속한다
+      // 연결이 안 되면 지금 알고 있는 설정으로 계속한다 - 아직 아는 설정이 없으면 불러오는 중에 갇히지 않게 연결 오류(다시 시도)로 알린다
+      if (!configRef.current && configAt === configSeq.current) setConfigError(true)
     }
-  }, [])
+  }, [applyConfig])
 
   useEffect(() => {
     const unsubscribe = subscribeSession((state) => {

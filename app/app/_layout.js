@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, useRouter, useSegments } from 'expo-router'
 import { StatusBar } from 'expo-status-bar'
@@ -23,24 +23,42 @@ function RootNavigator() {
   const colors = useColors()
   const router = useRouter()
   const segments = useSegments()
-  const { config, configError, status, holdSegment, retryConfig } = useAuth()
+  const { config, configError, status, user, holdSegment, retryConfig } = useAuth()
   // holdSegment: 계정 삭제 결과처럼 세션이 지워진 뒤에도 보여야 하는 화면 하나는 경로 보호가 건드리지 않는다
   const decision = authRoute({ config, configError, status, segments, holdSegment })
   // 알림 탭 이동은 정말 들어온 뒤에만 (로그인 필요 서버의 로그인 화면에서는 기다렸다가 로그인 뒤 한 번 이동)
-  useNotificationRouting(notificationRouteAllowed({ config, configError, status, segments, holdSegment }))
+  // 두 번째 값은 로그인한 사용자 번호 - 사용자가 바뀌면 이전 사용자가 누른 기다리는 알림을 버린다
+  useNotificationRouting(notificationRouteAllowed({ config, configError, status, segments, holdSegment }), user?.u_id ?? null)
   // 덮개 뒤 화면의 바깥 틀 (웹 번들에서 inert 를 거는 DOM 노드)
   const behindRef = useRef(null)
+
+  // 화면 이동이 던졌는지, 그리고 [다시 시도] 를 누른 횟수 (효과는 [decision, router, navTry] 가 바뀔 때만 다시 돈다)
+  const [navFailed, setNavFailed] = useState(false)
+  const [navTry, setNavTry] = useState(0)
 
   // 로그인이 필요하면 로그인 화면으로, 로그인했는데 로그인 화면이면 목록으로
   useEffect(() => {
     const target = decision === 'to_login' ? '/login' : decision === 'leave_login' ? '/' : null
-    if (!target) return
+    if (!target) {
+      setNavFailed(false)
+      return
+    }
+    // 로그인으로 보낼 때는 쌓인 화면을 먼저 걷어 안드로이드 뒤로가기가 보호된 화면을 거쳐 가지 않게 한다 (걷을 수 없으면 건너뛴다)
+    if (decision === 'to_login') {
+      try {
+        if (router.canDismiss?.()) router.dismissAll?.()
+      } catch {
+        // 걷을 화면이 없거나 아직 받을 수 없는 순간 - replace 만 한다
+      }
+    }
     try {
       router.replace(target)
+      setNavFailed(false)
     } catch {
-      // 아직 화면 이동을 받을 수 없는 순간 - 다음 렌더에서 다시 정한다
+      // 아직 화면 이동을 받을 수 없는 순간 - 덮개에서 다시 시도할 수 있게 알린다 (효과는 이 값이 바뀌어야 다시 돈다)
+      setNavFailed(true)
     }
-  }, [decision, router])
+  }, [decision, router, navTry])
 
   const covered = decision !== 'allow'
 
@@ -79,7 +97,14 @@ function RootNavigator() {
                 <Button label="다시 시도" onPress={retryConfig} />
               </View>
             )
-            : <Text style={[styles.loading, { color: colors.muted }]}>불러오는 중…</Text>}
+            : navFailed
+              ? (
+                <View style={styles.errorBox}>
+                  <Notice tone="err">화면을 옮기지 못했습니다</Notice>
+                  <Button label="다시 시도" onPress={() => setNavTry((n) => n + 1)} />
+                </View>
+              )
+              : <Text style={[styles.loading, { color: colors.muted }]}>불러오는 중…</Text>}
         </View>
       )}
     </ThemeProvider>

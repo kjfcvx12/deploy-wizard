@@ -1,7 +1,7 @@
 import {
   CONFIG_OFF, normalizeConfig, loginErrorText, parseLiveDeploys, deleteResultView, authRoute, runBoot,
   shouldTryRefresh, loginViewState, notificationRouteAllowed, afterLogoutPath, runSignOut, UNSUPPORTED_PLATFORM_TEXT,
-  safePictureUrl, meViewState,
+  safePictureUrl, meViewState, acceptConfig,
 } from '../auth/logic'
 import { Google_Sign_In_Error, GENERIC_SIGN_IN_TEXT } from '../auth/googleError'
 
@@ -245,6 +245,17 @@ describe('runBoot (시작 확인 순서)', () => {
     expect(authRoute({ config: ON, configError: false, status: status(), segments: [] })).toBe('to_login')
   })
 
+  test.each([['401', 401], ['403', 403]])('갱신 함수가 직접 %s 를 던져도(세션이 감싸지 않은 경우) 연결 오류가 아니라 signed_out 으로 끝낸다', async (_name, code) => {
+    for (const config of [ON, OFF]) {
+      const { deps, calls, status } = bootDeps({ config, stored: true })
+      deps.refresh = jest.fn(async () => { throw httpError(code) })
+      expect(await runBoot(deps)).toEqual({ error: false })
+      expect(calls.markBooted).toEqual(['signed_out'])
+      expect(status()).toBe('signed_out')
+      expect(calls.clearStored).toBe(0)
+    }
+  })
+
   test('로그인 필요 + 저장된 리프레시 없음 -> 갱신 없이 signed_out', async () => {
     const { deps, calls } = bootDeps({ config: ON, stored: false })
     expect(await runBoot(deps)).toEqual({ error: false })
@@ -383,5 +394,19 @@ describe('meViewState', () => {
     expect(meViewState({ ...signedIn, status: 'signed_out' })).toEqual({ kind: 'wait' })
     // 로그인이 필요 없는 서버에서 로그인 없이 열렸으면 처음 화면으로
     expect(meViewState({ ...signedIn, config: OFF, status: 'signed_out' })).toEqual({ kind: 'redirect', to: '/' })
+  })
+})
+
+describe('acceptConfig (겹친 설정 읽기)', () => {
+  test('가장 새 읽기면 받는다', () => {
+    expect(acceptConfig({ mine: 3, latest: 3, hasConfig: true })).toBe(true)
+  })
+
+  test('더 새 읽기가 있어도 아직 설정이 하나도 없으면 받는다', () => {
+    expect(acceptConfig({ mine: 1, latest: 2, hasConfig: false })).toBe(true)
+  })
+
+  test('더 새 읽기가 있고 이미 설정이 있으면 받지 않는다', () => {
+    expect(acceptConfig({ mine: 1, latest: 2, hasConfig: true })).toBe(false)
   })
 })

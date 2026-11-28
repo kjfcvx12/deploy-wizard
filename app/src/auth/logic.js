@@ -8,6 +8,8 @@ const LOGIN_FAILED_TEXT = '로그인하지 못했습니다. 잠시 뒤 다시 �
 const NETWORK_ERROR_TEXT = '서버에 연결할 수 없습니다'
 export const UNSUPPORTED_PLATFORM_TEXT = '이 기기에서는 아직 로그인을 지원하지 않습니다'
 const LOGIN_SEGMENT = 'login'
+// 서버가 리프레시 원문을 거절했다는 확실한 상태 (session.js 의 REFRESH_DEAD_STATUSES 와 같다)
+const DEAD_REFRESH_STATUSES = [401, 403]
 
 // 옛 서버(/api/auth/config 가 404)나 로그인을 끈 서버로 보는 설정
 export const CONFIG_OFF = Object.freeze({
@@ -72,6 +74,9 @@ export function shouldTryRefresh({ platform, config, hasStoredRefresh }) {
   return Boolean(hasStoredRefresh)
 }
 
+// 읽은 설정을 반영해도 되는지 - 가장 새 읽기이거나, 아직 설정이 하나도 없을 때 (겹친 읽기가 일찍 실패해도 시작의 설정은 받아서 "불러오는 중…" 에 갇히지 않게)
+export const acceptConfig = ({ mine, latest, hasConfig }) => mine === latest || !hasConfig
+
 // 시작 확인의 순서 (순수 - 호출은 모두 주입) - 설정 읽기 -> 필요하면 갱신 -> 첫 확인 끝내기. 연결 문제로 정하지 못하면 { error: true }
 // 로그인이 필요한 서버에서는 연결 실패·5xx 를 로그아웃으로 보지 않고, 끈 서버에서는 세션이 필요 없어 어떤 갱신 실패든 로그아웃 상태로 끝낸다
 export async function runBoot({ getConfig, canRefresh, refresh, getStatus, markBooted, clearStored = async () => {}, live = () => true, onConfig = () => {} }) {
@@ -101,6 +106,11 @@ export async function runBoot({ getConfig, canRefresh, refresh, getStatus, markB
     await refresh()
   } catch (e) {
     if (!live()) return { error: false }
+    // 서버가 원문을 거절한 확실한 답(401·403)이면 연결 문제가 아니다 - 로그아웃 상태로 끝낸다 (세션은 보통 이미 지우고 false 를 돌려준다)
+    if (DEAD_REFRESH_STATUSES.includes(e?.status)) {
+      markBooted('signed_out')
+      return { error: false }
+    }
     if (config.auth_required) return { error: true }
     // 끈 서버: 서버가 갱신 경로를 모른다는 확실한 답(404)이면 저장된 원문도 지운다 (401·403 은 세션이 이미 지웠다)
     if (e?.status === 404) await clearStored()

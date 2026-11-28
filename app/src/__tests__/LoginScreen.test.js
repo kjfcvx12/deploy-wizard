@@ -6,7 +6,7 @@ import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-
 import { authApi } from '../api'
 import { googleSignIn, googleSignOut, Google_Sign_In_Error } from '../auth/google'
 import { reRegisterIfGranted, unregister } from '../ops/push'
-import { getAccessToken, getSessionStatus, resetSessionForTest } from '../auth/session'
+import { clearSession, getAccessToken, getSessionStatus, markBooted, resetSessionForTest } from '../auth/session'
 import { AuthProvider, installRefresher, useAuth } from '../auth/AuthProvider'
 import RootLayout from '../../app/_layout'
 
@@ -14,6 +14,8 @@ import RootLayout from '../../app/_layout'
 let mockSegments = ['login']
 const mockReplace = jest.fn()
 const mockPush = jest.fn()
+const mockCanDismiss = jest.fn()
+const mockDismissAll = jest.fn()
 // 테스트가 useAuth 값을 들여다보는 자리
 let mockAuthProbe = null
 jest.mock('expo-router', () => {
@@ -29,7 +31,7 @@ jest.mock('expo-router', () => {
     DefaultTheme: { colors: {} },
     ThemeProvider: ({ children }) => children,
     Stack,
-    useRouter: () => ({ push: mockPush, replace: mockReplace }),
+    useRouter: () => ({ push: mockPush, replace: mockReplace, canDismiss: mockCanDismiss, dismissAll: mockDismissAll }),
     // 세그먼트가 바뀌면(mockNavigate) 다시 그린다
     useSegments: () => require('react').useSyncExternalStore(
       (fn) => { mockSegmentListeners.add(fn); return () => mockSegmentListeners.delete(fn) },
@@ -88,6 +90,8 @@ beforeEach(async () => {
   mockSegments = ['login']
   mockReplace.mockReset()
   mockPush.mockReset()
+  mockCanDismiss.mockReset().mockReturnValue(false)
+  mockDismissAll.mockReset()
   mockAuthProbe = null
   authApi.getConfig.mockReset().mockResolvedValue(ON)
   authApi.loginGoogle.mockReset().mockResolvedValue(TOKEN)
@@ -316,6 +320,80 @@ describe('경로 보호 (루트 레이아웃)', () => {
     expect(authApi.getConfig).toHaveBeenCalledTimes(2)
     fetchSpy.mockRestore()
     api.resetUnauthorizedForTest()
+  })
+
+  test('시작 설정 읽기가 늦는 동안 다시 읽기가 실패해도 시작의 설정이 도착하면 받는다 (불러오는 중…에 갇히지 않는다)', async () => {
+    mockSegments = []
+    mockReplace.mockImplementation(mockNavigate)
+    const boot = deferred()
+    authApi.getConfig.mockReturnValueOnce(boot.promise).mockRejectedValue(new Error('서버에 연결할 수 없습니다'))
+    const api = jest.requireActual('../api')
+    await render(<RootLayout />)
+    expect(screen.getByText('불러오는 중…')).toBeTruthy()
+    // 시작 확인이 끝나기 전에 다른 곳에서 로그아웃 상태가 되고 401 을 받아 설정을 다시 읽는다 - 이 읽기는 실패한다
+    await act(async () => { markBooted('signed_out') })
+    const fetchSpy = jest.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: false, status: 401, json: async () => ({ detail: '로그인이 필요합니다' }) })
+    await act(async () => { await api.request('/api/deploys').catch(() => {}) })
+    // 설정이 하나도 없으니 불러오는 중 대신 연결 안내(다시 시도)
+    expect(await screen.findByText('서버에 연결할 수 없습니다')).toBeTruthy()
+    // 늦게 온 시작의 설정은 더 새 읽기(실패)가 있어도 받는다 -> 연결 안내가 걷히고 로그인으로 간다
+    await act(async () => { boot.resolve(ON) })
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'))
+    expect(await screen.findByRole('button', { name: BUTTON })).toBeTruthy()
+    expect(screen.queryByText('서버에 연결할 수 없습니다')).toBeNull()
+    expect(screen.queryByText('불러오는 중…')).toBeNull()
+    fetchSpy.mockRestore()
+    api.resetUnauthorizedForTest()
+  })
+
+  test('로그인으로 보낼 때 걷을 화면이 있으면 dismissAll 을 먼저 하고 replace, 없으면 replace 만', async () => {
+    mockSegments = []
+    mockCanDismiss.mockReturnValue(true)
+    await render(<RootLayout />)
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'))
+    expect(mockDismissAll).toHaveBeenCalled()
+    expect(mockDismissAll.mock.invocationCallOrder[0]).toBeLessThan(mockReplace.mock.invocationCallOrder[0])
+  })
+
+  test('걷을 화면이 없으면 dismissAll 을 부르지 않는다', async () => {
+    mockSegments = []
+    await render(<RootLayout />)
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'))
+    expect(mockDismissAll).not.toHaveBeenCalled()
+  })
+
+  test('dismissAll 이 던져도 replace 는 한다', async () => {
+    mockSegments = []
+    mockCanDismiss.mockReturnValue(true)
+    mockDismissAll.mockImplementation(() => { throw new Error('걷을 화면 없음') })
+    await render(<RootLayout />)
+    await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/login'))
+  })
+
+  test('화면 이동이 던지면 덮개에 안내와 [다시 시도] 를 보이고, 누르면 다시 이동한다', async () => {
+    mockSegments = []
+    let failing = true
+    mockReplace.mockImplementation((to) => {
+      if (failing) throw new Error('아직 이동할 수 없음')
+      mockNavigate(to)
+    })
+    await render(<RootLayout />)
+    expect(await screen.findByText('화면을 옮기지 못했습니다')).toBeTruthy()
+    failing = false
+    await fireEvent.press(screen.getByRole('button', { name: '다시 시도' }))
+    await waitFor(() => expect(mockSegments).toEqual(['login']))
+    expect(screen.queryByText('화면을 옮기지 못했습니다')).toBeNull()
+    expect(await screen.findByRole('button', { name: BUTTON })).toBeTruthy()
+  })
+
+  test('로그인에 성공한 뒤 화면이 그대로여도(이동이 없어도) 로그아웃되면 버튼이 다시 눌린다 (진행 표시에 갇히지 않는다)', async () => {
+    await render(<RootLayout />)
+    await fireEvent.press(await screen.findByRole('button', { name: BUTTON }))
+    await waitFor(() => expect(getSessionStatus()).toBe('signed_in'))
+    expect(await screen.findByText('이동하는 중…', { includeHiddenElements: true })).toBeTruthy()
+    await act(async () => { await clearSession('logout') })
+    const again = await screen.findByRole('button', { name: BUTTON })
+    expect(again.props.accessibilityState?.disabled ?? false).toBe(false)
   })
 })
 

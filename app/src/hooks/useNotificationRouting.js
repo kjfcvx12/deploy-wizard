@@ -11,7 +11,9 @@ const foregroundBehavior = () => ({ shouldShowBanner: true, shouldShowList: true
 // 알림 처리 연결 (루트 레이아웃에서 한 번) - 앞에서 받은 알림의 표시 방식, 알림을 눌렀을 때의 이동(켜져 있을 때·꺼져 있다가 눌러 켠 첫 실행)
 // 이동은 routeFromNotificationResponse 가 허용한 경로 두 가지뿐이고 그 밖의 알림은 모두 무시한다. 웹에서는 아무것도 하지 않는다. 권한은 절대 묻지 않는다
 // allowed 가 false 인 동안(로그인 확인 전·로그인 필요)은 이동하지 않고 마지막 하나만 기억했다가, true 가 되면 한 번 이동한다
-export function useNotificationRouting(allowed = true) {
+// identity: 지금 로그인한 사용자의 번호(없으면 null) - 로그인했던 사용자가 로그아웃·삭제·다른 사용자로 바뀌면 그 사람이 누른 기다리는 알림은 버린다
+// (로그인하기 전에 누른 알림은 첫 로그인 뒤에 한 번 옮긴다 - null 에서 값으로 바뀌는 것은 버리지 않는다)
+export function useNotificationRouting(allowed = true, identity = null) {
   const router = useRouter()
   const routerRef = useRef(router)
   routerRef.current = router
@@ -19,6 +21,13 @@ export function useNotificationRouting(allowed = true) {
   allowedRef.current = allowed
   // 허용되기 전에 누른 알림의 갈 곳
   const pendingRef = useRef(null)
+  const identityRef = useRef(identity)
+
+  // 로그인했던 사용자가 바뀌면 기다리던 알림을 비운다 - 아래 "허용되면 이동" 효과보다 먼저 돌아야 한다
+  useEffect(() => {
+    if (identityRef.current !== null && identityRef.current !== identity) pendingRef.current = null
+    identityRef.current = identity
+  }, [identity])
 
   // 허용되면 기다리던 이동을 한 번 한다
   useEffect(() => {

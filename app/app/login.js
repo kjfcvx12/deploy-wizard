@@ -42,8 +42,8 @@ export default function LoginScreen() {
     setBusy(true)
     setMessage(null)
     try {
-      const result = await signIn(typeof webIdToken === 'string' ? webIdToken : undefined)
-      if (result === 'signed_in') return
+      // 성공하면 화면이 "이동하는 중…" (redirect) 으로 바뀌어 버튼이 보이지 않는다 - 그래도 이동이 안 되는 경우에 갇히지 않게 진행 표시는 늘 푼다
+      await signIn(typeof webIdToken === 'string' ? webIdToken : undefined)
     } catch (e) {
       if (alive.current) setMessage({ tone: 'err', text: loginErrorText(e) })
     }
