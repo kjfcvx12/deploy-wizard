@@ -106,7 +106,7 @@ python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6
   4. `python scripts/migrate_login.py assign-owner --email <본인> --yes` → `status`에서 주인 없는 행 0 (본인에게 서버 AWS 계정 사용 허락도 켜진다).
   5. 웹 `내 정보` → `개인 토큰 (MCP)`에서 토큰을 만들어 MCP 의 `WIZARD_API_TOKEN`에 넣는다 (끔 모드에서는 서버가 무시한다).
   6. (선택) 앱 개발 빌드로 로그인·푸시 다시 등록 확인 - 안드로이드 OAuth 클라이언트와 EAS 설정이 먼저 필요하다 (`app/README.md` "로그인").
-  7. 남이 쓰기 전에는 반드시 정한다: GitHub 설치 소유 증명, AWS 계정 없는 배포의 서버 세션 대체 (`docs/milestones.md` "소유자가 할 일" 3·4). 소유자 혼자 쓰면 그대로 둬도 된다.
+  7. 남이 쓰기 전에는 반드시 한다: GitHub 설치 소유 확인(코드는 `feat/security-gates`에 있음 - 위 "GitHub App"의 P1·P2·P4 와 D7 결정)과 AWS 계정 없는 배포의 서버 세션 대체 막기(같은 브랜치, P3 = 위 "서버 AWS 계정 허락과 관문 점검"). `test`에 합치기 전까지 이 두 관문은 없다. 소유자 혼자 쓰면 그대로 둬도 된다.
   8. `assign-owner --yes`를 한 번 더(멱등) → `.env`에 `AUTH_ENABLED=true` → 서버 재시작 → 웹 새로고침이 `/login`으로 가지 않고 조용히 유지되는지, MCP 가 개인 토큰으로 동작하는지 확인. 두 탭 확인은 `localhost`나 https 로 연다 (`http://<LAN-IP>`에서는 탭 사이 잠금이 없어 동시 갱신이 둘 다 로그아웃시킬 수 있다). 되돌리기: `AUTH_ENABLED=false`로 재시작 (데이터 변화 없음, 열린 화면은 새로고침해야 끔 모드가 된다).
 - **작업 종료 전에**: 이 브랜치에서 다음 "작업 종료"를 하기 전에 위 이전(`encrypt --yes`)을 먼저 실행한다 — 안 하면 `session_end.py`가 연결 계정 쪽 서비스를 멈추지 못하고 경고와 함께 2로 끝난다.
 - **키 회전**: 새 키를 `SECRET_KEY`에, 예전 키를 `SECRET_KEYS_OLD`에 넣고 `rotate-keys --yes`. 되돌리는 명령은 없다 — 되돌리려면 `restore --from`과 예전 `.env` 키로. `status`로 못 읽는 값이 0건인지 본 뒤 `SECRET_KEYS_OLD`를 지운다.
@@ -126,6 +126,27 @@ python scripts/migrate_login.py assign-owner --email <그 이메일> --yes   # 6
   GITHUB_APP_PRIVATE_KEY_PATH=./data/github-app-private-key.pem   # 등록 시 받는 .pem 저장
   GITHUB_WEBHOOK_SECRET=...                        # 웹훅 설정에서 직접 정함 (아직 미사용, watches 단계에서 씀)
   ```
+- **로그인을 켜기 전 GitHub 설정 (보안 관문 계획, P1·P2·P4)** - 코드는 끝났지만 **실제 GitHub 로는 한 번도 시험하지 않았다**. 로그인을 켠 서버의 GitHub 연결은 설치 뒤 GitHub 사용자 인증을 한 번 더 거쳐 "이 사용자가 그 설치에 접근할 수 있다"를 확인해야 저장한다 (설치한 사람의 증명은 아니다 - [`docs/architecture.md`](./docs/architecture.md) "GitHub 설치 연결"). 끈 서버는 지금처럼 Setup URL 에서 바로 저장하니 아래는 필요 없다.
+  - **P1 GitHub App 설정** (github.com/settings/apps/<앱>, 서버 주소는 GitHub 이 브라우저로 돌아올 수 있는 공개 HTTPS 주소):
+
+    | 항목 | 값 |
+    |---|---|
+    | Request user authorization (OAuth) during installation | **끈다 (체크 해제)** - 켜면 Setup URL 칸이 막힌다 |
+    | Setup URL | `<서버 주소>/api/accounts/github/callback` (지금과 같은 값) |
+    | Callback URL | `<서버 주소>/api/accounts/github/oauth-callback` 을 **맨 첫 줄**에 (와일드카드 일치는 끈다) |
+    | Client secret | "Generate a new client secret" 로 만들고 Client ID 와 함께 아래 `.env` 에 |
+    | Expire user authorization tokens | 기본(켜짐) 그대로 - 토큰을 쓰고 바로 폐기한다 |
+    | 사용자 권한(user permissions) | 추가하지 않는다 (P4 에서 그대로 되는지 본다) |
+  - **P2 `.env`** (Client secret 은 비밀번호 관리자에도 백업, 잃으면 GitHub 에서 새로 만든다):
+    ```
+    GITHUB_APP_CLIENT_ID=...
+    GITHUB_APP_CLIENT_SECRET=...
+    GITHUB_APP_OAUTH_REDIRECT_URI=...   # 선택 - Callback URL 전체 주소. 비우면 redirect_uri 를 보내지 않고 첫 Callback URL 이 쓰인다
+    ```
+    둘 중 하나라도 비면 로그인을 켠 서버는 GitHub 연결 시작을 503 한국어 안내로 거절하고, 이미 진행 중이던 콜백은 저장 없이 `github_unverified` 로 닫는다.
+  - **P3** 서버 AWS 계정 허락(`users.server_aws_allowed`)과 새 열 이전은 위 "로그인 이전"·"서버 AWS 계정 허락과 관문 점검"의 순서다.
+  - **P4 실제 확인** (다른 사람에게 열기 전): 실제 GitHub 로 한 번 연결해(설치 → GitHub 인증 화면 → 돌아와 초록 알림) 결과를 `docs/github-notes.md` "실제로 본 것"에 적는다. 확인할 것: Setup URL 콜백에 `installation_id`·`state` 가 돌아오는가(G1b·G2), `setup_action`·조직 승인 대기(G6), 승인 거절 때 돌아오는 쿼리(G10c), 교환 실패 상태·`code` 1회용(G3d·G3f), 조직 구성원(비관리자)도 목록에 보이는가(G4c), 사용자 권한 없이 `GET /user/installations` 가 되는가(G4d), `redirect_uri` 를 생략해도 되는가, **이미 앱을 승인한 계정이 authorize 주소를 열면 승인 화면 없이 바로 돌아오는가(G11)**. 하나라도 다르면 다른 사람에게 열지 말고 알린다.
+  - **알려진 한계 / 열린 결정 D7**: 공격자가 자기 서명 `state` 로 만든 authorize 주소를 피해자가 **열기만 해도**(승인 클릭이 필요 없을 수 있다, G11 은 확인 안 됨) 피해자가 접근할 수 있고 우리 서비스에서 아직 아무도 연결하지 않은 설치가 공격자에게 묶일 수 있다. 막는 방법(브라우저 쿠키 nonce 로 `state` 묶기, D7)은 아직 정하지 않았고 소유자 외에게 열기 전에 소유자가 정한다. 소유자 혼자 쓰는 동안은 영향이 없다.
 - 로컬 개발 중 실제 GitHub 웹훅을 받으려면 공개 URL이 없으므로 [smee.io](https://smee.io) 같은 중계가 필요하다:
   ```bash
   npx smee-client -u https://smee.io/<채널> -t http://localhost:8081/api/watches/webhook
