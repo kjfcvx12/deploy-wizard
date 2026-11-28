@@ -1,50 +1,79 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import { Image, StyleSheet, View } from 'react-native'
-import { Stack, useRouter } from 'expo-router'
+import { useEffect, useRef, useState } from 'react'
+import { Image, Pressable, StyleSheet, View } from 'react-native'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Text } from '../src/components/Text'
 import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
-import { afterLogoutPath, meViewState, safePictureUrl } from '../src/auth/logic'
+import { afterLogoutPath, logoutFailedFromParams, meViewState, safePictureUrl } from '../src/auth/logic'
 import { resetTo } from '../src/auth/resetTo'
-import { confirmAction } from '../src/confirm'
 import { radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
-const LOGOUT_CONFIRM_TEXT = '로그아웃할까요? 이 기기의 푸시 알림 등록도 해제됩니다.'
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
 const MCP_NOTE_TEXT = 'MCP 개인 토큰은 웹의 내 정보에서 만듭니다.'
-// 이 화면의 경로 이름 - 로그아웃 중·실패 안내 동안 경로 보호가 건드리지 않게 붙들어 둔다
+// 이 화면의 경로 이름 - 로그아웃 실패 안내를 보이는 동안 경로 보호가 건드리지 않게 붙들어 둔다
 const SEGMENT = 'me'
 const PHOTO_SIZE = 48
 
-// 내 정보 화면 (S-15) - 계정 정보·알림 설정·로그아웃·계정 삭제. 로그아웃은 확인 창 뒤에, 서버 로그아웃을 못 끝냈으면 그 사실을 알린다
+// 내 정보의 메뉴 - 누르면 그 화면으로 간다 (웹과 달리 개인 토큰 화면은 없다 - 결정 D-S4)
+const ME_MENU = [
+  { to: '/notification-settings', label: '알림 설정', danger: false },
+  { to: '/delete-account', label: '계정 삭제', danger: true },
+]
+
+// 메뉴 한 줄 - 이름과 오른쪽 화살표(장식). 눌림 높이는 48pt
+function MenuRow({ label, danger, last, onPress }) {
+  const colors = useColors()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      onPress={onPress}
+      style={({ pressed }) => [
+        styles.menuRow,
+        !last && { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: colors.border },
+        { opacity: pressed ? 0.6 : 1 },
+      ]}
+    >
+      <Text style={[styles.menuLabel, { color: danger ? colors.err : colors.text }]}>{label}</Text>
+      <Text accessible={false} importantForAccessibility="no" accessibilityElementsHidden style={[styles.menuArrow, { color: colors.muted }]}>›</Text>
+    </Pressable>
+  )
+}
+
+// 내 정보 화면 (S-15) - 프로필과 짧은 메뉴(알림 설정·계정 삭제). 로그아웃은 목록 화면의 이름 줄로 옮겼고, 서버 로그아웃을 못 끝냈을 때의 안내만 여기서 보인다
 export default function MeScreen() {
   const colors = useColors()
   const router = useRouter()
-  const { config, configError, status, user, signOut, holdRoute } = useAuth()
-  // 로그아웃 중 - 세션이 지워져도 화면이 로그인 화면으로 먼저 튕겨 나가지 않게 한다
-  const [busy, setBusy] = useState(false)
-  // 서버 로그아웃을 못 끝냈을 때의 안내 화면
-  const [ended, setEnded] = useState(false)
-  // 진행 중인 로그아웃 하나 - 확인 창 버튼을 여러 번 눌러도 한 번만
-  const busyRef = useRef(false)
-  const alive = useRef(true)
+  const params = useLocalSearchParams()
+  const { config, configError, status, user, holdRoute } = useAuth()
+  // 처음 열 때 받은 로그아웃 실패 인자 - 로그인한 사람이 주소로 열었으면 (진짜 실패 뒤에는 세션이 없다) 무시한다
+  const failedParam = logoutFailedFromParams(params)
+  // 서버 로그아웃을 못 끝냈을 때의 안내 화면 - 인자를 받은 즉시 화면 상태로 옮기고 주소에서는 지운다
+  const [ended, setEnded] = useState(() => failedParam && status !== 'signed_in')
   const release = useRef(null)
-  // 로그아웃으로 사용자가 지워져도 화면 위 정보는 그대로 두려고 마지막으로 본 사용자를 기억한다
-  const lastUser = useRef(user)
-  if (user) lastUser.current = user
-  const shown = user ?? lastUser.current
+  // 주소 인자를 지웠는지 - 한 번만 지운다
+  const cleared = useRef(false)
 
-  useEffect(() => {
-    alive.current = true
-    return () => {
-      alive.current = false
-      release.current?.()
-      release.current = null
-    }
+  useEffect(() => () => {
+    release.current?.()
+    release.current = null
   }, [])
 
-  const view = meViewState({ config, configError, status, ended, hold: busy })
+  // 인자를 화면 상태로 옮겼으니 주소에서 지운다 (새로고침하면 다시 뜨지 않게). 안내 동안은 세션이 없어도 이 경로를 붙들어 둔다
+  useEffect(() => {
+    if (!failedParam) return
+    if (ended && !release.current) release.current = holdRoute(SEGMENT)
+    if (cleared.current) return
+    cleared.current = true
+    try {
+      router.setParams({ logout: undefined })
+    } catch {
+      // 아직 화면 이동을 받을 수 없는 순간 - 안내는 화면 상태로 이미 보이고 있다
+    }
+  }, [failedParam, ended, holdRoute, router])
+
+  const view = meViewState({ config, configError, status, ended })
 
   // 로그인이 필요 없는 서버에서 로그인 없이 열렸으면 처음 화면으로 (로그인이 필요한 서버는 경로 보호가 맡는다)
   useEffect(() => {
@@ -56,51 +85,13 @@ export default function MeScreen() {
     }
   }, [view.kind, view.to, router])
 
-  const target = afterLogoutPath(config)
-
-  // 로그아웃 - 서버에서 못 끝냈으면 이 기기는 로그아웃하되 그 사실을 알린다. 이동은 여기서 한 번만 (경로 보호는 붙들어 둔다)
-  const logout = useCallback(async () => {
-    if (busyRef.current) return
-    busyRef.current = true
-    setBusy(true)
-    release.current = holdRoute(SEGMENT)
-    let serverLoggedOut = false
-    try {
-      serverLoggedOut = (await signOut({ navigate: false }))?.serverLoggedOut === true
-    } catch {
-      // 순서 안의 오류는 signOut 이 삼킨다 - 여기까지 오면 서버에서 못 끝낸 것으로 본다
-    }
-    if (!alive.current) return
-    if (!serverLoggedOut) {
-      setBusy(false)
-      setEnded(true)
-      return
-    }
-    try {
-      // 쌓인 화면(이전 목록)을 걷은 뒤 이동한다 - 끔 모드에서 목록이 둘이 되지 않게
-      resetTo(router, target)
-    } catch {
-      // 아직 화면 이동을 받을 수 없는 순간 - 붙들어 둔 것과 진행 표시를 풀어 경로 보호(끔 모드는 이 화면의 처음 화면 이동)가 옮기게 한다 (그대로 두면 이 화면에 갇힌다)
-      release.current?.()
-      release.current = null
-      busyRef.current = false
-      setBusy(false)
-    }
-  }, [holdRoute, signOut, router, target])
-
-  // 로그아웃 실패 안내에서 떠나기 - 쌓인 화면을 걷은 뒤
+  // 로그아웃 실패 안내에서 떠나기 - 쌓인 화면을 걷은 뒤 로그인(끔 모드는 처음) 화면으로
   const leaveEnded = () => {
     try {
-      resetTo(router, target)
+      resetTo(router, afterLogoutPath(config))
     } catch {
       // 아직 화면 이동을 받을 수 없는 순간 - 다시 누르면 된다
     }
-  }
-
-  // 로그아웃 버튼 - 확인 창(취소가 먼저)을 거친다
-  const askLogout = () => {
-    if (busyRef.current) return
-    confirmAction({ title: '로그아웃', message: LOGOUT_CONFIRM_TEXT, cancelText: '취소', confirmText: '로그아웃', onConfirm: logout })
   }
 
   if (view.kind === 'ended') {
@@ -124,7 +115,7 @@ export default function MeScreen() {
     )
   }
 
-  const picture = safePictureUrl(shown?.picture_url)
+  const picture = safePictureUrl(user?.picture_url)
   return (
     <FitScreen testID="me-screen">
       <Stack.Screen options={{ title: '내 정보' }} />
@@ -139,20 +130,18 @@ export default function MeScreen() {
           />
         )}
         <View style={styles.id}>
-          {!!shown?.name && <Text style={[styles.name, wrapAnywhere, { color: colors.text }]}>{shown.name}</Text>}
-          {!!shown?.email && <Text style={[styles.email, wrapAnywhere, { color: colors.muted }]}>{shown.email}</Text>}
+          {!!user?.name && <Text style={[styles.name, wrapAnywhere, { color: colors.text }]}>{user.name}</Text>}
+          {!!user?.email && <Text style={[styles.email, wrapAnywhere, { color: colors.muted }]}>{user.email}</Text>}
         </View>
       </Card>
 
-      <Card style={styles.stack}>
-        <Button label="알림 설정" disabled={busy} onPress={() => router.push('/notification-settings')} />
-        <Text style={[styles.note, { color: colors.muted }]}>{MCP_NOTE_TEXT}</Text>
+      <Card style={styles.menu}>
+        {ME_MENU.map((item, index) => (
+          <MenuRow key={item.to} label={item.label} danger={item.danger} last={index === ME_MENU.length - 1} onPress={() => router.push(item.to)} />
+        ))}
       </Card>
 
-      <Card style={styles.stack}>
-        <Button label={busy ? '로그아웃하는 중…' : '로그아웃'} disabled={busy} onPress={askLogout} />
-        <Button variant="danger" label="계정 삭제" disabled={busy} onPress={() => router.push('/delete-account')} />
-      </Card>
+      <Text style={[styles.note, { color: colors.muted }]}>{MCP_NOTE_TEXT}</Text>
     </FitScreen>
   )
 }
@@ -164,7 +153,11 @@ const styles = StyleSheet.create({
   id: { flex: 1, minWidth: 0 },
   name: { fontSize: 17, lineHeight: 24, fontWeight: '700' },
   email: { fontSize: 14, lineHeight: 20 },
+  menu: { paddingVertical: 0 },
+  menuRow: { minHeight: 48, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
+  menuLabel: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: '600' },
+  menuArrow: { fontSize: 22, lineHeight: 26 },
   title: { fontSize: 18, lineHeight: 26, fontWeight: '700' },
-  note: { fontSize: 13, lineHeight: 19 },
+  note: { fontSize: 13, lineHeight: 19, paddingHorizontal: spacing.xs },
   muted: { fontSize: 14, lineHeight: 20 },
 })

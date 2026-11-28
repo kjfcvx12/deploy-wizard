@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { Text } from '../src/components/Text'
-import { Stack, useRouter } from 'expo-router'
+import { Stack } from 'expo-router'
 import { notificationApi } from '../src/api'
 import FitScreen from '../src/components/FitScreen'
 import FooterSlot from '../src/components/FooterSlot'
@@ -24,7 +24,6 @@ const NOTE_TEXT = '변경은 누르는 즉시 저장됩니다.'
 // 알림 설정 화면 (S-15 로그인 없이) - 스위치를 누르면 저장 버튼 없이 바로 반영하고, 실패하면 되돌린다
 export default function NotificationSettingsScreen() {
   const colors = useColors()
-  const router = useRouter()
   const scrollRef = useRef(null)
   const alive = useRef(false)
   const loadSeq = useRef(0)
@@ -194,9 +193,6 @@ export default function NotificationSettingsScreen() {
     else setGuideOpen(true)
   }
 
-  // 돌아간다 - 아래 화면이 없으면(주소로 바로 들어온 경우) 목록으로
-  const leave = () => { if (router.canGoBack()) router.back(); else router.replace('/') }
-
   let body
   if (!values) {
     body = loading
@@ -206,7 +202,6 @@ export default function NotificationSettingsScreen() {
           <Notice>{loadError?.message}</Notice>
           <View style={styles.actions}>
             <Button label="다시 시도" onPress={load} />
-            <Button label="돌아가기" onPress={leave} />
           </View>
         </View>
       )
