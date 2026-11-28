@@ -16,7 +16,6 @@ from features.incidents.services import Incident_Service
 from features.incidents.recovery_state import (Recovery_State, DETAIL_MAX, RESUME_DETAIL, RESUME_SKIP_DETAIL, BOOKKEEPING_DETAIL, UNRECORDED_DETAIL,
                                                BOOKKEEPING_TRIES, BOOKKEEPING_RETRY_SECONDS)
 from features.express.services import Express_Service
-from features.accounts.services import Aws_Account_Service
 from features.envvars.services import Env_Service
 
 # 자동 복구 (D1) - CLAUDE.md Hard rule 3: 자동으로 하는 것은 재시작(같은 이미지로 갱신)과 직전 정상 이미지로 되돌리기 둘뿐이다.
@@ -192,7 +191,7 @@ class Recovery_Service:
             start_image, service_arn, port, path=deploy.image_uri, deploy.service_arn, deploy.port, deploy.health_check_path or "/"
 
             environment=await Env_Service.services_env_runtime_dict(db, d_id) or None
-            session=await Aws_Account_Service.services_aws_account_build_session(db, deploy.aws_account_id)
+            session=await Deploy_Service.services_deploy_session(db, deploy)
             await db.commit()
 
             # AWS 를 부르기 직전의 마지막 확인 - 세션 준비 사이에 멈추거나 자동 복구가 꺼졌을 수 있다

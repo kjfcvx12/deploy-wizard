@@ -1,3 +1,6 @@
+import re
+from pathlib import Path
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
@@ -233,3 +236,29 @@ async def test_binding_build_session_unchanged(env, monkeypatch):
         assert await Aws_Account_Service.services_aws_account_build_session(db, None) == "SERVER_SESSION"
 
     assert env.calls == ["server"]
+
+
+# 구조 시험 - features/ 에서 배포의 세션은 판정 함수(서비스 services_deploy_session)로만 만든다. build_session·서버 세션 직접 호출은 accounts/services.py 에만 있다
+def test_no_direct_deploy_session_build():
+    root=Path(__file__).resolve().parent.parent / "features"
+    deploy_pattern=re.compile(r"services_aws_account_build_session\(\s*db\s*,\s*[A-Za-z_]*deploy\.")
+    accounts_services=(root / "accounts" / "services.py").resolve()
+
+    direct_deploy=[]
+    direct_build=[]
+    direct_server=[]
+
+    for path in root.rglob("*.py"):
+        source=path.read_text(encoding="utf-8")
+        name=path.relative_to(root).as_posix()
+
+        if deploy_pattern.search(source):
+            direct_deploy.append(name)
+        if "services_aws_account_build_session(" in source and path.resolve() != accounts_services:
+            direct_build.append(name)
+        if re.search(r"(?<![A-Za-z_])get_aws_session\(", source) and path.resolve() != accounts_services:
+            direct_server.append(name)
+
+    assert direct_deploy == [], direct_deploy
+    assert direct_build == [], direct_build
+    assert direct_server == [], direct_server

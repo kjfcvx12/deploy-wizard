@@ -927,3 +927,82 @@ async def test_github_oauth_callback_persist_failure_redirects(client, monkeypat
     assert "boom" not in location and USER_TOKEN not in location
     assert await installations_count() == 0
     assert fake.exchange_codes == [USER_CODE] and fake.revoked == [USER_TOKEN]
+
+
+# 보안 관문 계획 Task 5 - 서버 계정 허락 확인과 리소스가 남은 계정 연결 해제 막기
+
+# 배포 행을 바로 만든다 - 반환: d_id
+async def deploy_with(u_id:int|None, a_id:int|None, **values) -> int:
+    from features.deploys.models import Deploy
+
+    async with AsyncSessionLocal() as db:
+        deploy=Deploy(repo_url="https://github.com/o/r", status=values.pop("status", "stopped"), u_id=u_id, aws_account_id=a_id,
+                      aws_binding="account" if a_id is not None else "server", **values)
+        db.add(deploy)
+        await db.commit()
+        return deploy.d_id
+
+
+# 켬 모드 - 리소스(서비스·이미지)가 남은 배포가 쓰는 AWS 계정은 못 뗀다(409). 리소스가 없으면 떼고 배포는 account 묶음으로 남는다. 끔 모드는 리소스가 있어도 지금처럼 뗀다
+@pytest.mark.asyncio
+async def test_aws_account_delete_blocked_with_resources_on_mode(client, monkeypatch):
+    from features.deploys.models import Deploy
+    from features.accounts.models import Aws_Account
+
+    a, b=await users_on(monkeypatch)
+    blocked_id, _, blocked_c=await accounts_make(a, 111, "blocked")
+    free_id, _, free_c=await accounts_make(a, 222, "free")
+    off_id, _, _=await accounts_make(a, 333, "off")
+
+    held=await deploy_with(a, blocked_id, status="running", service_arn="arn:aws:ecs:x:2:service/s")
+    image_only=await deploy_with(a, blocked_id, status="stopped", repository_name="deploy-wizard/r-1")
+    gone=await deploy_with(a, free_id, status="deleted", service_arn="arn:leftover", repository_name="deploy-wizard/r-2")
+    clean=await deploy_with(a, free_id, status="stopped")
+
+    # 계정 삭제도 블록 삭제도 막힌다 - 계정·배포의 연결은 그대로
+    for method, url in (("DELETE", f"/api/accounts/aws/{blocked_id}"), ("DELETE", f"/api/accounts/connections/{blocked_c}")):
+        response=await client.request(method, url, headers=auth_header(a))
+        assert response.status_code == 409, response.text
+        assert "AWS 리소스(서비스·이미지)가 남아 있습니다" in response.json()["detail"]
+
+    async with AsyncSessionLocal() as db:
+        assert await db.get(Aws_Account, blocked_id) is not None
+        assert (await db.get(Deploy, held)).aws_account_id == blocked_id
+        assert (await db.get(Deploy, image_only)).aws_account_id == blocked_id
+    assert client.calls == []
+
+    # 리소스가 없거나 이미 지운(deleted) 배포뿐이면 뗀다 - 배포는 account 묶음으로 남는다
+    freed=await client.delete(f"/api/accounts/aws/{free_id}", headers=auth_header(a))
+    assert freed.status_code == 200, freed.text
+
+    async with AsyncSessionLocal() as db:
+        assert await db.get(Aws_Account, free_id) is None
+        for d_id in (gone, clean):
+            row=await db.get(Deploy, d_id)
+            assert (row.aws_account_id, row.aws_binding) == (None, "account")
+
+    # 끔 모드는 리소스가 있어도 지금처럼 뗀다
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    off_deploy=await deploy_with(a, off_id, status="running", service_arn="arn:aws:ecs:x:2:service/off")
+    assert (await client.delete(f"/api/accounts/aws/{off_id}")).status_code == 200
+
+    async with AsyncSessionLocal() as db:
+        row=await db.get(Deploy, off_deploy)
+        assert (row.aws_account_id, row.aws_binding) == (None, "account")
+
+
+# GET /api/accounts/server-aws - 끔 모드 항상 true, 켬 모드는 사용자의 허락 플래그, 토큰이 없으면 401
+@pytest.mark.asyncio
+async def test_server_aws_endpoint(client, monkeypatch):
+    off=await client.get("/api/accounts/server-aws")
+    assert off.status_code == 200 and off.json() == {"allowed": True}
+
+    a, b=await users_on(monkeypatch)
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE users SET server_aws_allowed=1 WHERE u_id=:u"), {"u": a})
+        await db.commit()
+
+    assert (await client.get("/api/accounts/server-aws", headers=auth_header(a))).json() == {"allowed": True}
+    assert (await client.get("/api/accounts/server-aws", headers=auth_header(b))).json() == {"allowed": False}
+    assert (await client.get("/api/accounts/server-aws")).status_code == 401
+    assert client.calls == []

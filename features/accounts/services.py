@@ -70,6 +70,7 @@ GH_SETUP_ACTION_REQUEST="request"
 AWS_BINDING_SERVER="server"
 AWS_BINDING_ACCOUNT="account"
 MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
+MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
 MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요"
 
 
@@ -244,15 +245,11 @@ class Aws_Account_Service:
         raise Aws_Binding_Error(MESSAGE_SERVER_AWS_DENIED)
 
 
-    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤, 연결이 있으면 위임 세션 없으면 서버 세션. 배포의 세션은 모두 여기로 모은다 (build_session 은 계정 화면·session_end 의 개발 계정 점검용으로 그대로 둔다)
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 뒤, 연결이 있으면 위임 세션 없으면 서버 세션(build_session 이 만든다). 배포의 세션은 모두 여기로 모은다 (build_session 은 계정 화면·session_end 의 개발 계정 점검용으로 그대로 둔다)
     @staticmethod
     async def services_aws_account_session_for_deploy(db:AsyncSession, aws_account_id:int|None, aws_binding:str|None, u_id:int|None, cleanup:bool=False) -> boto3.Session:
         await Aws_Account_Service.services_aws_account_binding_check(db, aws_account_id, aws_binding, u_id, cleanup)
-
-        if aws_account_id is not None:
-            return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
-
-        return get_aws_session()
+        return await Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)
 
 
     # 연결된 계정의 ECS 실행·인프라 역할 ARN - CFN 템플릿이 그 계정에 고정 이름으로 만든다. 연결 없으면 None (.env 값 사용)
@@ -387,6 +384,7 @@ class Aws_Account_Service:
 
 
     # AWS 계정 연결 삭제 - 쓰던 배포는 남기고 연결만 뗀다. 남의 계정은 404
+    # 켬 모드에서는 그 계정에 서비스·이미지가 남은 배포가 있으면 409 - 떼는 순간 우리가 그 리소스를 다시 못 내려 요금이 계속 나간다 (끔 모드는 지금처럼)
     @staticmethod
     async def services_aws_account_delete(db:AsyncSession, a_id:int, u_id:int|None=None) -> dict:
         try:
@@ -394,6 +392,10 @@ class Aws_Account_Service:
 
             # deploys 는 순환 임포트를 피하려고 여기서만 불러온다
             from features.deploys.services import Deploy_Service
+
+            if settings.auth_enabled and await Deploy_Service.services_deploy_count_with_resources(db, a_id) > 0:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_AWS_RESOURCES_LEFT)
+
             await Deploy_Service.services_deploy_unlink_aws_account(db, a_id)
             await Connection_Crud.crud_connection_unlink_aws_account(db, a_id)
 

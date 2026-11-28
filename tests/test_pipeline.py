@@ -454,3 +454,54 @@ async def test_pipeline_start_after_stop_with_partial_scaling_sends_none(client,
 
     assert seen["kwargs"]["scaling"] is None
     assert seen["kwargs"]["cpu"] == "512" and seen["kwargs"]["memory"] == "1024"
+
+
+# 배포 행을 새 세션으로 읽는다 (켬 모드에서는 API 조회에 토큰이 필요하다)
+async def deploy_row(d_id):
+    async with pipeline_module.AsyncSessionLocal() as db:
+        return await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+
+
+# 보안 관문 Task 5 - 켬 모드에서 연결이 끊긴 배포는 AWS 를 한 번도 부르지 않고 안내와 함께 failed 가 된다 (클론도 하지 않는다)
+@pytest.mark.asyncio
+async def test_pipeline_unlinked_fails_without_aws(client, monkeypatch):
+    from features.accounts import services as accounts_module
+    from features.accounts.services import MESSAGE_AWS_UNLINKED, MESSAGE_SERVER_AWS_DENIED
+    from shared.settings import settings
+
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+
+    await stub_progress(d_id, status="queued", aws_binding="account", aws_account_id=None,
+                        commit_sha="a" * 40, language="python", support_level="official", app_dir=".",
+                        dockerfile="FROM python:3.12\n", dockerfile_source="template_rule",
+                        port=8000, health_check_path="/",
+                        image_uri="111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:abc1234",
+                        repository_name="deploy-wizard/r-1")
+
+    server_calls=[]
+    monkeypatch.setattr(accounts_module, "get_aws_session", lambda: server_calls.append("server") or object())
+    monkeypatch.setattr(accounts_module, "get_assumed_session", lambda *a, **kw: server_calls.append("assume") or object())
+    monkeypatch.setattr(settings, "auth_enabled", True)
+
+    monkeypatch.setattr(pipeline_module.Repo_Service, "services_repo_clone", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_push", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_create", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_update", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_wait", staticmethod(fail))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=await deploy_row(d_id)
+    assert body.status == "failed"
+    assert body.error_msg == MESSAGE_AWS_UNLINKED
+    assert "연결이 해제됐습니다" in body.error_msg
+    assert server_calls == []
+
+    # 서버 계정 배포도 허락이 없는 사용자(여기서는 주인 없음)면 같은 식으로 닫힌다 - 이어서 배포(deploying 부터)여도
+    await stub_progress(d_id, status="queued", aws_binding="server", aws_account_id=None)
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    body=await deploy_row(d_id)
+    assert body.status == "failed" and body.error_msg == MESSAGE_SERVER_AWS_DENIED
+    assert server_calls == []

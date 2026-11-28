@@ -1,6 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete, or_, and_, not_
+from sqlalchemy import update, delete, or_, and_, not_, func
 from datetime import datetime
 
 from shared.ownership import owner_where
@@ -128,6 +128,15 @@ class Deploy_Crud:
     async def crud_deploy_unlink_aws_account(db:AsyncSession, a_id:int) -> int:
         result=await db.execute(update(Deploy).where(Deploy.aws_account_id==a_id).values(aws_account_id=None, aws_binding='account'))
         return result.rowcount
+
+
+    # 그 AWS 계정을 쓰는 배포 중 AWS 리소스(서비스·이미지)가 남은 것의 수 - 지운(deleted) 배포는 뺀다
+    @staticmethod
+    async def crud_deploy_count_with_resources(db:AsyncSession, a_id:int) -> int:
+        result=await db.execute(select(func.count()).select_from(Deploy)
+                                .where(Deploy.aws_account_id==a_id, Deploy.status != 'deleted',
+                                       or_(Deploy.service_arn.isnot(None), Deploy.repository_name.isnot(None))))
+        return int(result.scalar_one())
 
 
     # GitHub 설치가 끊길 때 - 그 설치를 쓰던 배포는 남기고 연결만 뗀다

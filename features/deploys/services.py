@@ -18,7 +18,7 @@ from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES
 from features.repos.services import Repo_Service
 from features.repos.scheme import Repo_Remote
 from features.express.services import Express_Service
-from features.accounts.services import Aws_Account_Service, Github_Service, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
+from features.accounts.services import Aws_Account_Service, Github_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
 from features.envvars.services import Env_Service
 from features.incidents.services import Incident_Service
 from features.pricing.services import Pricing_Service, MAX_PLANNED_HOURS
@@ -148,6 +148,34 @@ class Deploy_Service:
         return await Deploy_Crud.crud_deploy_unlink_github_installations(db, g_ids)
 
 
+    # 배포가 AWS 를 부를 때 쓸 세션 - 판정 함수를 거친다 (끊긴 연결·허락 없는 서버 계정이면 Aws_Binding_Error). cleanup 은 요금을 줄이는 동작(멈춤·삭제·작업 종료)만
+    # 배포의 세션은 모두 여기서 만든다 (tests/test_aws_binding.py 의 구조 시험이 지킨다)
+    @staticmethod
+    async def services_deploy_session(db:AsyncSession, deploy:Deploy, cleanup:bool=False):
+        return await Aws_Account_Service.services_aws_account_session_for_deploy(db, deploy.aws_account_id, deploy.aws_binding, deploy.u_id, cleanup)
+
+
+    # AWS 를 부르지 않는 판정만 - 파이프라인이 시작 전에 확인할 때 쓴다 (막으면 Aws_Binding_Error)
+    @staticmethod
+    async def services_deploy_binding_check(db:AsyncSession, deploy:Deploy, cleanup:bool=False) -> None:
+        await Aws_Account_Service.services_aws_account_binding_check(db, deploy.aws_account_id, deploy.aws_binding, deploy.u_id, cleanup)
+
+
+    # 요청 시점 검사 - 다시 배포·다시 켜기·이어서 배포가 상태를 바꾸기 전에 부른다. 막히면 409 (상태 그대로)
+    @staticmethod
+    async def services_deploy_check_aws_ready(db:AsyncSession, deploy:Deploy) -> None:
+        try:
+            await Deploy_Service.services_deploy_binding_check(db, deploy)
+        except Aws_Binding_Error as e:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+
+
+    # 그 AWS 계정을 쓰는 배포 중 AWS 리소스가 남은 것의 수 - accounts 기능이 계정 연결을 뗄 때 확인한다
+    @staticmethod
+    async def services_deploy_count_with_resources(db:AsyncSession, a_id:int) -> int:
+        return await Deploy_Crud.crud_deploy_count_with_resources(db, a_id)
+
+
     # 폴링 대상 조회 - watches 기능이 감시할 배포 목록을 가져갈 때 부른다
     @staticmethod
     async def services_deploy_get_pollable(db: AsyncSession):
@@ -236,13 +264,17 @@ class Deploy_Service:
             if deploy.github_installation_id is not None:
                 await Github_Service.services_github_assert_owned(db, deploy.github_installation_id, u_id)
 
+            # 켬 모드에서 연결 없이 서버 계정으로 만들려면 서버 계정 허락이 있어야 한다 (Aws_Binding_Error 는 ValueError 라 아래에서 400)
+            aws_binding=AWS_BINDING_SERVER if deploy.aws_account_id is None else AWS_BINDING_ACCOUNT
+            await Aws_Account_Service.services_aws_account_binding_check(db, deploy.aws_account_id, aws_binding, u_id)
+
             new_deploy=await Deploy_Crud.crud_deploy_create(db, Deploy_Create(
                 repo_url=repo_url, branch=branch,
                 aws_account_id=deploy.aws_account_id, github_installation_id=deploy.github_installation_id,
                 cpu=deploy.cpu, memory=deploy.memory, min_tasks=deploy.min_tasks, max_tasks=deploy.max_tasks,
                 scale_metric=deploy.scale_metric, scale_target=deploy.scale_target,
                 planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours)), u_id,
-                aws_binding=AWS_BINDING_SERVER if deploy.aws_account_id is None else AWS_BINDING_ACCOUNT)
+                aws_binding=aws_binding)
 
             await db.commit()
             await db.refresh(new_deploy)
@@ -272,6 +304,8 @@ class Deploy_Service:
             if deploy.status in PROGRESS_STATUSES:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='이미 진행 중인 배포입니다')
+
+            await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued"})
 
@@ -307,6 +341,8 @@ class Deploy_Service:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail=f"필수 환경변수에 값이 없습니다 :{', '.join(missing)}")
 
+            await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
+
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued"})
 
             await db.commit()
@@ -341,7 +377,7 @@ class Deploy_Service:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='떠 있는 배포만 멈출 수 있습니다')
 
-            session=await Aws_Account_Service.services_aws_account_build_session(db, deploy.aws_account_id)
+            session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
             await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
 
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None})
@@ -352,6 +388,10 @@ class Deploy_Service:
 
         except HTTPException:
             raise
+
+        except Aws_Binding_Error as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
         except Exception as e:
             await db.rollback()
@@ -368,6 +408,8 @@ class Deploy_Service:
             if deploy.status != 'stopped':
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈춘 배포만 다시 켤 수 있습니다')
+
+            await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
             # 이미지가 남아 있으면 배포 단계부터, 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
             start_step='deploying' if deploy.image_uri else None
@@ -412,8 +454,11 @@ class Deploy_Service:
             try:
                 update_data={}
 
-                if not dry_run:
-                    session=await Aws_Account_Service.services_aws_account_build_session(db, deploy.aws_account_id)
+                # 작업 종료는 요금을 줄이는 동작이라 서버 계정 배포는 허락이 없어도 내린다. 끊긴 연결은 어느 쪽이든 실패로 보고한다 (dry_run 도 판정은 한다)
+                if dry_run:
+                    await Deploy_Service.services_deploy_binding_check(db, deploy, cleanup=True)
+                else:
+                    session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
 
                 if deploy.service_arn:
                     if not dry_run:
@@ -461,7 +506,7 @@ class Deploy_Service:
             deleted=[]
 
             if service_arn or repository_name:
-                session=await Aws_Account_Service.services_aws_account_build_session(db, deploy.aws_account_id)
+                session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
 
                 if service_arn:
                     await asyncio.to_thread(Express_Service.services_express_delete, session, service_arn)
@@ -482,6 +527,10 @@ class Deploy_Service:
 
         except HTTPException:
             raise
+
+        except Aws_Binding_Error as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
 
         except Exception as e:
             await db.rollback()
