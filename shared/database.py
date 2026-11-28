@@ -36,7 +36,7 @@ ENSURE_COLUMNS={
                 "cpu", "memory", "min_tasks", "max_tasks", "scale_metric", "scale_target", "planned_hours", "running_since", "plan_notified_at",
                 "u_id"],
     "aws_accounts": ["u_id"],
-    "github_installations": ["u_id"],
+    "github_installations": ["u_id", "claim_verified_at"],
     "connections": ["u_id"],
 }
 

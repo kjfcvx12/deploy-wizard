@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete
@@ -95,10 +97,11 @@ class Github_Installation_Crud:
         return result.scalars().first()
 
 
-    # 설치 정보 upsert - 이미 있으면 계정 정보만 갱신(주인은 그대로), 새로 만들 때만 u_id 를 주인으로
+    # 설치 정보 upsert - 이미 있으면 계정 정보만 갱신(주인은 그대로), 새로 만들 때만 u_id 를 주인으로. claim_verified_at 을 주면 확인 시각으로 적는다
     @staticmethod
     async def crud_github_installation_upsert(db:AsyncSession, installation_id:int, account_login:str,
-                                              account_type:str|None, repository_selection:str|None, u_id:int|None=None) -> Github_Installation:
+                                              account_type:str|None, repository_selection:str|None, u_id:int|None=None,
+                                              claim_verified_at:datetime|None=None) -> Github_Installation:
         db_installation=await Github_Installation_Crud.crud_github_installation_get_by_installation_id(db, installation_id)
 
         if db_installation:
@@ -107,9 +110,12 @@ class Github_Installation_Crud:
             db_installation.repository_selection=repository_selection
             db_installation.status='active'
             db_installation.suspended_at=None
+            if claim_verified_at is not None:
+                db_installation.claim_verified_at=claim_verified_at
         else:
             db_installation=Github_Installation(installation_id=installation_id, account_login=account_login,
-                                                account_type=account_type, repository_selection=repository_selection, u_id=u_id)
+                                                account_type=account_type, repository_selection=repository_selection, u_id=u_id,
+                                                claim_verified_at=claim_verified_at)
             db.add(db_installation)
 
         await db.flush()

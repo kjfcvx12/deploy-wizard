@@ -51,6 +51,8 @@ class Github_Installation(Base):
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='active')
     # active|suspended|revoked - GitHub 쪽에서 끊기면 다음 토큰 발급 시도가 실패하며 이 값을 갱신한다
     suspended_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
+    # 켬 모드에서 사용자 인증(GET /user/installations)으로 이 설치에 접근할 수 있음을 확인한 시각 (UTC) - 옛 행·끔 모드 행은 NULL. ENSURE_COLUMNS 와 같아야 한다
+    claim_verified_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
