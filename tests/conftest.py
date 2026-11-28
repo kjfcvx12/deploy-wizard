@@ -22,6 +22,12 @@ os.environ["SECRET_KEY"]="beHhcE1V0jAvZWL3WoF7jmPUJgEMzSGZXGDt7_O_X5w="
 # 블라인드 인덱스·액세스 토큰 서명용 테스트 키 - 실제 운영 키가 아니다
 os.environ["BLIND_INDEX_KEY"]="test-blind-index-key-not-a-real-key"
 os.environ["AUTH_JWT_KEY"]="test-auth-jwt-key-not-a-real-key-0123456789"
+# 로그인 - 실제 .env 에서 AUTH_ENABLED=true 로 켜 두어도 시험은 끈 모드에서 시작한다 (로그인을 켠 시험은 각자 settings 를 바꾼다)
+os.environ["AUTH_ENABLED"]="false"
+# 실제 .env 의 로그인 허용 목록·Google/GitHub 앱 값이 시험에 새어 들어가지 않게 비운다
+os.environ["AUTH_ALLOWED_EMAILS"]=""
+os.environ["GOOGLE_CLIENT_ID_WEB"]=""
+os.environ["GOOGLE_CLIENT_ID_ANDROID"]=""
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

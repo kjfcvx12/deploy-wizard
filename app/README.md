@@ -128,7 +128,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 
 - 권한은 **버튼에서만** 묻는다: 알림 설정의 푸시 줄(안내의 `알림 켜기`)과 `running` 배포 상세의 안내 카드. 앱 시작·화면 열림·카드 표시는 묻지 않는다.
 - 푸시 토큰은 `POST /api/devices` 로만 보낸다. 화면·로그·저장소·오류 문장에 넣지 않는다. 저장소에는 서버가 돌려준 기기 번호(`p_d_id`, 키 `dw-push-device`)만 둔다. 안내 카드를 닫은 기록은 `dw-push-card-dismissed`.
-- EAS 프로젝트 id 는 `Constants.expoConfig.extra.eas.projectId` (없으면 `Constants.easConfig.projectId`)에서 읽는다. `app.json` 에는 값을 넣지 않았다. 없으면 상태가 `no_project` 이고 앱이 "스토어 빌드 준비(EAS 프로젝트 연결)가 필요하다"고 안내한다 (나머지 기능은 그대로). 프로젝트를 만들어 id 를 넣는 것은 사람이 해야 하는 일이다 (`npx eas init` 등, 이 저장소에서는 하지 않았다).
+- EAS 프로젝트 id 는 `Constants.expoConfig.extra.eas.projectId` (없으면 `Constants.easConfig.projectId`)에서 읽는다. 소유자가 2026-11-28 에 `npx eas-cli init`으로 프로젝트를 만들어 `app.json` 의 `extra.eas.projectId`·`owner` 가 들어 있다 (`eas init`이 파일 전체를 다시 포맷하고 `extra.router`도 써 넣어서, 이 두 값만 남기고 원래 모양으로 되돌려 적었다). 없으면 상태가 `no_project` 이고 앱이 "스토어 빌드 준비(EAS 프로젝트 연결)가 필요하다"고 안내한다 (나머지 기능은 그대로). 푸시 토큰은 이 프로젝트 id 로 받는다 — 개발 빌드를 만들어 기기에서 확인하기 전까지 실제 푸시는 확인 못 했다.
 - 알림 탭은 `data.link` 가 `deploywizard://deploys/{n}` 또는 `deploywizard://incidents/{n}` 일 때만 그 화면으로 보낸다. 다른 값은 모두 무시한다 (`ops/links.js` 의 `parseAppLink`).
 - 설정 화면의 푸시 스위치는 서버의 `notify_push`(모든 기기 공통)가 켜져 있고, **이 기기가 준비됐을 때**(권한이 허용이고 저장된 `p_d_id` 가 있을 때)만 켜진 것으로 보인다. 이 기기가 준비되지 않았으면 서버 값이 켬이어도 꺼진 것으로 보인다. 그래서 준비되지 않은 기기에서는 모든 기기 공통인 `notify_push` 를 끌 수 없다 (권한이 아직 허용되지 않았으면 켜기가 `알림 켜기` 안내를 거치고, 권한이 이미 허용돼 있는데 이 기기만 등록되지 않았다면 스위치를 켜는 즉시 안내 없이 등록한다. 이 기기에서 끄는 것은 서버 값과 기기 등록을 함께 끈다). 화면에 "이 설정은 모든 기기에 적용됩니다"가 적혀 있다.
 - 웹에서는 `expo-notifications` 를 번들에 넣지 않는다 (`src/ops/notifications.web.js`) - 불러오기만 해도 콘솔 경고가 나서다. 웹의 푸시 상태는 `unsupported` 다.

@@ -20,6 +20,10 @@
     "web": {
       "favicon": "./assets/favicon.png"
     },
-    "plugins": ["expo-router", "expo-status-bar", "expo-notifications", "expo-secure-store", "@react-native-google-signin/google-signin"]
+    "plugins": ["expo-router", "expo-status-bar", "expo-notifications", "expo-secure-store", "@react-native-google-signin/google-signin"],
+    "extra": {
+      "eas": { "projectId": "db78a9d3-428a-4864-8018-51efaca98700" }
+    },
+    "owner": "kjfcvx12"
   }
 }
