@@ -25,11 +25,13 @@ GITHUB_OAUTH_MESSAGES={
 # GitHub 사용자 인증 실패 - reason 은 exchange_failed|list_failed|not_configured
 class Github_Oauth_Error(Exception):
 
+    # 이유 코드로 고정 한국어 문구를 만든다
     def __init__(self, reason:str):
         super().__init__(GITHUB_OAUTH_MESSAGES.get(reason, GITHUB_OAUTH_MESSAGES["exchange_failed"]))
         self.reason=reason
 
 
+# GitHub 사용자 인증(authorize 주소·코드 교환·설치 목록·토큰 폐기) 묶음
 class Github_Oauth:
 
     # 설정이 갖춰졌는지 확인 - 아니면 not_configured
@@ -54,12 +56,16 @@ class Github_Oauth:
         body={"client_id": settings.github_app_client_id, "client_secret": settings.github_app_client_secret, "code": code}
         if settings.github_app_oauth_redirect_uri:
             body["redirect_uri"]=settings.github_app_oauth_redirect_uri
+        failed=False
         try:
             async with httpx.AsyncClient(transport=transport, timeout=GITHUB_OAUTH_TIMEOUT_SECONDS) as client:
                 response=await client.post(GITHUB_TOKEN_URL, data=body, headers={"Accept": "application/json"})
             data=response.json()
         except Exception:
-            raise Github_Oauth_Error("exchange_failed") from None
+            failed=True
+        # except 밖에서 올린다 - __context__ 에 httpx 오류(요청 본문의 secret·code)가 남지 않게
+        if failed:
+            raise Github_Oauth_Error("exchange_failed")
 
         if not isinstance(data, dict) or data.get("error") or response.status_code >= 400:
             raise Github_Oauth_Error("exchange_failed")
@@ -73,6 +79,7 @@ class Github_Oauth:
     async def github_oauth_installation_ids(token:str, transport:httpx.AsyncBaseTransport | None=None) -> set[int]:
         ids:set[int]=set()
         seen=0
+        failed=False
         try:
             async with httpx.AsyncClient(transport=transport, timeout=GITHUB_OAUTH_TIMEOUT_SECONDS) as client:
                 for page in range(1, GITHUB_INSTALLATIONS_MAX_PAGES + 1):
@@ -94,7 +101,10 @@ class Github_Oauth:
                     if len(items) < GITHUB_INSTALLATIONS_PER_PAGE or seen >= total:
                         break
         except Exception:
-            raise Github_Oauth_Error("list_failed") from None
+            failed=True
+        # except 밖에서 올린다 - __context__ 에 httpx 오류(Bearer 토큰이 든 요청)가 남지 않게
+        if failed:
+            raise Github_Oauth_Error("list_failed")
         return ids
 
     # 사용자 토큰 폐기 - Basic 인증, 본문 access_token (G5). 실패해도 예외를 내지 않는다

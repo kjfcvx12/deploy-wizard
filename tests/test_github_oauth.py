@@ -60,6 +60,10 @@ def test_github_oauth_authorize_url(configured, monkeypatch):
     query=parse_qs(urlparse(Github_Oauth.github_oauth_authorize_url("s")).query)
     assert query["redirect_uri"] == [REDIRECT]
 
+    monkeypatch.setattr(settings, "github_app_oauth_redirect_uri", "")
+    query=parse_qs(urlparse(Github_Oauth.github_oauth_authorize_url("s")).query)
+    assert "redirect_uri" not in query
+
     monkeypatch.setattr(settings, "github_app_client_secret", None)
     with pytest.raises(Github_Oauth_Error) as exc:
         Github_Oauth.github_oauth_authorize_url("s")
@@ -86,6 +90,11 @@ async def test_github_oauth_exchange_code_ok(configured, monkeypatch):
     await Github_Oauth.github_oauth_exchange_code(CODE, transport=transport)
     assert form_of(requests[0])["redirect_uri"] == REDIRECT
 
+    monkeypatch.setattr(settings, "github_app_oauth_redirect_uri", "")
+    transport, requests=make_transport(lambda r: httpx.Response(200, json={"access_token": TOKEN}))
+    await Github_Oauth.github_oauth_exchange_code(CODE, transport=transport)
+    assert "redirect_uri" not in form_of(requests[0])
+
 
 def exchange_failure_cases():
     def connect_error(request):
@@ -109,6 +118,7 @@ async def test_github_oauth_exchange_code_errors(configured, monkeypatch):
         with pytest.raises(Github_Oauth_Error) as exc:
             await Github_Oauth.github_oauth_exchange_code(CODE, transport=transport)
         assert exc.value.reason == "exchange_failed"
+        assert exc.value.__context__ is None and exc.value.__cause__ is None
 
     monkeypatch.setattr(settings, "github_app_client_id", None)
     transport, requests=make_transport(lambda r: httpx.Response(200, json={"access_token": TOKEN}))
@@ -148,6 +158,27 @@ async def test_github_oauth_installation_ids_paginates(configured):
 
 
 @pytest.mark.asyncio
+async def test_github_oauth_installation_ids_stops_at_total_count(configured):
+    transport, requests=make_transport(lambda r: httpx.Response(200, json={"total_count": 100, "installations": [{"id": i} for i in range(1, 101)]}))
+    ids=await Github_Oauth.github_oauth_installation_ids(TOKEN, transport=transport)
+    assert ids == set(range(1, 101))
+    assert len(requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_github_oauth_installation_ids_caps_at_ten_pages(configured):
+    def handler(request):
+        page=int(request.url.params["page"])
+        return httpx.Response(200, json={"total_count": 100000, "installations": [{"id": page*1000+i} for i in range(100)]})
+
+    transport, requests=make_transport(handler)
+    ids=await Github_Oauth.github_oauth_installation_ids(TOKEN, transport=transport)
+    assert len(requests) == 10
+    assert [r.url.params["page"] for r in requests] == [str(n) for n in range(1, 11)]
+    assert len(ids) == 1000
+
+
+@pytest.mark.asyncio
 async def test_github_oauth_installation_ids_fail(configured):
     handlers=[
         lambda r: httpx.Response(401, json={"message": "Bad credentials"}),
@@ -160,6 +191,7 @@ async def test_github_oauth_installation_ids_fail(configured):
         with pytest.raises(Github_Oauth_Error) as exc:
             await Github_Oauth.github_oauth_installation_ids(TOKEN, transport=transport)
         assert exc.value.reason == "list_failed"
+        assert exc.value.__context__ is None and exc.value.__cause__ is None
 
 
 @pytest.mark.asyncio
