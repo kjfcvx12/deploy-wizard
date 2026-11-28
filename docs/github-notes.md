@@ -28,6 +28,7 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 |------|------|------|
 | `POST https://github.com/login/oauth/access_token` | `client_id`(필수) `client_secret` `code` `redirect_uri` | 기본은 form 인코딩, `Accept` 헤더로 JSON 선택: `access_token` `scope` `token_type`. 만료형 토큰이면 `refresh_token` `expires_in` `refresh_token_expires_in`도 |
 | `GET https://api.github.com/user/installations` | `per_page`(최대 100, 기본 30) `page`(기본 1), 사용자 토큰 | `{total_count, installations:[{id, account, repository_selection(all\|selected), permissions...}]}` |
+| `GET https://github.com/login/oauth/authorize` | `client_id`(필수) `redirect_uri` `state` (G10) | 돌아올 때 쿼리 `code` `state` |
 | `DELETE https://api.github.com/applications/{client_id}/token` | Basic 인증(`client_id`:`client_secret`), 본문 `access_token`, Bearer 헤더 보내지 않음 | 204, 422 |
 | 설치 주소 `https://github.com/apps/<앱 이름>/installations/new?state=<값>` | `state` | — (U6) |
 
@@ -59,6 +60,9 @@ GitHub 호출은 **여기 "확인됨"에 적힌 것만** 코드에 쓴다 (`docs
 | G9a | Client secret 만드는 화면 | 확인됨(경로) | 앱 설정(Developer settings > GitHub Apps > Edit)의 "Client secrets" 아래 **Generate a new client secret**, "Client ID" 옆에 값 표시 (REST 인증 문서·"Login with GitHub" 튜토리얼 안내) |
 | G9b | Client ID 형식 | **확인 안 됨** | 읽은 문서에 형식(`Iv…`)이 없다. App ID 와 Client ID 는 다르다는 경고만 있음 |
 | G9c | 사용자 토큰 접두사 | 확인됨 | U13: 사용자 액세스 토큰 `ghu_`, 갱신 토큰 `ghr_` |
+| G10a | authorize 주소와 인자 | 확인됨 | U9·U1 (2026-11-28 다시 읽음): `GET https://github.com/login/oauth/authorize`. `client_id` "Required"(U1 "The client ID for your GitHub App."), `redirect_uri` "Strongly recommended"("The URL in your application where users will be sent after authorization", 생략하면 첫 Callback URL, U1 "must match" 등록된 Callback URL), `state` "Strongly recommended"(U9 "An unguessable random string. It is used to protect against cross-site request forgery attacks.", U1 "the value should contain a random string to protect against forgery attacks"). 그 밖에 `login`·`allow_signup`·`scope`·`prompt`·`code_challenge(_method)` 가 있으나 우리는 `client_id`·`state`(+설정에 있으면 `redirect_uri`)만 쓴다 |
+| G10b | 돌아올 때 쿼리에 `code`·`state` | 확인됨 | U9 "a temporary `code` in a code parameter as well as the state you provided in the previous step in a `state` parameter." U1 "provide a `code` query parameter", 보낸 `state` 는 그대로 돌려준다. U9 "If the states don't match, then a third party created the request, and you should abort the process." |
+| G10c | 사용자가 승인을 거절했을 때 돌아오는 쿼리 | **확인 안 됨** | 웹 애플리케이션 흐름 설명(U9·U1)에 거절 때의 `error` 등 쿼리가 없다. (`access_denied` 는 device flow 에만 적혀 있다.) 코드는 `code` 없음을 `github_unverified` 로 닫는다(P4 에서 실제 거절 쿼리를 본다) |
 
 ## 설계에 영향을 주는 것 (Task 1 결과)
 
