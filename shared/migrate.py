@@ -388,8 +388,7 @@ def migrate_connection_owner_mismatch(conn) -> dict[str, int]:
     return result
 
 
-# 서버 AWS 계정 사용 허락 - users.server_aws_allowed 를 allowed 로. 바뀌는 사용자면 True (dry_run 이면 쓰지 않고 알리기만, 이미 같은 값이면 False)
-# 열이 아직 없거나 사용자가 없으면 ValueError (한국어, 값 없음)
+# 서버 AWS 계정 사용 허락 - users.server_aws_allowed 를 allowed 로, 바뀌면 True (dry_run 이면 쓰지 않음, 같은 값이면 False, 열·사용자가 없으면 한국어 ValueError)
 def migrate_server_aws_set(conn, u_id:int, allowed:bool, dry_run:bool=True) -> bool:
     if not migrate_present(conn, [("users", "server_aws_allowed")]):
         raise ValueError("users.server_aws_allowed 열이 아직 없습니다. 서버를 끄고 python scripts/migrate_login.py encrypt --yes 를 먼저 실행하세요")
@@ -405,8 +404,7 @@ def migrate_server_aws_set(conn, u_id:int, allowed:bool, dry_run:bool=True) -> b
     return changes
 
 
-# 보안 관문 점검 (보고만) - github_unverified: 확인 표시(claim_verified_at)가 없는 GitHub 설치 / deploys_server: 서버 계정을 쓰는 배포(aws_binding server, 또는 묶음 NULL 에 계정 없음) / deploys_unlinked: 연결이 끊긴 배포(aws_binding account 인데 계정 없음)
-# 지워진(deleted) 배포는 세지 않는다. 열이 아직 없는 옛 DB 도 읽는다 (확인 표시 열이 없으면 모든 설치가 확인 안 됨, 묶음 열이 없으면 계정 없는 배포가 서버 계정 배포, 끊긴 배포는 0)
+# 보안 관문 점검 (보고만) - github_unverified: 확인 표시 없는 GitHub 설치 / deploys_server: 서버 계정 배포(묶음 server, 또는 NULL 에 계정 없음) / deploys_unlinked: 연결 끊긴 배포(묶음 account 인데 계정 없음), 지워진 배포와 열이 없는 옛 DB 는 위 판정대로 읽는다
 def migrate_gate_counts(conn) -> dict[str, int]:
     result={"github_unverified": 0, "deploys_server": 0, "deploys_unlinked": 0}
     tables=set(inspect(conn).get_table_names())
