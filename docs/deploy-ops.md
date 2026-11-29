@@ -1,0 +1,76 @@
+# 운영 배포 (서버를 실제로 띄울 때)
+
+개발 중에는 이 PC가 서버다. 다른 사람이 쓰게 하려면 서버를 AWS 위에 올린다. 이 문서는 **권장 구성**과 **열기 전 체크리스트**다.
+구성은 아직 실제로 해 보지 않았다 (✅ 코드로 확인됨 / 🟨 권장·미검증으로 표시).
+
+## 왜 EC2 한 대인가
+
+- ✅ 배포 파이프라인이 **서버에서** `git clone` → `docker build --platform linux/amd64` → ECR push 를 한다 (`features/deploys/pipeline.py`). Docker 데몬이 필요해서 Lambda·일반 Fargate 는 맞지 않는다.
+- ✅ 파이프라인·인시던트·알림 작업이 **프로세스 안**에서 돈다 (`Deploy_Pipeline.tasks`, `INCIDENT_TASKS`, `NOTIFICATION_TASKS`). 인스턴스 여러 대·프로세스 여러 개로 늘리면 작업이 갈린다. **한 대, 한 프로세스**가 전제다.
+- 🟨 x86(amd64) Linux 면 빌드가 에뮬레이션 없이 빠르다.
+
+## 구성
+
+| 요소 | 권장 | 상태 |
+|---|---|---|
+| 서버 | EC2 1대 (x86, t3.medium 이상), Docker·git 설치. API 는 `uvicorn main:app --port 8081 --proxy-headers` 로 `systemd` 에 등록 | 🟨 |
+| 서버의 AWS 자격 | **인스턴스 프로파일(IAM 역할)**. `.env` 의 `AWS_PROFILE` 을 비우면 boto3 기본 자격 탐색이 역할을 쓴다 (`shared/aws_session.py`). `aws login`·액세스 키 없음 → 12시간 만료 없음 | ✅ 코드 / 🟨 실제 |
+| 화면 | `npm run build` → `dist/`. 있으면 FastAPI 가 같은 주소로 서빙 (`main.py`). 같은 출처라 CORS 설정이 필요 없다 | ✅ |
+| 주소·HTTPS | 도메인 + Caddy(자동 인증서) 또는 ALB+ACM. 8081 은 보안 그룹에서 외부에 열지 않고 80/443 만 연다 | 🟨 |
+| DB | 처음은 SQLite(`DB_URL`, EBS) + 정기 백업, 이후 MySQL(`mysql+asyncmy://…`) | ✅ 지원 / 🟨 MySQL 실제 |
+| 비밀값 | SSM Parameter Store(또는 Secrets Manager)에 보관하고 시작 시 `.env` 로 내린다 (아래 표) | 🟨 |
+| 앱(모바일) | EAS **production** 프로파일 빌드, `EXPO_PUBLIC_API_BASE_URL=https://<도메인>`, FCM V1 서비스 계정 키를 EAS 에 등록 | 🟨 |
+
+### 서버 역할(인스턴스 프로파일)에 줄 권한
+
+사용자 계정의 ECS·ECR·IAM 작업은 모두 **사용자가 만든 역할을 assume 한 세션**으로 한다. 그래서 서버 계정 쪽 권한은 작게 둔다.
+
+| 권한 | 용도 |
+|---|---|
+| `sts:GetCallerIdentity` | 등록 시작 때 서버 계정 ID 를 알려 줌 (`services_aws_account_create`) |
+| `sts:AssumeRole` — 대상 `arn:aws:iam::*:role/DeployWizard*` | 사용자 계정 역할 위임 (ExternalId 필수) |
+| 소유자 본인 개발 배포(`users.server_aws_allowed`)용 ECS·ECR·IAM 권한 | **소유자 한 명용이다.** 쓰지 않으면 주지 않는다. 쓰면 별도 역할로 분리하고 `docs/aws-notes.md` 의 호출 목록과 맞춘다 |
+
+## 필요한 `.env` 값 (운영)
+
+| 키 | 값 / 메모 |
+|---|---|
+| `AUTH_ENABLED` | `true` |
+| `AUTH_COOKIE_SECURE` | **`true`** (기본 `false`. HTTPS 에서만 쿠키가 가도록. `features/auth/router.py`) |
+| `AUTH_ALLOWED_EMAILS` | 허용할 이메일. D7 구현 전에는 소유자 한 명만 |
+| `AWS_PROFILE` | **비운다** (인스턴스 프로파일 사용) |
+| `AWS_REGION`, `ECS_EXECUTION_ROLE_ARN`, `ECS_INFRASTRUCTURE_ROLE_ARN` | 서버 계정의 값 (소유자 개발 배포를 쓸 때만 의미가 있다) |
+| `CORS_ORIGINS` | 화면을 같은 주소로 서빙하면 비워도 된다 |
+| `GOOGLE_CLIENT_ID_WEB/ANDROID` | 그대로. 단 콘솔의 승인된 JavaScript 원본에 `https://<도메인>` 추가 |
+| `GITHUB_APP_*` | 그대로. 앱 설정의 Redirect URI·Setup URL 을 `https://<도메인>/api/accounts/github/oauth-callback`·`…/callback` 으로 변경. `.pem` 은 `GITHUB_APP_PRIVATE_KEY_PATH` |
+| `APP_LINK_BASE` | 알림이 여는 앱 링크 (앱 스킴) |
+| `MAIL_*` | 메일 알림을 쓸 때 |
+
+### 비밀값 보관
+
+| 값 | 잃으면 | 보관 |
+|---|---|---|
+| `SECRET_KEY` | **DB 의 암호화 값(ExternalId, 토큰 등)을 못 읽는다** | SSM + 서버 밖 사본 1벌 (DB 백업과 따로) |
+| `BLIND_INDEX_KEY` | 이메일·푸시 토큰 검색이 깨진다 | 위와 같음 |
+| `AUTH_JWT_KEY` | 로그인 토큰이 모두 무효 (다시 로그인하면 됨) | SSM |
+| GitHub `.pem`, client secret | 앱에서 새로 발급 | SSM / 비밀번호 관리자 |
+
+키를 바꿔야 할 때는 `scripts/migrate_login.py rotate-keys` (README "로그인 이전" 참고).
+
+## 열기 전 필수 (체크리스트)
+
+- [ ] **D7(쿠키 nonce) 구현.** 끝나기 전에는 허용 목록에 다른 사용자를 넣지 않는다
+- [ ] `AUTH_COOKIE_SECURE=true` 와 HTTPS 확인 (HTTP 로 들어오면 로그인 쿠키가 가지 않는다)
+- [ ] `AWS_PROFILE` 비움 + 인스턴스 프로파일 연결 + `python scripts/check_aws.py` 로 자격 확인
+- [ ] 사용자 등록 흐름 실제 확인: AWS 계정 등록 → 화면의 CloudFormation 링크 → ARN 붙여넣기 → `verified`
+- [ ] GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
+- [ ] **남의 레포를 서버에서 빌드한다.** 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근, 가능하면 빌드를 별도 인스턴스로 분리 (🟨 설계 미정)
+- [ ] 백업: `data/wizard.db` 정기 스냅샷 + `migrate_login.py backup`, 키 사본 서버 밖 보관
+- [ ] 비용 안전장치: AWS Budgets 알림, `scripts/session_end.py` 운영 방식 정리
+- [ ] FCM V1 키를 EAS 에 등록, 앱 production 빌드
+
+## 알아 둘 것
+
+- 서버 AWS 자격이 끊기면 등록·assume 이 **사용자 전체에게** 실패한다. 그래서 `AWS 계정 등록`은 이때 503 과 사용자용 문장("서버의 AWS 연결이 잠시 끊겨…")을 돌려준다 (`MESSAGE_SERVER_AWS_UNAVAILABLE`). 운영자는 서버 로그와 `check_aws.py` 로 본다.
+- 개발 PC 의 `aws login` 은 최대 12시간이다 (`docs/aws-notes.md`). 운영에서는 쓰지 않는다.
+- 사용자 AWS 계정에는 아무것도 상시 두지 않는다: 사용자가 만든 CloudFormation 스택(역할)만 남고, 배포 리소스는 `managed-by: deploy-wizard` 태그로 구분한다 (하드 룰 8).
