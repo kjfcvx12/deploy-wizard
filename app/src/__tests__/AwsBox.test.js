@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { accountApi } from '../api'
 import { confirmAction } from '../confirm'
 import { DELETE_TEXT } from '../accounts/constants'
@@ -77,14 +77,32 @@ const btn = (name) => screen.getByRole('button', { name })
 const treeText = () => JSON.stringify(screen.toJSON())
 
 describe('AWS 상자 - 연결 전', () => {
-  test('연결 안 됨 배지와 안내, 채운 계정 추가만 보인다', async () => {
+  test('연결 안 됨 배지와 채운 계정 추가만 보이고, 안내는 도움말(?) 안에 있다', async () => {
     await show(blockOf(null))
     expect(screen.getByText('AWS 계정')).toBeTruthy()
     expect(screen.getByText('연결 안 됨')).toBeTruthy()
-    expect(screen.getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    expect(screen.queryByText(/아직 AWS 연결 전입니다/)).toBeNull()
     expect(btn('운영 계정 AWS 계정 추가')).toBeEnabled()
     expect(screen.queryByText('연결 확인')).toBeNull()
     expect(screen.queryByText('연결 해제')).toBeNull()
+  })
+
+  test('도움말(?)을 누르면 연결 전 안내가 팝업에 보이고 닫기·뒤로 가기로 닫힌다', async () => {
+    await show(blockOf(null))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))
+    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    await fireEvent.press(btn('도움말 닫기: 운영 계정 AWS 연결'))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(accountApi.createConnectionAws).not.toHaveBeenCalled()
+  })
+
+  test('연결된 계정이 있으면 연결 전 도움말(?)은 없다', async () => {
+    await show(blockOf(aws()))
+    expect(screen.queryByRole('button', { name: '도움말: 운영 계정 AWS 연결' })).toBeNull()
   })
 
   test('계정 추가는 블록 경로로 연결을 시작하고 안내를 연 뒤 목록을 다시 받는다', async () => {
@@ -137,7 +155,7 @@ describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
   test('이름부터 묻고, 비었거나 공백이면 다음이 잠긴다', async () => {
     await open()
     expect(accountApi.createAws).not.toHaveBeenCalled()
-    expect(screen.getByText('AWS 계정 추가')).toBeTruthy()
+    expect(within(screen.getByTestId('form-modal')).getByText('AWS 계정 추가')).toBeTruthy()
     expect(btn('운영 계정 AWS 계정 추가 다음')).toBeDisabled()
     await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '   ')
     expect(btn('운영 계정 AWS 계정 추가 다음')).toBeDisabled()
@@ -158,16 +176,74 @@ describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
     await open()
     await fireEvent.press(btn('운영 계정 AWS 계정 추가 취소'))
     expect(screen.queryByPlaceholderText('예: 운영 계정')).toBeNull()
+    expect(screen.queryByTestId('form-modal')).toBeNull()
     expect(accountApi.createAws).not.toHaveBeenCalled()
   })
 
-  test('실패하면 서버 메시지를 보이고 버튼이 풀린다', async () => {
+  test('이름 입력은 화면 안이 아니라 팝업(Modal)이고, 열기 전에는 없고, 이름 칸은 자동으로 포커스된다', async () => {
+    await show(blockOf(aws()), { templateStatus: { 1: status() } })
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    const modal = screen.getByTestId('form-modal')
+    expect(within(modal).getByLabelText('운영 계정 새 AWS 계정 이름').props.autoFocus).toBe(true)
+    expect(within(modal).getByRole('button', { name: '운영 계정 AWS 계정 추가 다음' })).toBeTruthy()
+  })
+
+  test('닫기(오른쪽 위)와 뒤로 가기(onRequestClose)도 아무것도 보내지 않고 닫는다', async () => {
+    await open()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '쓰다 만 이름')
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가 닫기'))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(accountApi.createAws).not.toHaveBeenCalled()
+  })
+
+  test('키보드의 완료 키도 같은 규칙으로 한 번만 보낸다', async () => {
+    accountApi.createAws.mockResolvedValue({ ...SETUP, a_id: 9, label: '새 계정' })
+    await open()
+    await fireEvent(screen.getByPlaceholderText('예: 운영 계정'), 'submitEditing')
+    expect(accountApi.createAws).not.toHaveBeenCalled()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), ' 새 계정 ')
+    await fireEvent(screen.getByPlaceholderText('예: 운영 계정'), 'submitEditing')
+    expect(accountApi.createAws).toHaveBeenCalledTimes(1)
+    expect(accountApi.createAws).toHaveBeenCalledWith('새 계정')
+  })
+
+  test('요청이 가는 동안은 다음·취소·닫기·뒤로 가기가 막히고, 끝나면 팝업이 안내로 바뀐다', async () => {
+    let finish
+    accountApi.createAws.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await open()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '새 계정')
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가 다음'))
+    expect(btn('운영 계정 AWS 계정 추가 다음')).toBeDisabled()
+    expect(btn('운영 계정 AWS 계정 추가 취소')).toBeDisabled()
+    expect(btn('운영 계정 AWS 계정 추가 닫기')).toBeDisabled()
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.getByTestId('form-modal')).toBeTruthy()
+    await act(async () => { finish({ ...SETUP, a_id: 9, label: '새 계정' }) })
+    expect(await screen.findByText('역할 만들고 붙여넣기 — 새 계정')).toBeTruthy()
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+  })
+
+  test('실패하면 서버 메시지를 팝업 안에 보이고 팝업과 입력을 그대로 두며 버튼이 풀린다', async () => {
     accountApi.createAws.mockRejectedValue(new Error('같은 이름의 계정이 있습니다'))
     await open()
     await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '새 계정')
     await fireEvent.press(btn('운영 계정 AWS 계정 추가 다음'))
     expect(await screen.findByText('같은 이름의 계정이 있습니다')).toBeTruthy()
-    expect(btn('운영 계정 AWS 계정 추가')).toBeEnabled()
+    expect(screen.getAllByText('같은 이름의 계정이 있습니다')).toHaveLength(1)
+    expect(within(screen.getByTestId('form-modal')).getByText('같은 이름의 계정이 있습니다')).toBeTruthy()
+    expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('새 계정')
+    expect(btn('운영 계정 AWS 계정 추가 다음')).toBeEnabled()
+    expect(btn('운영 계정 AWS 계정 추가 닫기')).toBeEnabled()
+    // 닫았다 다시 열면 지난 메시지와 입력이 비워진다
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가 취소'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    expect(screen.queryByText('같은 이름의 계정이 있습니다')).toBeNull()
+    expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
   })
 })
 

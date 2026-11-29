@@ -42,6 +42,14 @@ from features.auth import models as auth_models  # noqa: E402,F401
 from features.envvars import models as envvar_models  # noqa: E402,F401
 
 
+# 시험이 실제 DB(data/wizard.db)를 건드리지 못하게 - 시작할 때 설정이 시험용 파일을 가리키는지 확인하고 아니면 바로 멈춘다 (2026-11-29 실제 DB가 시험 데이터로 바뀐 일이 있었다. 원인은 못 찾았다)
+def pytest_sessionstart(session):
+    from shared.settings import settings
+
+    if f"test-{os.getpid()}.db" not in settings.db_url:
+        pytest.exit(f"시험이 시험용 DB 를 쓰고 있지 않습니다 (실제 DB 보호를 위해 멈춥니다): {settings.db_url.split('?', 1)[0]}", returncode=3)
+
+
 # 시험이 끝나면 이 프로세스의 DB 파일을 지운다 - 연결을 닫고 지우며, 못 지우면 남겨 둬도 다음 실행에 영향이 없다
 def pytest_sessionfinish(session, exitstatus):
     try:

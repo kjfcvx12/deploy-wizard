@@ -47,7 +47,7 @@ src/constants.js  상태·환경변수·분석 라벨 (웹 constants.js 와 같�
 src/envGroups.js  환경변수 행 묶음 규칙
 src/theme.js      색 토큰, 간격, useColors()
 src/components/   화면 조각 (StatusBadge, AdvicePanel, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, ui)
-src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
+src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, FormModal, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
 src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
 src/confirm.js    확인 창 (앱은 Alert, 웹은 브라우저 confirm)

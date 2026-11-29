@@ -1,12 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 
 import AccountBox from './AccountBox.jsx'
+import FormModal from './FormModal.jsx'
+import HelpButton from './HelpButton.jsx'
 import { accountsApi } from './api.js'
 import AwsStackGuide from './AwsStackGuide.jsx'
 import AwsStackUpdateGuide from './AwsStackUpdateGuide.jsx'
 import { ACCOUNTS_CHANNEL, openGuideWindow } from './guideWindow.js'
 import { AWS_STATUS_LABEL } from './constants.js'
-import { githubCallbackResult, githubInstallTarget } from './logic.js'
+import { addModalView, canSubmitAddModal, githubCallbackResult, githubInstallTarget } from './logic.js'
+import { openModal } from './modal.js'
 import { readPickedBlock, writePickedBlock } from './pickedBlock.js'
 
 const GITHUB_STATUS_LABEL = { active: '연결됨', suspended: '일시 중지', revoked: '끊김' }
@@ -167,7 +170,7 @@ export default function AccountsPage() {
     setAddTarget(null)
     setLabel('')
     setError('')
-    addDialog.current?.showModal()
+    openModal(addDialog.current)
   }
 
   // 이름 창의 [추가]/[다음] - 빈 블록을 만든다. AWS와 GitHub는 블록 안에서 하나씩 연결한다
@@ -175,8 +178,8 @@ export default function AccountsPage() {
   const addConnection = (e) => {
     e.preventDefault()
     if (addTarget) {
-      addDialog.current?.close()
-      connectAws(addTarget, () => accountsApi.createAws(label.trim()))
+      // 창은 서버가 계정을 만든 뒤에 닫는다 - 실패하면 창 안에 메시지를 보이고 그대로 둔다
+      connectAws(addTarget, () => accountsApi.createAws(label.trim()), () => addDialog.current?.close())
       return
     }
     run(async () => {
@@ -194,17 +197,18 @@ export default function AccountsPage() {
     setAddTarget(block.c_id)
     setLabel('')
     setError('')
-    addDialog.current?.showModal()
+    openModal(addDialog.current)
   }
 
   // AWS 연결 시작 - 안내 창은 클릭 처리 안에서 바로 열어야 팝업 차단에 안 걸린다. 값은 서버 응답을 받은 뒤 보낸다
-  const connectAws = async (c_id, create) => {
+  const connectAws = async (c_id, create, onCreated) => {
     const guide = openGuideWindow('aws')
     setBusy(true)
     setError('')
     setNotice('')
     try {
       const created = await create()
+      onCreated?.()
       // 다른 계정을 넘겨 보던 중이었어도 방금 만든 계정이 보이게 한다
       setView((prev) => ({ ...prev, [`${c_id}:aws`]: created.a_id }))
 
@@ -393,6 +397,9 @@ export default function AccountsPage() {
   // 지금 보이는 블록 - 넘겨 본 것이 있으면 그것, 없으면 [선택]한 블록, 그것도 없으면 첫 번째
   const blockIndex = Math.max(0, (connections || []).findIndex((item) => item.c_id === (shownBlock ?? pickedBlock)))
 
+  // 이름 창의 글 - 블록 추가인지 AWS [계정 추가]인지에 따라 다르다
+  const addView = addModalView(addTarget, (connections || []).find((item) => item.c_id === addTarget)?.label)
+
   // RoleArn 붙여넣기 단계 - 직접 하기의 마지막 단계(안내가 있으면 7번)이자, 이어서 하기의 유일한 단계
   const roleStep = setup && (
     <div className="guide-step">
@@ -412,14 +419,13 @@ export default function AccountsPage() {
       {notice && <div className="notice ok" style={{ marginBottom: 16 }}>{notice}</div>}
 
       <div className="row spread" style={{ marginBottom: 12 }}>
-        <h1 className="page-title">계정</h1>
+        <div className="row">
+          <h1 className="page-title">계정</h1>
+          <HelpButton topicKey="page" empty={connections?.length === 0} />
+        </div>
         {connections?.length === 0 && <button className="primary" onClick={openAddDialog} disabled={busy}>＋ 블록 추가</button>}
       </div>
 
-      <p className="muted" style={{ marginTop: 0 }}>
-        블록 하나에 AWS 계정 하나와 GitHub 하나를 묶어 연결합니다. 한 번 연결해 두면 그 블록으로 몇 개든 배포할 수 있어 보통 블록 하나면 충분합니다. 다른 AWS 계정에도 배포할 때만 블록을 추가하세요.
-        {connections && connections.length === 0 && ' 아직 블록이 없습니다 — 위 [＋ 블록 추가]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다.'}
-      </p>
 
       {connections?.slice(blockIndex, blockIndex + 1).map((block) => {
         // 블록이 하나뿐이면 고를 것도 없이 그 블록이 쓰인다 (AccountPicker 와 같은 규칙)
@@ -448,6 +454,7 @@ export default function AccountsPage() {
             <div className="account-boxes">
               <AccountBox
                 title="AWS 계정"
+                help={!block.aws ? <HelpButton topicKey="awsNone" /> : null}
                 badge={awsPicked
                   ? { text: AWS_STATUS_LABEL[account.status] || account.status, tone: account.status === 'verified' ? 'ok' : account.status === 'invalid' ? 'err' : '' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -467,12 +474,12 @@ export default function AccountsPage() {
                   <>
                     <div className="deploy-name">{account.label}</div>
                     <div className="deploy-meta">
-                      {account.aws_account_id ? `계정 ${account.aws_account_id}` : '역할 미등록 — 스택을 만들고 RoleArn을 넣으면 연결됩니다'}
+                      {account.aws_account_id ? `계정 ${account.aws_account_id}` : '역할 미등록'}
                       {account.role_arn && ` · ${account.role_arn.split('/').pop()}`}
+                      {!account.aws_account_id && <HelpButton topicKey="awsNoRole" />}
                     </div>
                   </>
                 )}
-                {!block.aws && <div className="deploy-meta">이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.</div>}
                 {state && !state.update_needed && (
                   <div className="deploy-meta">
                     템플릿 최신 (버전 {state.current_version})
@@ -498,6 +505,7 @@ export default function AccountsPage() {
 
               <AccountBox
                 title="GitHub 계정"
+                help={!block.github ? <HelpButton topicKey="githubNone" /> : null}
                 badge={githubPicked
                   ? { text: GITHUB_STATUS_LABEL[github.status] || github.status, tone: github.status === 'active' ? 'ok' : 'err' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -520,7 +528,6 @@ export default function AccountsPage() {
                     </div>
                   </>
                 )}
-                {!block.github && <div className="deploy-meta">이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.</div>}
               </AccountBox>
             </div>
 
@@ -529,7 +536,7 @@ export default function AccountsPage() {
               <div className="account-choose">
                 <span className="muted small">{blockIndex + 1} / {connections.length}</span>
                 <button className={blockPicked ? '' : 'primary'} onClick={() => pickBlock(block.c_id)} disabled={busy || blockPicked}>{blockPicked ? '선택됨' : '선택'}</button>
-                <span className="muted small">선택한 블록이 새 배포에서 미리 골라집니다.</span>
+                <HelpButton topicKey="blockPick" />
               </div>
               <button className="account-arrow" onClick={() => moveBlock(blockIndex, 1)} disabled={busy || connections.length < 2} aria-label="다음 블록">›</button>
             </div>
@@ -537,22 +544,15 @@ export default function AccountsPage() {
         )
       })}
 
-      <dialog ref={addDialog}>
-        <form onSubmit={addConnection}>
-          <h2 style={{ marginTop: 0 }}>{addTarget ? 'AWS 계정 추가' : '연결 블록 추가'}</h2>
-          <p className="muted small">
-            {addTarget
-              ? '새로 연결할 AWS 계정을 구분할 이름을 정하세요. [다음]을 누르면 안내 창이 뜹니다. 연결을 마친 뒤 상자에서 화살표로 찾아 [선택]하면 이 블록에 이어집니다.'
-              : '이 블록을 구분할 이름을 정하세요 (서비스 이름이 아닙니다). 블록이 만들어지면 그 안에서 AWS와 GitHub를 하나씩 연결합니다.'}
-          </p>
-          <input className="grow" placeholder="예: 운영 계정" value={label} onChange={(e) => setLabel(e.target.value)} required autoFocus />
-          {error && <div className="notice err">{error}</div>}
-          <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
-            <button type="button" onClick={() => addDialog.current?.close()}>취소</button>
-            <button className="primary" type="submit" disabled={busy || !label.trim()}>{addTarget ? '다음' : '추가'}</button>
-          </div>
-        </form>
-      </dialog>
+      <FormModal dialogRef={addDialog} title={addView.title} closeLabel={addView.closeLabel} busy={busy} onSubmit={addConnection} onClose={() => setError('')}>
+        <p className="muted small">{addView.description}</p>
+        <input className="grow" placeholder="예: 운영 계정" value={label} onChange={(e) => setLabel(e.target.value)} required data-autofocus aria-label="이름" />
+        {error && <div className="notice err" role="alert">{error}</div>}
+        <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
+          <button type="button" onClick={() => addDialog.current?.close()} disabled={busy}>취소</button>
+          <button className="primary" type="submit" disabled={!canSubmitAddModal(label, busy)}>{addView.submitText}</button>
+        </div>
+      </FormModal>
 
       <dialog ref={newDialog} className={setup && !setup.resume ? 'wide' : ''} onClose={() => setNewOpen(false)}>
         {setup && (

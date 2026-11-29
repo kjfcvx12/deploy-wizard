@@ -1,11 +1,14 @@
 // 연결 블록 안의 상자 하나 (GitHub 또는 AWS 계정)
-// 위: 왼쪽 이름 · 오른쪽 상태 / 가운데: 화살표로 연결해 둔 계정을 넘겨 보고, 그 밑 `n / 전체` 아래의 [선택]으로 이 블록에 잇는다 / 아래: 왼쪽 [계정 추가] · 가운데 [연결 확인] · 오른쪽 [연결 해제]
-export default function AccountBox({ title, badge, count, index, onMove, picked, onPick, busy, left, center, right, children }) {
+// 위: 왼쪽 이름 · 오른쪽 [?]도움말(help, 있을 때만)과 상태 / 가운데: 화살표로 연결해 둔 계정을 넘겨 보고, 그 밑 `n / 전체` 아래의 [선택]으로 이 블록에 잇는다 / 아래: 왼쪽 [계정 추가] · 가운데 [연결 확인] · 오른쪽 [연결 해제]
+export default function AccountBox({ title, help, badge, count, index, onMove, picked, onPick, busy, left, center, right, children }) {
   return (
     <div className="account-box">
       <div className="row spread">
         <div className="deploy-name">{title}</div>
-        <span className={`badge ${badge.tone}`}>{badge.text}</span>
+        <div className="row">
+          {help}
+          <span className={`badge ${badge.tone}`}>{badge.text}</span>
+        </div>
       </div>
 
       <div className="account-pick">
