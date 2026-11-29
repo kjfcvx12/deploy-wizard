@@ -78,8 +78,13 @@ describe('decideConnectPoll', () => {
     expect(decideConnectPoll({ error: Object.assign(new Error('x'), { status: 400 }), elapsedMs: CONNECT_POLL_TIMEOUT_MS }).action).toBe('stop')
   })
 
-  test('invalid 행은 last_error 와 함께 멈춘다', () => {
-    expect(decideConnectPoll({ account: { status: 'invalid', last_error: '역할 거절' } })).toEqual({ action: 'stop', message: '역할 거절' })
+  test('200 으로 온 invalid 행은 예전 행일 뿐이라 계속 기다린다 (확정 실패는 400)', () => {
+    expect(decideConnectPoll({ account: { status: 'invalid', last_error: '역할 거절' } })).toEqual({ action: 'continue', message: CONNECT_WAITING_TEXT })
+    expect(decideConnectPoll({ account: { status: 'invalid' }, elapsedMs: CONNECT_POLL_TIMEOUT_MS }).action).toBe('timeout')
+  })
+
+  test('시간 초과 안내에 이미 있던 스택의 업데이트 길이 들어 있다', () => {
+    expect(CONNECT_TIMEOUT_TEXT).toMatch(/직접 하기.*ExternalId/)
   })
 
   test('상수: 5초, 5분', () => {

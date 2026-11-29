@@ -4,7 +4,7 @@ import { isHttps } from './constants'
 export const CONNECT_POLL_INTERVAL_MS = 5000
 export const CONNECT_POLL_TIMEOUT_MS = 5 * 60 * 1000
 export const CONNECT_WAITING_TEXT = '스택이 만들어지길 기다리는 중…'
-export const CONNECT_TIMEOUT_TEXT = '5분이 지나도 연결을 확인하지 못했습니다. AWS 콘솔에서 스택 상태가 CREATE_COMPLETE 인지, 입력한 계정 번호가 맞는지 확인한 뒤 [연결 확인]을 다시 눌러 주세요'
+export const CONNECT_TIMEOUT_TEXT = '5분이 지나도 연결을 확인하지 못했습니다. AWS 콘솔에서 스택 상태가 CREATE_COMPLETE 인지, 입력한 계정 번호가 맞는지 확인한 뒤 [연결 확인]을 다시 눌러 주세요. 이미 있던 스택이면 "직접 하기"의 업데이트 안내로 ExternalId 를 바꾸세요'
 
 // 입력한 AWS 계정 번호에서 공백·하이픈만 걷어 낸다 (콘솔 오른쪽 위에 "1234-5678-9012" 로 보인다). 다른 글자는 그대로 둬서 검증에서 걸리게 한다
 export function normalizeAccountNumber(raw) {
@@ -38,9 +38,8 @@ export function decideConnectPoll({ account = null, error = null, elapsedMs = 0 
     else step = { action: 'stop', message: error.message || '연결을 확인하지 못했습니다' }
   } else if (account && account.status === 'verified') {
     return { action: 'done', message: '' }
-  } else if (account && account.status === 'invalid') {
-    return { action: 'stop', message: account.last_error || '연결을 확인하지 못했습니다' }
   } else {
+    // 200 으로 온 invalid 는 확인 요청이 남긴 예전 행뿐이다 (확정 실패는 400) - 계속 기다린다
     step = { action: 'continue', message: CONNECT_WAITING_TEXT }
   }
 

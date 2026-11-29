@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   normalizeAccountNumber, isValidAccountNumber, accountNumberHint, safeHttpsUrl, decideConnectPoll, startConnectPolling,
-  CONNECT_POLL_INTERVAL_MS, CONNECT_POLL_TIMEOUT_MS, CONNECT_WAITING_TEXT, CONNECT_TIMEOUT_TEXT,
+  CONNECT_POLL_INTERVAL_MS, CONNECT_POLL_TIMEOUT_MS, CONNECT_REQUEST_TIMEOUT_MS, CONNECT_WAITING_TEXT, CONNECT_TIMEOUT_TEXT,
 } from '../../features/accounts/ui/logic.js'
 
 const failure = (status, message) => Object.assign(new Error(message), { status })
@@ -52,8 +52,9 @@ test('poll decision: 4xx stops with the server message, 503 and network errors k
   assert.equal(decideConnectPoll({ error: failure(0, '서버에 연결할 수 없습니다') }).action, 'continue')
 })
 
-test('poll decision: invalid row stops with last_error; timeout after 5 minutes only while still waiting', () => {
-  assert.deepEqual(decideConnectPoll({ account: { status: 'invalid', last_error: '거절됨' } }), { action: 'stop', message: '거절됨' })
+test('poll decision: an invalid row on a 200 is only the stale row, so keep waiting; timeout after 5 minutes only while still waiting', () => {
+  assert.deepEqual(decideConnectPoll({ account: { status: 'invalid', last_error: '거절됨' } }), { action: 'continue', message: CONNECT_WAITING_TEXT })
+  assert.equal(decideConnectPoll({ account: { status: 'invalid' }, elapsedMs: CONNECT_POLL_TIMEOUT_MS }).action, 'timeout')
   assert.equal(decideConnectPoll({ account: { status: 'pending' }, elapsedMs: CONNECT_POLL_TIMEOUT_MS - 1 }).action, 'continue')
   assert.deepEqual(decideConnectPoll({ account: { status: 'pending' }, elapsedMs: CONNECT_POLL_TIMEOUT_MS }), { action: 'timeout', message: CONNECT_TIMEOUT_TEXT })
   assert.equal(decideConnectPoll({ error: failure(503, 'x'), elapsedMs: CONNECT_POLL_TIMEOUT_MS }).action, 'timeout')
@@ -62,9 +63,11 @@ test('poll decision: invalid row stops with last_error; timeout after 5 minutes 
   assert.equal(decideConnectPoll({ error: failure(400, 'x'), elapsedMs: CONNECT_POLL_TIMEOUT_MS * 2 }).action, 'stop')
 })
 
-test('timeout constants are 5 s ticks up to 5 minutes', () => {
+test('timeout constants are 5 s ticks up to 5 minutes, one request gets 15 s', () => {
   assert.equal(CONNECT_POLL_INTERVAL_MS, 5000)
   assert.equal(CONNECT_POLL_TIMEOUT_MS, 300000)
+  assert.equal(CONNECT_REQUEST_TIMEOUT_MS, 15000)
+  assert.match(CONNECT_TIMEOUT_TEXT, /직접 하기.*ExternalId/)
 })
 
 // 가짜 시계 - 시간을 직접 흘려 보낸다
@@ -148,4 +151,39 @@ test('polling: a response that arrives after stop() is dropped (no callback, no 
   await new Promise((resolve) => setImmediate(resolve))
   assert.deepEqual(steps, [])
   assert.equal(clock.pending(), 0)
+})
+
+test('polling: a hung request times out after 15 s as a status-0 error and polling goes on', async () => {
+  const clock = fakeClock()
+  let calls = 0
+  const steps = []
+  startConnectPolling({ connect: () => { calls++; return new Promise(() => {}) }, onStep: (step) => steps.push(step), ...clock })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls, 1)
+  assert.deepEqual(steps, [])
+  await clock.advance(CONNECT_REQUEST_TIMEOUT_MS)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(steps.length, 1)
+  assert.equal(steps[0].action, 'continue')
+  assert.match(steps[0].message, /서버 응답이 늦습니다/)
+  // 다음 확인은 또 걸려 있으므로 기다리지 않는다 (가짜 시계는 그 요청의 제한 시간을 아직 흘리지 않았다)
+  clock.advance(CONNECT_POLL_INTERVAL_MS)
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(calls, 2)
+})
+
+test('polling: a request that finishes in time leaves no request timer behind', async () => {
+  const clock = fakeClock()
+  startConnectPolling({ connect: async () => ({ status: 'verified', a_id: 1 }), onStep: () => {}, ...clock })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.equal(clock.pending(), 0)
+})
+
+test('polling: an invalid row on a 200 keeps polling instead of stopping', async () => {
+  const clock = fakeClock()
+  const steps = []
+  startConnectPolling({ connect: async () => ({ status: 'invalid', last_error: '예전 오류' }), onStep: (step) => steps.push(step.action), ...clock })
+  await new Promise((resolve) => setImmediate(resolve))
+  assert.deepEqual(steps, ['continue'])
+  assert.equal(clock.pending(), 1)
 })
