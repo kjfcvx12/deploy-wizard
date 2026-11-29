@@ -76,6 +76,22 @@ async def test_aws_account_create_hides_secret_afterward(client, monkeypatch):
     assert read["role_arn"] is None
 
 
+# 서버 자신의 AWS 자격이 끊기면 영어 원문·터미널 명령 대신 사용자용 문장으로 503, 계정 행은 남지 않는다
+@pytest.mark.asyncio
+async def test_aws_account_create_server_credential_expired_is_503_without_raw_text(client, monkeypatch):
+    def expired(session):
+        raise RuntimeError("Your session has expired or credentials have changed. Please reauthenticate using 'aws login'.")
+
+    monkeypatch.setattr(accounts_module, "get_account_id", expired)
+
+    response=await client.post("/api/accounts/aws", json={"label": "내 서브 계정", "region": "ap-northeast-2"})
+    assert response.status_code == 503
+    assert response.json()["detail"] == accounts_module.MESSAGE_SERVER_AWS_UNAVAILABLE
+    assert "aws login" not in response.json()["detail"]
+
+    assert (await client.get("/api/accounts/aws")).json() == []
+
+
 # 스택 생성 주소 - 리전은 사용자 입력이라 형식이 이상하면 주소에 넣지 않고 기본 리전으로
 def test_aws_account_stack_create_url_rejects_bad_region():
     from features.accounts.services import Aws_Account_Service
