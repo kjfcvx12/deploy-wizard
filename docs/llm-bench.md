@@ -129,3 +129,22 @@ python scripts/llm_bench.py live --provider anthropic --model <모델 id> --yes 
 | 비고 (자주 틀린 항목, 호출 실패 종류) | | | |
 
 판단 기준 예: 평균 점수와 함께 `schema`·`valid` 실패(앱에서 쓸 수 없는 답) 개수를 먼저 본다 - 점수가 높아도 이 둘이 실패하면 대체 경로로 넘어가기 때문이다. 정식 언어는 LLM 이 꺼져도 끝까지 가야 하므로(Hard rule 4) 모델 품질은 "규칙 대체보다 낫냐"로 판단한다.
+
+## 결과 (2026-11-29, 첫 실행 - 문제 10개, 모델당 1회, 규칙 채점)
+Claude 는 Anthropic API 키 없이 Claude Code 서브에이전트가 같은 프롬프트에 답한 것이다 (앱의 실제 API 호출과 조건이 다르다: 구조화 출력 강제 없음). Gemini 는 실제 API(무료 등급, 가짜 시험 문제만 전송).
+
+| 케이스 | Sonnet 5.5 | Haiku 5.5 | Gemini 3.5 Flash-Lite |
+|---|---|---|---|
+| fix_copy_path | 100 | 100 | 77.8 (시작 명령 `node build/index.js` 가 원인 수정과 맞지 않음) |
+| fix_node_version | 100 | 100 | 100 |
+| fix_python_wheel | 100 | 100 | 100 |
+| java_spring | 100 | 100 | 100 |
+| node_express | 100 | 100 | 100 |
+| node_next | 100 | 89.5 | 84.2 |
+| node_vite | 100 | 57.9 | 57.9 |
+| py_django / py_fastapi / py_flask | 100 | 100 | 100 |
+| **평균** | **100.0** | **94.7** | **92.0** |
+
+- 가르는 항목은 Node(Next·Vite)의 **devDependencies 설치**(템플릿이 `NODE_ENV=production`)와 Vite 의 `vite preview` 사용이다. 프롬프트에 이 사실을 알려 주는 한 줄을 넣으면 Haiku·Gemini 점수가 올라갈 가능성이 크다 (`node_vite` 의 `vite preview` 금지는 하네스 작성자의 판단이며 실제 확인은 못 했다).
+- `gemini-3.8-flash` 는 같은 문제에서 10개 중 3개만 응답했다 (나머지 `504 Deadline expired`, 한 번에 약 118초). 무료 등급 지연으로 보이며 점수 비교에서 제외한다. 호출 시간 제한(현재 긴 편)을 짧게 두는 것이 후속 과제다.
+- 표본이 작다(10문제 x 1회). 차이는 "신호"일 뿐이다. 최종 판단은 실제 레포 몇 개의 배포 성공률로 한다.
