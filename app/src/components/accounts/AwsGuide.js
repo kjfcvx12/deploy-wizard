@@ -6,6 +6,7 @@ import { Button, Notice } from '../ui'
 import { stackListUrl } from '../../accounts/constants'
 import { hasQuickCreate } from '../../accounts/quickConnect'
 import QuickConnect from './QuickConnect'
+import ConsoleErrorHelp from './ConsoleErrorHelp'
 import {
   GuideError, GuideModal, Para, Shot, ShotField, ShotItem, ShotLabel, ShotLine, Step, TEMPLATE_FILE, useGuideActions,
 } from './GuideParts'
@@ -14,6 +15,7 @@ const STACK_NAME = 'deploy-wizard'
 
 // AWS 연결 안내 (웹 AwsStackGuide + 대화상자) - 템플릿 받기부터 RoleArn 등록까지. setup(ExternalId 포함)은 부모 상태에서만 받고 이 창이 닫히면 사라진다
 // resume 이면 ExternalId 없이 RoleArn 입력만 보인다
+// "AWS 콘솔에 영어 오류가 나오면" 접힌 도움말(ConsoleErrorHelp)은 빠른 방법 아래, 빠른 방법이 없으면 7단계 아래에 있다 (이어서 하기에는 없다)
 // setup.quick_create_url(https)이 있으면 맨 위에 "빠른 방법"이 오고 예전 7단계는 접힌 "직접 하기" 안으로 들어간다 (없으면 예전 그대로). onConnected: 빠른 방법으로 연결이 확인됐을 때(연결된 행을 받는다)
 export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConnected, onClose }) {
   const colors = useColors()
@@ -34,6 +36,7 @@ export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConne
   return (
     <GuideModal title={`역할 만들고 붙여넣기 — ${label}`} closeLabel={`${label} 안내 닫기`} onClose={onClose}>
       {quick && <QuickConnect setup={setup} onConnected={onConnected} />}
+      {quick && <ConsoleErrorHelp label={label} />}
       {quick && (
         <Pressable
           accessibilityRole="button"
@@ -143,6 +146,7 @@ export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConne
               accessibilityLabel={`${label} 역할 ARN`}
             />
           </Step>
+          {!resume && !quick && <ConsoleErrorHelp label={label} />}
         </>
       )}
 

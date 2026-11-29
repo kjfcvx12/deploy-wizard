@@ -427,3 +427,13 @@ async def test_external_id_never_logged(aws, caplog):
     assert body["external_id"] not in caplog.text
     # 퀵 생성 주소(ExternalId 가 든)도 로그로 나가지 않는다
     assert body["quick_create_url"] not in caplog.text
+
+
+# CloudFormation 이 템플릿을 읽을 때 한글이 ? 로 깨진다 (실제 get_template_summary 로 확인, S3 Content-Type charset 을 줘도 같았다) - 사용자 콘솔에 보이는 설명은 ASCII 영어로 둔다. 주석(#)은 콘솔에 안 보이므로 한글이어도 된다
+def test_template_user_visible_text_is_ascii():
+    from pathlib import Path
+
+    path=Path(accounts_module.__file__).parent / "cloudformation" / "deploy_wizard_role.yaml"
+    bad=[(number, line) for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
+         if not line.strip().startswith("#") and any(ord(char) > 127 for char in line)]
+    assert bad == []

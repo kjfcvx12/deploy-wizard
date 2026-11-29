@@ -225,3 +225,9 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 ### 일반
 
 ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스까지 1개를 공유). 작업을 끝낼 때 "오늘 만든 리소스 다 지웠나"를 확인한다. AWS Budgets 예산 알림을 가장 먼저 걸어 둔다.
+
+### 실제로 본 것 - 퀵 생성 (2026-11-29, 서버 계정 014936669480 서울)
+- `publish_template.py --yes` 로 버킷 `deploy-wizard-templates-<계정>`·`templates/deploy_wizard_role-v2.yaml` 을 실제로 만들었다. 익명 GET: 템플릿 200, 버킷 목록 403, 다른 키 403.
+- 퀵 생성 링크(`#/stacks/create/review?templateURL=…&param_…`)가 실제로 열리고 스택이 만들어졌다. 이어서 계정 번호만으로 `POST /aws/{a_id}/connect` 자동 확인이 `verified` 가 됐다 (7번 폴링 뒤).
+- **한글이 ? 로 깨진다**: CloudFormation 이 템플릿 `Description`·파라미터 `Description` 의 한글을 `?` 로 읽는다. `cloudformation.get_template_summary(TemplateURL=…)` 로 재현했고, S3 `ContentType` 에 `charset=utf-8` 을 줘도 같았다. 그래서 **콘솔에 보이는 설명(Description, 파라미터, 출력)은 ASCII 영어로** 두고(`tests/test_aws_quickcreate.py::test_template_user_visible_text_is_ascii`), 한글은 `#` 주석에만 쓴다. 이미 만든 스택의 설명은 다음 업데이트 때 바뀐다.
+- 미확인: 같은 이름의 스택이 이미 있을 때 퀵 생성 링크가 정확히 어떤 영어 문구를 내는지(시험 B), 다른 AWS 계정에서의 흐름(시험 C).

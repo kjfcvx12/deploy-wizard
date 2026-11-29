@@ -102,6 +102,7 @@ def test_publish_yes_runs_expected_sequence_on_new_bucket():
 
     put=s3.args("put_object")
     assert put["Bucket"] == BUCKET and put["Key"] == f"templates/deploy_wizard_role-v{TEMPLATE_VERSION}.yaml"
+    assert put["ContentType"] == "text/yaml; charset=utf-8"
     assert put["Body"] == publish_template.TEMPLATE_PATH.read_bytes()
     assert url.endswith(put["Key"]) and url.startswith("https://s3.ap-northeast-2.amazonaws.com/")
 

@@ -22,6 +22,7 @@ from features.accounts.services import TEMPLATE_VERSION
 TEMPLATE_PATH=Path(__file__).resolve().parent.parent / "features" / "accounts" / "cloudformation" / "deploy_wizard_role.yaml"
 BUCKET_PREFIX="deploy-wizard-templates-"
 KEY_PREFIX="templates/"
+TEMPLATE_CONTENT_TYPE="text/yaml; charset=utf-8"
 
 
 # 버킷 이름 - 서버 계정 번호를 붙여 전역에서 겹치지 않게 한다
@@ -119,7 +120,7 @@ def publish(session, region:str, yes:bool) -> str:
         ("퍼블릭 액세스 차단 설정(put_public_access_block)", lambda: s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration={
             "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": False, "RestrictPublicBuckets": False})),
         ("버킷 정책(put_bucket_policy)", lambda: s3.put_bucket_policy(Bucket=bucket, Policy=bucket_policy(bucket))),
-        ("템플릿 올리기(put_object)", lambda: s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/x-yaml")),
+        ("템플릿 올리기(put_object)", lambda: s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType=TEMPLATE_CONTENT_TYPE)),
     ]
 
     for label, step in steps:

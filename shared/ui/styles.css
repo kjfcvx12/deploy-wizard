@@ -224,6 +224,13 @@ a.button-link.primary { background: var(--accent); border-color: var(--accent); 
 a.button-link:hover { filter: brightness(1.08); }
 details.guide-manual { margin-top: 12px; }
 details.guide-manual > summary { padding: 6px 0; }
+/* "AWS 콘솔에 영어 오류가 나오면" 접힌 도움말 - 영어 예시는 코드 줄, 그 아래 뜻과 할 일 */
+details.console-errors { margin-top: 12px; }
+details.console-errors > summary { padding: 6px 0; }
+.console-error-list { list-style: none; margin: 0; padding: 0; }
+.console-error { padding: 10px 0; border-top: 1px solid var(--border); }
+.console-error code { display: block; margin: 0 0 4px; padding: 4px 8px; border-radius: 6px; background: var(--surface-2); font-size: 12.5px; overflow-wrap: anywhere; }
+.console-error p { margin: 4px 0 0; }
 .guide-step p { margin: 0 0 6px; }
 .shot {
   margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;
