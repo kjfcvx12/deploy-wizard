@@ -210,6 +210,20 @@ button.account-arrow { padding: 6px 12px; font-size: 18px; line-height: 1; }
   background: var(--accent); color: var(--accent-text); font-weight: 700; font-size: 13px;
 }
 .guide-step h3 { margin: 4px 0 6px; font-size: 14.5px; }
+/* 계정 연결 안내의 "빠른 방법"(퀵 생성 링크)과 접힌 "직접 하기" */
+.quick-connect { border: 1px solid var(--border); border-radius: 8px; padding: 4px 14px 8px; background: var(--surface); }
+.quick-title { margin: 10px 0 4px; font-size: 16px; }
+.quick-connect .guide-step:first-of-type { border-top: 0; }
+.quick-hint { color: var(--warn); margin: 6px 0 0; }
+.quick-status { color: var(--muted); margin: 8px 0 0; }
+a.button-link {
+  display: inline-block; font-weight: 600; text-decoration: none; padding: 9px 16px;
+  border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text);
+}
+a.button-link.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-text); }
+a.button-link:hover { filter: brightness(1.08); }
+details.guide-manual { margin-top: 12px; }
+details.guide-manual > summary { padding: 6px 0; }
 .guide-step p { margin: 0 0 6px; }
 .shot {
   margin: 8px 0; border: 1px solid var(--border); border-radius: 8px; overflow: hidden;

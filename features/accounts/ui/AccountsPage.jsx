@@ -44,6 +44,8 @@ export default function AccountsPage() {
   const [addTarget, setAddTarget] = useState(null)
   const [setup, setSetup] = useState(null)
   const [roleArn, setRoleArn] = useState('')
+  // 안내 대화상자가 열려 있는가 - 닫히면 "빠른 방법"의 연결 확인(5초마다)도 멈춘다
+  const [newOpen, setNewOpen] = useState(false)
   // 연결된 계정별 템플릿 상태 - update_needed 면 "스택 업데이트 필요"를 띄운다
   const [templateStatus, setTemplateStatus] = useState({})
   const [updateInfo, setUpdateInfo] = useState(null)
@@ -213,6 +215,7 @@ export default function AccountsPage() {
         // 팝업이 차단됐다 - 이 창 안에서 안내한다
         setRoleArn('')
         setSetup(created)
+        setNewOpen(true)
         newDialog.current?.showModal()
       }
       await load()
@@ -229,6 +232,7 @@ export default function AccountsPage() {
     setSetup({ a_id: account.a_id, label: account.label, resume: true })
     setRoleArn('')
     setError('')
+    setNewOpen(true)
     newDialog.current?.showModal()
   }
 
@@ -241,6 +245,13 @@ export default function AccountsPage() {
       await announceAws(setup.a_id)
     })
   }
+
+  // "빠른 방법"에서 연결이 확인됐다 - RoleArn 을 붙여넣은 것과 같은 마무리
+  const quickConnected = () => run(async () => {
+    newDialog.current?.close()
+    await load()
+    await announceAws(setup.a_id)
+  })
 
   // [다시 확인]·[연결 확인] - 역할을 다시 빌려 보고 결과를 알린다
   const verifyAws = async (a_id) => {
@@ -380,6 +391,18 @@ export default function AccountsPage() {
   // 지금 보이는 블록 - 넘겨 본 것이 있으면 그것, 없으면 [선택]한 블록, 그것도 없으면 첫 번째
   const blockIndex = Math.max(0, (connections || []).findIndex((item) => item.c_id === (shownBlock ?? pickedBlock)))
 
+  // RoleArn 붙여넣기 단계 - 직접 하기의 마지막 단계(안내가 있으면 7번)이자, 이어서 하기의 유일한 단계
+  const roleStep = setup && (
+    <div className="guide-step">
+      <div className="guide-num">{setup.resume ? 1 : 7}</div>
+      <div>
+        <h3>RoleArn 붙여넣고 [확인]</h3>
+        <div className="row">
+          <input className="grow" placeholder="arn:aws:iam::...:role/DeployWizardCrossAccountRole" value={roleArn} onChange={(e) => setRoleArn(e.target.value)} required />
+        </div>
+      </div>
+    </div>
+  )
   return (
     <>
       {error && <div className="notice err" style={{ marginBottom: 16 }}>{error}</div>}
@@ -529,24 +552,18 @@ export default function AccountsPage() {
         </form>
       </dialog>
 
-      <dialog ref={newDialog} className={setup && !setup.resume ? 'wide' : ''}>
+      <dialog ref={newDialog} className={setup && !setup.resume ? 'wide' : ''} onClose={() => setNewOpen(false)}>
         {setup && (
           <form onSubmit={attachRole}>
             <h2 style={{ marginTop: 0 }}>역할 만들고 붙여넣기 — {setup.label}</h2>
             {setup.resume ? (
-              <p className="muted small">ExternalId는 처음 한 번만 보여주기 때문에 다시 볼 수 없습니다. 스택을 이미 만들었다면 [출력] 탭의 RoleArn을 아래에 붙여넣으세요. 아직 안 만들었다면 이 블록의 AWS 연결을 해제하고 새로 시작하세요.</p>
+              <>
+                <p className="muted small">ExternalId는 처음 한 번만 보여주기 때문에 다시 볼 수 없습니다. 스택을 이미 만들었다면 [출력] 탭의 RoleArn을 아래에 붙여넣으세요. 아직 안 만들었다면 이 블록의 AWS 연결을 해제하고 새로 시작하세요.</p>
+                {roleStep}
+              </>
             ) : (
-              <AwsStackGuide setup={setup} />
+              <AwsStackGuide setup={setup} active={newOpen} onConnected={quickConnected}>{roleStep}</AwsStackGuide>
             )}
-            <div className="guide-step">
-              <div className="guide-num">{setup.resume ? 1 : 7}</div>
-              <div>
-                <h3>RoleArn 붙여넣고 [확인]</h3>
-                <div className="row">
-                  <input className="grow" placeholder="arn:aws:iam::...:role/DeployWizardCrossAccountRole" value={roleArn} onChange={(e) => setRoleArn(e.target.value)} required />
-                </div>
-              </div>
-            </div>
             {error && <div className="notice err">{error}</div>}
             <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
               <button type="button" onClick={() => newDialog.current?.close()}>나중에</button>

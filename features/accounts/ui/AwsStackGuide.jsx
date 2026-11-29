@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react'
-import { stackListUrl } from './logic.js'
+import { useEffect, useId, useRef, useState } from 'react'
+
+import { accountsApi } from './api.js'
+import {
+  CONNECT_WAITING_TEXT, accountNumberHint, isValidAccountNumber, normalizeAccountNumber, safeHttpsUrl, stackListUrl, startConnectPolling,
+} from './logic.js'
 
 const STACK_NAME = 'deploy-wizard'
 const TEMPLATE_FILE = 'deploy_wizard_role.yaml'
@@ -69,8 +73,111 @@ export function Step({ num, title, children }) {
   )
 }
 
-// AWS 계정 연결 안내 (M6) - 템플릿 받기부터 RoleArn 복사까지, 콘솔 화면 순서 그대로
-export default function AwsStackGuide({ setup }) {
+// 빠른 방법 - 퀵 생성 링크로 스택을 만들고, 계정 번호만 알려 주면 서버가 역할을 찾아 연결한다 (5초마다 5분까지 확인)
+// active 가 false 로 바뀌거나(대화상자 닫힘) 화면이 사라지면 확인을 멈춘다. 늦게 온 응답은 버린다
+function QuickConnect({ setup, active, onConnected }) {
+  const inputId = useId()
+  const [number, setNumber] = useState('')
+  const [state, setState] = useState({ phase: 'idle', message: '' })
+  const stopRef = useRef(null)
+  const connectedRef = useRef(onConnected)
+  const url = safeHttpsUrl(setup.quick_create_url)
+  const waiting = state.phase === 'waiting'
+  const hint = accountNumberHint(number)
+
+  useEffect(() => { connectedRef.current = onConnected })
+
+  const halt = () => {
+    stopRef.current?.()
+    stopRef.current = null
+  }
+
+  useEffect(() => halt, [])
+
+  useEffect(() => {
+    if (active) return
+    halt()
+    setState({ phase: 'idle', message: '' })
+  }, [active])
+
+  const start = () => {
+    if (!isValidAccountNumber(number) || stopRef.current) return
+    const aws_account_id = normalizeAccountNumber(number)
+    setState({ phase: 'waiting', message: CONNECT_WAITING_TEXT })
+
+    stopRef.current = startConnectPolling({
+      connect: () => accountsApi.connectAws(setup.a_id, aws_account_id),
+      onStep: (step, account) => {
+        if (step.action === 'continue') {
+          setState({ phase: 'waiting', message: step.message })
+          return
+        }
+        stopRef.current = null
+        if (step.action === 'done') {
+          setState({ phase: 'done', message: '연결을 확인했습니다' })
+          connectedRef.current?.(account)
+        } else {
+          setState({ phase: 'error', message: step.message })
+        }
+      },
+    })
+  }
+
+  const cancel = () => {
+    halt()
+    setState({ phase: 'idle', message: '' })
+  }
+
+  return (
+    <section className="quick-connect">
+      <h3 className="quick-title">빠른 방법</h3>
+      <p className="muted small">AWS 콘솔의 스택 생성 화면이 값이 채워진 채로 열립니다. 파일을 올리거나 값을 복사할 필요가 없습니다.</p>
+
+      <Step num={1} title="AWS 계정 번호 넣기">
+        <p className="small">AWS 콘솔 오른쪽 위 내 이름을 누르면 보이는 12자리 숫자입니다. 공백이나 하이픈이 있어도 됩니다.</p>
+        <div className="row">
+          <label className="small" htmlFor={inputId}>AWS 계정 번호</label>
+          <input
+            id={inputId}
+            className="grow"
+            inputMode="numeric"
+            autoComplete="off"
+            placeholder="1234-5678-9012"
+            value={number}
+            disabled={waiting}
+            onChange={(e) => setNumber(e.target.value)}
+            onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); start() } }}
+          />
+        </div>
+        {hint && <p className="small quick-hint">{hint}</p>}
+      </Step>
+
+      <Step num={2} title="AWS에서 스택 만들기">
+        {url
+          ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer">AWS에서 만들기</a> (새 탭)</p>
+          : <p className="small muted">열 수 있는 주소가 아닙니다. 아래 "직접 하기"를 따라 주세요.</p>}
+        <p className="small">열린 화면 맨 아래에서 <b>IAM 리소스 생성 승인</b>을 체크하고 <b>[스택 생성]</b>을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</p>
+        <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "직접 하기"의 업데이트 안내를 따르세요.</p>
+      </Step>
+
+      <Step num={3} title="연결 확인">
+        <div className="row">
+          <button type="button" className="primary" onClick={start} disabled={waiting || !isValidAccountNumber(number)}>연결 확인</button>
+          {waiting && <button type="button" onClick={cancel}>그만 기다리기</button>}
+        </div>
+        <p className="small muted">스택이 만들어지는 데 1~2분 걸립니다. 누르면 5초마다 최대 5분까지 알아서 확인합니다.</p>
+        <div role="status" aria-live="polite">
+          {state.phase === 'waiting' && <p className="small quick-status">{state.message}</p>}
+          {state.phase === 'error' && <div className="notice err">{state.message}</div>}
+          {state.phase === 'done' && <div className="notice ok">{state.message}</div>}
+        </div>
+      </Step>
+    </section>
+  )
+}
+
+// 직접 하기 - 템플릿 파일을 내려받아 올리는 예전 안내 (M6). 템플릿 받기부터 RoleArn 복사까지, 콘솔 화면 순서 그대로
+function ManualGuide({ setup }) {
   return (
     <div>
       <p className="muted small">그림은 콘솔 화면을 단순하게 그린 것입니다. 실제 화면과 문구가 조금 다를 수 있습니다. 주황색 테두리가 직접 건드릴 곳입니다.</p>
@@ -160,5 +267,29 @@ export default function AwsStackGuide({ setup }) {
         <p className="muted small">CREATE_FAILED 나 ROLLBACK 이 나오면 [이벤트] 탭의 빨간 줄 "상태 이유"를 확인하세요.</p>
       </Step>
     </div>
+  )
+}
+
+// AWS 계정 연결 안내 - 서버가 퀵 생성 링크(quick_create_url)를 주면 "빠른 방법"이 맨 위에 오고 예전 안내는 접힌 "직접 하기" 안으로 들어간다
+// children: 안내 뒤에 이어지는 RoleArn 붙여넣기 단계 (직접 하기 안으로 같이 들어간다). 링크가 없으면 예전과 똑같이 그린다
+export default function AwsStackGuide({ setup, active = true, onConnected, children }) {
+  if (!safeHttpsUrl(setup.quick_create_url)) {
+    return (
+      <>
+        <ManualGuide setup={setup} />
+        {children}
+      </>
+    )
+  }
+
+  return (
+    <>
+      <QuickConnect key={setup.a_id} setup={setup} active={active} onConnected={onConnected} />
+      <details className="guide-manual">
+        <summary>직접 하기 (파일 업로드)</summary>
+        <ManualGuide setup={setup} />
+        {children}
+      </details>
+    </>
   )
 }

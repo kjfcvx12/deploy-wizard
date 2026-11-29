@@ -83,17 +83,21 @@ function AwsGuide() {
     return () => { window.removeEventListener('message', receive); clearTimeout(timer) }
   }, [])
 
+  // 연결이 끝났다고 연결 화면에 알리고 이 창을 닫는다 - RoleArn 확인과 "빠른 방법" 연결 확인이 같이 쓴다
+  const connected = () => {
+    const channel = new BroadcastChannel(ACCOUNTS_CHANNEL)
+    channel.postMessage({ type: 'aws-connected', a_id: setup.a_id })
+    channel.close()
+    finish()
+  }
+
   const attachRole = async (e) => {
     e.preventDefault()
     setBusy(true)
     setError('')
     try {
       await accountsApi.attachRole(setup.a_id, roleArn.trim())
-
-      const channel = new BroadcastChannel(ACCOUNTS_CHANNEL)
-      channel.postMessage({ type: 'aws-connected', a_id: setup.a_id })
-      channel.close()
-      finish()
+      connected()
     } catch (e) {
       setError(e.message)
       setBusy(false)
@@ -111,13 +115,13 @@ function AwsGuide() {
       <h2 style={{ marginTop: 0 }}>AWS 계정 연결 방법 — {setup.label}</h2>
       <p className="muted small">이 창을 AWS 콘솔 옆에 두고 따라 하세요. 마지막에 여기서 [확인]을 누르면 이 창이 닫히고 연결 화면에 결과가 나옵니다.</p>
 
-      <AwsStackGuide setup={setup} />
-
-      <Step num={7} title="RoleArn 붙여넣고 [확인]">
-        <div className="row">
-          <input className="grow" placeholder="arn:aws:iam::...:role/DeployWizardCrossAccountRole" value={roleArn} onChange={(e) => setRoleArn(e.target.value)} required />
-        </div>
-      </Step>
+      <AwsStackGuide setup={setup} onConnected={connected}>
+        <Step num={7} title="RoleArn 붙여넣고 [확인]">
+          <div className="row">
+            <input className="grow" placeholder="arn:aws:iam::...:role/DeployWizardCrossAccountRole" value={roleArn} onChange={(e) => setRoleArn(e.target.value)} required />
+          </div>
+        </Step>
+      </AwsStackGuide>
 
       {error && <div className="notice err">{error}</div>}
       <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
