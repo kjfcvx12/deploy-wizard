@@ -3,7 +3,7 @@ import { StyleSheet, TextInput, View } from 'react-native'
 import { Text } from '../Text'
 import { Button, Notice } from '../ui'
 import { radius, spacing, useColors } from '../../theme'
-import FormModal from './FormModal'
+import FormModal from '../common/FormModal'
 
 // 연결 블록 추가 팝업 - 이름을 받아 onSubmit(이름) 으로 넘긴다. 공백뿐인 이름은 보내지 않는다. 실패 메시지(error)는 창 안에 보인다
 export default function AddBlockForm({ busy, error = '', onSubmit, onCancel }) {

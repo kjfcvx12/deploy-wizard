@@ -38,7 +38,7 @@ export default function MePage() {
     <MeGuard path="/me" ended={ended}>
       {ended ? (
         <section className="card me-result">
-          <h1 className="page-title">이 브라우저에서 로그아웃했습니다</h1>
+          <h1 className="page-title">이 브라우저 로그아웃 완료</h1>
           <div className="notice warn" role="alert">{LOGOUT_FAILED_TEXT}</div>
           {retryFailed && <div className="notice err" role="alert">{LOGOUT_RETRY_FAILED_TEXT}</div>}
           <div className="row" style={{ marginTop: 16 }}>

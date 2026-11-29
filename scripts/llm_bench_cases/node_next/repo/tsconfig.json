@@ -1,0 +1,4 @@
+{
+  "compilerOptions": { "target": "es2017", "jsx": "preserve", "strict": true, "module": "esnext", "moduleResolution": "bundler", "plugins": [{ "name": "next" }] },
+  "include": ["next-env.d.ts", "**/*.ts", "**/*.tsx"]
+}

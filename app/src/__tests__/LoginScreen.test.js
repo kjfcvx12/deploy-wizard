@@ -122,8 +122,12 @@ const expectNoSecrets = () => {
 describe('로그인 화면 (네이티브)', () => {
   test('버튼 -> Google 창 -> loginGoogle(idt, android) 한 번, 성공하면 목록으로 replace("/"), 푸시 다시 등록 한 번', async () => {
     await render(<RootLayout />)
-    expect(await screen.findByText('Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.')).toBeTruthy()
-    expect(screen.getByText('AWS 자동 배포 마법사')).toBeTruthy()
+    expect(await screen.findByText('AWS 자동 배포 마법사')).toBeTruthy()
+    // 소개 글은 화면에 없고 제목 옆 ? 팝업 안에 있다
+    expect(screen.queryByText('Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 로그인' }))
+    expect(screen.getByText('Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 로그인' }))
     const button = screen.getByRole('button', { name: BUTTON })
     await fireEvent.press(button)
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/'))
@@ -199,12 +203,19 @@ describe('로그인 화면 (네이티브)', () => {
     expect(await screen.findByText('이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).')).toBeTruthy()
     expect(screen.queryByRole('button', { name: BUTTON })).toBeNull()
     expect(screen.queryByText('로그인하지 않고 계속')).toBeNull()
+    // 설명할 소개 글이 없으니 ? 도 없다 (경고 글은 그대로 보인다)
+    expect(screen.queryByRole('button', { name: /^도움말/ })).toBeNull()
   })
 
   test('끔 모드면 안내와 [로그인하지 않고 계속] (-> 목록), 버튼도 있다', async () => {
     authApi.getConfig.mockResolvedValue(OFF)
     await render(<RootLayout />)
-    expect(await screen.findByText('로그인하지 않아도 쓸 수 있습니다. 로그인하면 내 정보와 개인 토큰을 관리할 수 있습니다.')).toBeTruthy()
+    const OFF_NOTE = '로그인하지 않아도 쓸 수 있습니다. 로그인하면 내 정보와 개인 토큰을 관리할 수 있습니다.'
+    expect(await screen.findByRole('button', { name: '로그인하지 않고 계속' })).toBeTruthy()
+    expect(screen.queryByText(OFF_NOTE)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 로그인' }))
+    expect(screen.getByText(OFF_NOTE)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 로그인' }))
     expect(screen.getByRole('button', { name: BUTTON })).toBeTruthy()
     await fireEvent.press(screen.getByRole('button', { name: '로그인하지 않고 계속' }))
     expect(mockReplace).toHaveBeenCalledWith('/')

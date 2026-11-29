@@ -57,9 +57,9 @@
 
 ### dockerfiles
 - 정식(Node.js·Python): 템플릿 + `Dockerfile_Fill` 7개 빈칸. 값은 한 줄·허용 문자 검증 후에만 들어간다.
-- LLM을 못 쓰면 규칙으로 채운다 (`template_rule`). 이 결과는 캐시하지 않는다 — LLM이 돌아오면 다시 묻도록.
+- LLM 은 `LLM_PROVIDER` 순서(기본 Claude → Gemini)로 시도하고 앞이 안 되면 다음 제공자로 넘어간다 (`docs/llm-notes.md`). 모두 못 쓰면 규칙으로 채운다 (`template_rule`). 이 결과는 캐시하지 않는다 — LLM이 돌아오면 다시 묻도록.
 - 실험(그 외 언어): LLM 순수 생성. 화면에 "실험 지원" 표시, 자가수정 1회, 빌드 타임아웃 넉넉히.
-- 레포에 Dockerfile이 있으면 그대로 쓰고 **자가수정하지 않는다** (사용자 코드다).
+- 레포에 Dockerfile이 있으면 그대로 쓰고 **자가수정하지 않는다** (사용자 코드다). Docker 엔진에 연결할 수 없다는 빌드 오류도 Dockerfile 문제가 아니므로 자가수정하지 않고 바로 실패 처리한다 (`Build_Service.services_build_docker_unreachable`).
 - **승격 기준**: 같은 언어로 5개 레포 중 4개 이상 성공하면 템플릿을 만들어 정식으로 올린다.
 
 ### express

@@ -1,0 +1,20 @@
+{
+  "id": "py_flask",
+  "kind": "fill",
+  "title": "Python / Flask (gunicorn 이 requirements 에 있음, 코드의 app.run 은 5000)",
+  "language": "python",
+  "support_level": "official",
+  "expect": {
+    "port": 5000,
+    "start_any": ["\\bgunicorn\\b.*\\bapp:app\\b", "\\bpython3? app\\.py\\b"],
+    "start_all": [
+      {"name": "0.0.0.0 바인딩", "any": ["0\\.0\\.0\\.0", "\\bpython3? app\\.py\\b"]}
+    ],
+    "base_prefixes": ["python:3.10", "python:3.11", "python:3.12", "python:3.13"],
+    "must_contain": [
+      {"name": "requirements 로 설치", "any": ["pip install.*requirements\\.txt"]}
+    ],
+    "must_not_contain": [],
+    "health_paths": ["/health", "/"]
+  }
+}

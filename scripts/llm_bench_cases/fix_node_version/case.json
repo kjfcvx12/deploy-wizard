@@ -1,0 +1,18 @@
+{
+  "id": "fix_node_version",
+  "kind": "fix",
+  "title": "자가수정 - node:16 에서 vite 6 빌드 실패 (crypto.getRandomValues, EBADENGINE)",
+  "language": "node",
+  "support_level": "official",
+  "manifest": "package.json",
+  "expect": {
+    "port": 3000,
+    "start_any": ["\\bserve\\b.*\\bdist\\b"],
+    "base_prefixes": ["node:18", "node:20", "node:22", "node:24"],
+    "must_contain": [],
+    "must_not_contain": [],
+    "cause": [
+      {"name": "node 베이스 이미지를 18 이상으로", "any": ["(?im)^\\s*FROM\\s+node:(18|20|22|24)"]}
+    ]
+  }
+}

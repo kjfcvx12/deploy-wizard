@@ -8,7 +8,7 @@ import { CONSOLE_ERRORS, CONSOLE_ERRORS_NOTE, CONSOLE_ERRORS_TITLE } from './con
 
 const STACK_NAME = 'deploy-wizard'
 const TEMPLATE_FILE = 'deploy_wizard_role.yaml'
-const EXISTING_STACK_TITLE = `이미 ${STACK_NAME} 스택이 있으면 (업데이트)`
+const EXISTING_STACK_TITLE = `기존 ${STACK_NAME} 스택 (업데이트)`
 
 // 값 하나를 클립보드로 - 콘솔 입력 칸에 그대로 붙여넣게 한다
 function CopyButton({ value }) {

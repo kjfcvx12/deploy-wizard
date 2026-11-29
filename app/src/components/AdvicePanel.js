@@ -2,7 +2,9 @@ import { useState } from 'react'
 import { Pressable, StyleSheet, View } from 'react-native'
 import { Text } from './Text'
 import { confidenceLabel, needLabel, tierLabel } from '../constants'
+import { ADVICE_HELP } from '../helpTopics'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../theme'
+import HelpButton from './common/HelpButton'
 
 const COST_UNKNOWN = '아직 계산할 수 없습니다 (실제 배포로 요금 구성을 확인한 뒤 표시됩니다). 트래픽에 따라 늘어납니다.'
 
@@ -101,7 +103,10 @@ export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRe
 
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-      <Text ref={headingRef} accessibilityRole="header" style={[styles.title, { color: colors.text }]}>분석 결과</Text>
+      <View style={styles.titleRow}>
+        <Text ref={headingRef} accessibilityRole="header" style={[styles.title, { color: colors.text }]}>분석 결과</Text>
+        <HelpButton {...ADVICE_HELP} />
+      </View>
 
       <View style={styles.row}>
         <View style={[styles.code, { backgroundColor: colors.surface2 }]}>
@@ -125,7 +130,7 @@ export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRe
 
       {reasons.length > 0 && (
         <View style={styles.block}>
-          <Text style={[styles.heading, { color: colors.text }]}>왜 이렇게 추천했나</Text>
+          <Text style={[styles.heading, { color: colors.text }]}>추천 이유</Text>
           {reasons.map((reason, i) => <Bullet key={i} color={colors.text}>{reason}</Bullet>)}
         </View>
       )}
@@ -161,14 +166,14 @@ export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRe
           <Text style={[styles.buttonText, { color: colors.text }]}>다른 레포로</Text>
         </Pressable>
       </View>
-      <Text style={[styles.small, { color: colors.muted }]}>분석은 읽기만 합니다. 배포를 누르기 전에는 AWS에 아무것도 만들지 않습니다.</Text>
     </View>
   )
 }
 
 const styles = StyleSheet.create({
   card: { padding: spacing.lg, borderWidth: 1, borderRadius: radius.md, gap: spacing.md },
-  title: { fontSize: 18, fontWeight: '700' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  title: { flexShrink: 1, fontSize: 18, fontWeight: '700' },
   row: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', gap: spacing.sm },
   code: { paddingHorizontal: spacing.sm, paddingVertical: spacing.xs, borderRadius: radius.sm },
   codeText: { fontFamily: monoFont, fontSize: 13 },

@@ -13,6 +13,8 @@ MASK_PATTERNS=[
     re.compile(r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b"),
     # Anthropic 키
     re.compile(r"sk-ant-[A-Za-z0-9_\-]{10,}"),
+    # Google API 키 (Gemini 등) - AIza 로 시작하는 39자
+    re.compile(r"AIza[A-Za-z0-9_\-]{35}"),
     # url 안의 user:password@
     re.compile(r"(?<=://)[^/\s:@]+:[^/\s@]+(?=@)"),
     # JWT

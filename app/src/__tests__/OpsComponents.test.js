@@ -257,7 +257,7 @@ describe('IncidentCard', () => {
   test('label 을 주면 제목에 상태 글이 붙는다', async () => {
     incidentApi.getOne.mockResolvedValue({ i_id: 12, status: 'needs_action', summary: '요약' })
     await render(<IncidentCard d_id={7} i_id={12} label="확인이 필요합니다" onPress={() => {}} />)
-    expect(await screen.findByText('문제가 있습니다 · 확인이 필요합니다')).toBeTruthy()
+    expect(await screen.findByText('문제 발생 · 확인이 필요합니다')).toBeTruthy()
   })
 
   test('요약을 못 받아도 카드는 그려지고 누를 수 있다', async () => {

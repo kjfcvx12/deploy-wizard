@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { Platform, StyleSheet, View } from 'react-native'
 import { Stack, useRouter } from 'expo-router'
 import { Text } from '../src/components/Text'
+import HelpButton from '../src/components/common/HelpButton'
 import FitScreen from '../src/components/FitScreen'
 import FooterSlot from '../src/components/FooterSlot'
 import { Button, Card, Notice } from '../src/components/ui'
@@ -9,10 +10,9 @@ import { useAuth } from '../src/auth/AuthProvider'
 import GoogleWebButton from '../src/auth/GoogleWebButton'
 import { loginErrorText, loginViewState } from '../src/auth/logic'
 import { resetTo } from '../src/auth/resetTo'
+import { LOGIN_INTRO, LOGIN_OFF_NOTE, LOGIN_TOPIC } from '../src/helpTopics'
 import { spacing, useColors } from '../src/theme'
 
-const INTRO_TEXT = 'Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.'
-const OFF_NOTE_TEXT = '로그인하지 않아도 쓸 수 있습니다. 로그인하면 내 정보와 개인 토큰을 관리할 수 있습니다.'
 const UNAVAILABLE_TEXT = '이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).'
 const BUTTON_TEXT = 'Google 계정으로 로그인'
 const BUSY_TEXT = '로그인하는 중…'
@@ -77,10 +77,8 @@ export default function LoginScreen() {
   } else {
     body = (
       <>
-        {view.offNote && <Text style={[styles.body, { color: colors.muted }]}>{OFF_NOTE_TEXT}</Text>}
         {view.kind === 'ready' && (
           <>
-            <Text style={[styles.body, { color: colors.text }]}>{INTRO_TEXT}</Text>
             {Platform.OS === 'web' && !busy
               ? <GoogleWebButton clientId={clientId} onCredential={start} onError={onWebButtonError} />
               : <Button variant="primary" label={busy ? BUSY_TEXT : BUTTON_TEXT} disabled={busy} onPress={() => { start() }} />}
@@ -92,11 +90,19 @@ export default function LoginScreen() {
     )
   }
 
+  // 소개 글은 제목 옆 "?" 팝업에 있다 - 로그인을 켠 서버(ready)는 소개, 로그인 없이도 되는 서버(offNote)는 안내 한 줄이 더해진다
+  const helpLines = []
+  if (view.kind === 'ready') helpLines.push(LOGIN_INTRO)
+  if (view.offNote) helpLines.push(LOGIN_OFF_NOTE)
+
   return (
     <FitScreen testID="login-screen">
       <Stack.Screen options={{ title: '로그인' }} />
       <Card style={styles.card}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AWS 자동 배포 마법사</Text>
+        <View style={styles.titleRow}>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>AWS 자동 배포 마법사</Text>
+          {helpLines.length > 0 && <HelpButton topic={LOGIN_TOPIC} title={LOGIN_TOPIC} lines={helpLines} />}
+        </View>
         <View style={styles.stack}>{body}</View>
       </Card>
       <View style={styles.spacer} />
@@ -107,7 +113,8 @@ export default function LoginScreen() {
 
 const styles = StyleSheet.create({
   card: { gap: spacing.md },
-  title: { fontSize: 20, lineHeight: 28, fontWeight: '700' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  title: { flex: 1, minWidth: 0, fontSize: 20, lineHeight: 28, fontWeight: '700' },
   stack: { gap: spacing.md },
   body: { fontSize: 15, lineHeight: 22 },
   muted: { fontSize: 14, lineHeight: 20 },

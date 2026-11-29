@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { deployApi } from '@features/deploys/ui/api.js'
 import StopDialog from '@features/deploys/ui/StopDialog.jsx'
+import HelpButton from '@shared/ui/HelpButton.jsx'
 import { isValidId } from '@shared/ui/isValidId.js'
 import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
 import { backoffDelay } from '@shared/ui/polling.js'
@@ -12,6 +13,7 @@ import { usePolling } from '@shared/ui/usePolling.js'
 import { incidentApi } from './api.js'
 import { INCIDENT_ACTIVE_STATUSES, INCIDENT_KIND_LABEL } from './constants.js'
 import HealthBar from './HealthBar.jsx'
+import { HELP_TOPICS } from './helpTopics.js'
 import IncidentBadge from './IncidentBadge.jsx'
 import IncidentExplain from './IncidentExplain.jsx'
 import IncidentTimeline from './IncidentTimeline.jsx'
@@ -156,7 +158,7 @@ function IncidentDetail({ i_id }) {
 
       <section className="card">
         <div className="row spread incident-head">
-          <h1 className="incident-title">{incident.summary || incident.explain?.summary || '문제가 감지되었습니다'}</h1>
+          <h1 className="incident-title">{incident.summary || incident.explain?.summary || '문제 감지'}</h1>
           <IncidentBadge status={incident.status} />
         </div>
         <p className="deploy-meta incident-meta">
@@ -183,8 +185,8 @@ function IncidentDetail({ i_id }) {
             <button className="primary" onClick={redeploy} disabled={busy}>다시 배포</button>
             <button onClick={() => stopDialog.current?.showModal()} disabled={busy}>멈춤</button>
             <button onClick={leave} disabled={busy}>그대로 두기</button>
+            <HelpButton topics={HELP_TOPICS} topicKey="noChoice" />
           </div>
-          <p className="muted small">아무것도 누르지 않으면 그대로 둡니다. 마법사가 자동으로 지우거나 바꾸지 않습니다.</p>
         </div>
       ) : (
         <div className="row" style={{ marginTop: 16 }}>

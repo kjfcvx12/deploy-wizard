@@ -3,6 +3,7 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { Text } from '../src/components/Text'
 import { Stack } from 'expo-router'
 import { notificationApi } from '../src/api'
+import HelpButton from '../src/components/common/HelpButton'
 import FitScreen from '../src/components/FitScreen'
 import FooterSlot from '../src/components/FooterSlot'
 import NotificationKinds from '../src/components/ops/NotificationKinds'
@@ -11,15 +12,16 @@ import SettingSwitch from '../src/components/SettingSwitch'
 import { Button, Notice } from '../src/components/ui'
 import { useOnForeground } from '../src/hooks/useOnForeground'
 import { NOTIFICATION_KINDS } from '../src/ops/constants'
-import { MAIL_HINT, PUSH_HINT, PUSH_SCOPE_HINT, readValues } from '../src/ops/notificationSettings'
+import { MAIL_HINT, PUSH_HINT, readValues } from '../src/ops/notificationSettings'
+import { NOTIFY_MAIL_LINES, NOTIFY_PUSH_LINES, NOTIFY_SAVE_HELP } from '../src/helpTopics'
 import { getPushState, readPushDevice, requestAndRegister, unregister } from '../src/ops/push'
 import { spacing, useColors } from '../src/theme'
 
 const SAVED_TEXT = '저장했습니다'
 // 저장 안내가 떠 있는 시간(ms)
 const SAVED_MS = 3000
-// 맨 아래 자리의 기본 글
-const NOTE_TEXT = '변경은 누르는 즉시 저장됩니다.'
+// 맨 아래 자리의 기본 글은 비워 둔다 - "변경은 누르는 즉시 저장됩니다." 는 머리 줄의 "?" 팝업에 있다
+const NOTE_TEXT = ''
 
 // 알림 설정 화면 (S-15 로그인 없이) - 스위치를 누르면 저장 버튼 없이 바로 반영하고, 실패하면 되돌린다
 export default function NotificationSettingsScreen() {
@@ -209,16 +211,18 @@ export default function NotificationSettingsScreen() {
     const fixedInfo = pushState === 'unsupported' || pushState === 'no_project'
     body = (
       <View style={[styles.stack, styles.fill]}>
-        <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>받는 방법</Text>
+        <View style={styles.headRow}>
+          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>받는 방법</Text>
+          <HelpButton {...NOTIFY_SAVE_HELP} />
+        </View>
         <SettingSwitch
-          compact title="메일 받기" description={MAIL_HINT} value={values.notify_email} busy={!!busy.notify_email}
+          compact title="메일 받기" description={MAIL_HINT} helpLines={NOTIFY_MAIL_LINES} value={values.notify_email} busy={!!busy.notify_email}
           accessibilityLabel="메일 받기" onToggle={toggleMail}
         />
         <SettingSwitch
-          compact title="푸시 받기" description={PUSH_HINT} value={pushOn} busy={!!busy.notify_push}
+          compact title="푸시 받기" description={PUSH_HINT} helpLines={NOTIFY_PUSH_LINES} value={pushOn} busy={!!busy.notify_push}
           accessibilityLabel="푸시 받기" onToggle={togglePush}
         />
-        <Text style={[styles.note, { color: colors.muted }]}>{PUSH_SCOPE_HINT}</Text>
         {(fixedInfo || guideOpen) && (
           <PushPermissionGuide
             state={pushState} busy={!!busy.notify_push} onEnable={enablePush}
@@ -246,6 +250,6 @@ const styles = StyleSheet.create({
   actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md },
   fill: { flex: 1 },
   center: { flex: 1, justifyContent: 'center' },
-  heading: { fontSize: 15, fontWeight: '700', lineHeight: 21 },
-  note: { fontSize: 12, lineHeight: 17 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  heading: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '700', lineHeight: 21 },
 })

@@ -7,7 +7,7 @@ import { stackListUrl } from '../../accounts/constants'
 import { GuideError, Para, ShotField, TEMPLATE_FILE, useGuideActions } from './GuideParts'
 
 export const STACK_NAME = 'deploy-wizard'
-export const EXISTING_STACK_TITLE = `이미 ${STACK_NAME} 스택이 있으면 (업데이트)`
+export const EXISTING_STACK_TITLE = `기존 ${STACK_NAME} 스택 (업데이트)`
 
 // 이미 만든 deploy-wizard 스택을 업데이트하는 안내 (웹 AwsStackGuide 의 ExistingStackHelp) - 접었다 펴는 도움말. 빠른 방법(standalone)과 직접 하기가 같은 글을 쓴다
 // standalone(빠른 방법): 새 ExternalId 를 볼 곳이 이 안뿐이라 템플릿 받기 버튼과 TrustedAwsAccountId·ExternalId 복사 칸을 같이 두고 접어 둔다

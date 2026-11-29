@@ -1,0 +1,18 @@
+{
+  "id": "java_spring",
+  "kind": "raw",
+  "title": "Java / Spring Boot (Maven, 실험 지원 - Dockerfile 전체 생성, 기본 포트 8080)",
+  "language": "java",
+  "support_level": "experimental",
+  "expect": {
+    "port": 8080,
+    "start_any": ["\\bjava\\b.*-jar\\b"],
+    "base_prefixes": ["maven:3", "eclipse-temurin:17", "eclipse-temurin:21", "amazoncorretto:17", "amazoncorretto:21"],
+    "must_contain": [
+      {"name": "maven 빌드", "any": ["(mvn|mvnw)\\b.*\\bpackage\\b"]},
+      {"name": "jar 실행", "any": ["\\.jar"]}
+    ],
+    "must_not_contain": [],
+    "health_paths": ["/actuator/health"]
+  }
+}

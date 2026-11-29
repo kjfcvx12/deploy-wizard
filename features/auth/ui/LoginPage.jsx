@@ -1,9 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 
+import HelpButton from '@shared/ui/HelpButton.jsx'
+
 import { useAuth } from './AuthProvider.jsx'
 import { loginErrorText, safeNext } from './authLogic.js'
 import { loadGoogleIdentity, renderGoogleButton } from './googleIdentity.js'
+import { HELP_TOPICS, loginHelpLines } from './helpTopics.js'
 import { createCredentialHandler, loginViewState } from './loginView.js'
 
 // 로그인 화면 (S-01) - 상단 바 없이 카드 하나. Google 버튼으로만 로그인한다
@@ -35,6 +38,8 @@ export default function LoginPage() {
 
   const view = loginViewState({ config, configError, status })
   const clientId = config?.google_client_id_web ?? null
+  // 소개 글은 "?" 뒤로 - 로그인 단추가 있을 때는 소개, 로그인 없이도 되는 서버면 안내 한 줄이 더해진다
+  const helpLines = loginHelpLines(view.kind === 'ready', Boolean(view.offNote))
 
   // 이미 로그인한 사람은 가려던 곳으로 바로 보낸다
   useEffect(() => {
@@ -58,7 +63,10 @@ export default function LoginPage() {
   return (
     <main className="login-page">
       <div className="card login-card">
-        <h1 className="login-title"><span className="brand-mark">▲</span> AWS 자동 배포 마법사</h1>
+        <div className="title-row login-title-row">
+          <h1 className="login-title"><span className="brand-mark">▲</span> AWS 자동 배포 마법사</h1>
+          {helpLines.length > 0 && <HelpButton topics={HELP_TOPICS} topicKey="login" lines={helpLines} />}
+        </div>
 
         {view.kind === 'loading' && <p className="muted">불러오는 중…</p>}
         {view.kind === 'redirect' && <p className="muted">이동하는 중…</p>}
@@ -74,11 +82,8 @@ export default function LoginPage() {
 
         {(view.kind === 'ready' || view.kind === 'unavailable') && (
           <>
-            {view.offNote && <p className="muted">로그인하지 않아도 쓸 수 있습니다. 로그인하면 내 정보와 개인 토큰을 관리할 수 있습니다.</p>}
-
             {view.kind === 'ready' && (
               <>
-                <p>Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.</p>
                 <div className="login-gis" ref={buttonBox} hidden={busy} />
                 {busy && <button className="login-wait" disabled>로그인하는 중…</button>}
                 {error && <div className="notice err" role="alert">{error}</div>}

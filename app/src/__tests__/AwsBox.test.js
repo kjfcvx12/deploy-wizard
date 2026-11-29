@@ -548,7 +548,7 @@ describe('AWS 상자 - 스택 업데이트', () => {
 
   test('버튼을 누르면 업데이트 안내가 열린다', async () => {
     await open()
-    expect(screen.getByText('스택 업데이트가 필요합니다 — 운영 AWS')).toBeTruthy()
+    expect(screen.getByText('스택 업데이트 — 운영 AWS')).toBeTruthy()
   })
 
   test('업데이트 확인: 아직 예전 버전이면 안내가 열린 채 웹과 같은 글을 보인다', async () => {
@@ -557,7 +557,7 @@ describe('AWS 상자 - 스택 업데이트', () => {
     await fireEvent.press(btn('운영 AWS 업데이트 확인'))
     expect(accountApi.getTemplateStatus).toHaveBeenCalledWith(1)
     expect(await screen.findByText('아직 예전 버전(0)입니다. 스택 상태가 UPDATE_COMPLETE 인지 확인한 뒤 다시 눌러 주세요.')).toBeTruthy()
-    expect(screen.getByText('스택 업데이트가 필요합니다 — 운영 AWS')).toBeTruthy()
+    expect(screen.getByText('스택 업데이트 — 운영 AWS')).toBeTruthy()
     expect(setNotice).not.toHaveBeenCalledWith(STACK_UPDATED_NOTICE)
     expect(btn('운영 AWS 업데이트 확인')).toBeEnabled()
   })
@@ -566,7 +566,7 @@ describe('AWS 상자 - 스택 업데이트', () => {
     accountApi.getTemplateStatus.mockResolvedValue(status({ current_version: 2, update_needed: false }))
     await open()
     await fireEvent.press(btn('운영 AWS 업데이트 확인'))
-    await waitFor(() => expect(screen.queryByText(/스택 업데이트가 필요합니다/)).toBeNull())
+    await waitFor(() => expect(screen.queryByText(/스택 업데이트 — /)).toBeNull())
     expect(setNotice).toHaveBeenLastCalledWith(STACK_UPDATED_NOTICE)
     expect(reload).toHaveBeenCalledTimes(1)
   })
@@ -576,13 +576,13 @@ describe('AWS 상자 - 스택 업데이트', () => {
     await open()
     await fireEvent.press(btn('운영 AWS 업데이트 확인'))
     expect(await screen.findByText('스택을 찾을 수 없습니다')).toBeTruthy()
-    expect(screen.getByText('스택 업데이트가 필요합니다 — 운영 AWS')).toBeTruthy()
+    expect(screen.getByText('스택 업데이트 — 운영 AWS')).toBeTruthy()
   })
 
   test('나중에는 안내를 닫고 아무것도 보내지 않는다', async () => {
     await open()
     await fireEvent.press(btn('운영 AWS 업데이트 안내 나중에'))
-    expect(screen.queryByText(/스택 업데이트가 필요합니다/)).toBeNull()
+    expect(screen.queryByText(/스택 업데이트 — /)).toBeNull()
     expect(accountApi.getTemplateStatus).not.toHaveBeenCalled()
   })
 })

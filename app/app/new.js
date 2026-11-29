@@ -5,6 +5,8 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Stack, useFocusEffect, useRouter } from 'expo-router'
 import { accountApi, adviceApi, deployApi } from '../src/api'
 import AdvicePanel from '../src/components/AdvicePanel'
+import HelpButton from '../src/components/common/HelpButton'
+import { REPO_INPUT_TOPIC } from '../src/helpTopics'
 import { readPickedBlock } from '../src/accounts/pickedBlock'
 import ConnectionPicker, { isUsableConnection, pickDefaultConnection } from '../src/components/ConnectionPicker'
 import NoConnectionHint from '../src/components/NoConnectionHint'
@@ -42,15 +44,15 @@ function ChoiceRow({ label, tag, selected, onPress }) {
 // 블록이 실제로 쓰는 AWS·GitHub 번호 - 이 번호가 바뀌면 분석 결과가 낡은 것이다
 const effectiveIds = (item) => `${item?.aws?.status === 'verified' ? item.aws.a_id : ''}|${item?.github?.status === 'active' ? item.github.g_id : ''}`
 
-// 아래 안내 문장 - 브랜치 기본값, GitHub 연결 여부에 따라 달라진다
-function helperText(githubId, repoCount, hasBlocks) {
+// 레포 입력 "?" 팝업의 문단들 - 브랜치 기본값 한 문단 + GitHub 연결 여부에 따라 달라지는 한 문단 (웹 repoInputHelpLines 와 같은 짜임)
+function helperLines(githubId, repoCount, hasBlocks) {
   const base = '브랜치를 고르지 않으면 레포의 기본 브랜치를 분석합니다.'
   if (githubId) {
     const list = repoCount > 0 ? ` — 아래 목록에서 이 계정의 레포 ${repoCount}개를 고를 수 있습니다` : ''
-    return `${base} GitHub 연결을 골랐으니 private 레포도 됩니다${list}.`
+    return [base, `GitHub 연결을 골랐으니 private 레포도 됩니다${list}.`]
   }
-  if (hasBlocks) return `${base} 지금은 public 레포만 됩니다 — private 레포는 위에서 GitHub 연결을 고르세요.`
-  return `${base} 지금은 public 레포만 됩니다 — private 레포는 계정 연결 화면에서 GitHub 연결을 만든 뒤 쓸 수 있습니다.`
+  if (hasBlocks) return [base, '지금은 public 레포만 됩니다 — private 레포는 위에서 GitHub 연결을 고르세요.']
+  return [base, '지금은 public 레포만 됩니다 — private 레포는 계정 연결 화면에서 GitHub 연결을 만든 뒤 쓸 수 있습니다.']
 }
 
 // 새 배포 화면 (S-03, S-20) - 두 단계: [분석](읽기만 함) -> 결과를 보고 [이 레포로 배포]. 입력이 바뀌면 이전 분석 결과는 지운다
@@ -325,9 +327,9 @@ export default function NewDeployScreen() {
               {analyzing && <ActivityIndicator size="small" color={colors.accentText} />}
               <Text style={[styles.buttonText, { color: colors.accentText }]}>{analyzing ? '분석 중...' : '분석'}</Text>
             </Pressable>
+            <HelpButton topic={REPO_INPUT_TOPIC} title={REPO_INPUT_TOPIC} lines={helperLines(githubId, repositories.length, connections.length > 0)} style={styles.help} />
           </View>
   
-          <Text style={[styles.helper, { color: colors.muted }]}>{helperText(githubId, repositories.length, connections.length > 0)}</Text>
           {!!error && !advice && <ErrorNotice message={error} />}
   
           {advice && (
@@ -374,7 +376,7 @@ const styles = StyleSheet.create({
   },
   outline: { borderWidth: 1 },
   buttonText: { fontSize: 15, fontWeight: '700' },
-  helper: { fontSize: 13, lineHeight: 18 },
+  help: { alignSelf: 'center' },
   notice: { padding: spacing.lg, borderRadius: radius.md },
   noticeText: { fontSize: 14, lineHeight: 20 },
 })

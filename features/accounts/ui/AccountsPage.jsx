@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 
 import AccountBox from './AccountBox.jsx'
 import FormModal from './FormModal.jsx'
-import HelpButton from './HelpButton.jsx'
+import HelpButton from '@shared/ui/HelpButton.jsx'
+import { HELP_TOPICS } from './helpTopics.js'
 import { accountsApi } from './api.js'
 import AwsStackGuide from './AwsStackGuide.jsx'
 import AwsStackUpdateGuide from './AwsStackUpdateGuide.jsx'
@@ -421,7 +422,7 @@ export default function AccountsPage() {
       <div className="row spread" style={{ marginBottom: 12 }}>
         <div className="row">
           <h1 className="page-title">계정</h1>
-          <HelpButton topicKey="page" empty={connections?.length === 0} />
+          <HelpButton topics={HELP_TOPICS} topicKey="page" extra={connections?.length === 0} />
         </div>
         {connections?.length === 0 && <button className="primary" onClick={openAddDialog} disabled={busy}>＋ 블록 추가</button>}
       </div>
@@ -454,7 +455,7 @@ export default function AccountsPage() {
             <div className="account-boxes">
               <AccountBox
                 title="AWS 계정"
-                help={!block.aws ? <HelpButton topicKey="awsNone" /> : null}
+                help={!block.aws ? <HelpButton topics={HELP_TOPICS} topicKey="awsNone" /> : null}
                 badge={awsPicked
                   ? { text: AWS_STATUS_LABEL[account.status] || account.status, tone: account.status === 'verified' ? 'ok' : account.status === 'invalid' ? 'err' : '' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -476,7 +477,7 @@ export default function AccountsPage() {
                     <div className="deploy-meta">
                       {account.aws_account_id ? `계정 ${account.aws_account_id}` : '역할 미등록'}
                       {account.role_arn && ` · ${account.role_arn.split('/').pop()}`}
-                      {!account.aws_account_id && <HelpButton topicKey="awsNoRole" />}
+                      {!account.aws_account_id && <HelpButton topics={HELP_TOPICS} topicKey="awsNoRole" />}
                     </div>
                   </>
                 )}
@@ -505,7 +506,7 @@ export default function AccountsPage() {
 
               <AccountBox
                 title="GitHub 계정"
-                help={!block.github ? <HelpButton topicKey="githubNone" /> : null}
+                help={!block.github ? <HelpButton topics={HELP_TOPICS} topicKey="githubNone" /> : null}
                 badge={githubPicked
                   ? { text: GITHUB_STATUS_LABEL[github.status] || github.status, tone: github.status === 'active' ? 'ok' : 'err' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -536,7 +537,7 @@ export default function AccountsPage() {
               <div className="account-choose">
                 <span className="muted small">{blockIndex + 1} / {connections.length}</span>
                 <button className={blockPicked ? '' : 'primary'} onClick={() => pickBlock(block.c_id)} disabled={busy || blockPicked}>{blockPicked ? '선택됨' : '선택'}</button>
-                <HelpButton topicKey="blockPick" />
+                <HelpButton topics={HELP_TOPICS} topicKey="blockPick" />
               </div>
               <button className="account-arrow" onClick={() => moveBlock(blockIndex, 1)} disabled={busy || connections.length < 2} aria-label="다음 블록">›</button>
             </div>
@@ -578,7 +579,7 @@ export default function AccountsPage() {
       <dialog ref={updateDialog} className="wide">
         {updateInfo && (
           <>
-            <h2 style={{ marginTop: 0 }}>스택 업데이트가 필요합니다 — {updateInfo.label}</h2>
+            <h2 style={{ marginTop: 0 }}>스택 업데이트 — {updateInfo.label}</h2>
             <AwsStackUpdateGuide info={updateInfo} />
             {updateInfo.checked && <div className="notice warn">아직 예전 버전({updateInfo.current_version})입니다. 스택 상태가 UPDATE_COMPLETE 인지 확인한 뒤 다시 눌러 주세요.</div>}
             {error && <div className="notice err">{error}</div>}

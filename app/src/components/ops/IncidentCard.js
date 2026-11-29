@@ -43,7 +43,7 @@ export default function IncidentCard({ d_id, i_id, label, onPress, refreshKey })
       ]}
     >
       <View style={styles.head}>
-        <Text style={[styles.cardTitle, { color: colors.warn }]}>{label ? `문제가 있습니다 · ${label}` : '문제가 있습니다'}</Text>
+        <Text style={[styles.cardTitle, { color: colors.warn }]}>{label ? `문제 발생 · ${label}` : '문제 발생'}</Text>
         {!!incident && <IncidentBadge status={incident.status} />}
       </View>
       <Text style={[styles.summary, wrapAnywhere, { color: colors.text }]}>{summary}</Text>

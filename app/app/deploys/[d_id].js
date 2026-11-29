@@ -13,6 +13,7 @@ import HealthDot from '../../src/components/ops/HealthDot'
 import IncidentCard from '../../src/components/ops/IncidentCard'
 import { problemLabel } from '../../src/components/ops/ProblemBanner'
 import PushSetupCard from '../../src/components/ops/PushSetupCard'
+import HelpButton from '../../src/components/common/HelpButton'
 import StatusBadge from '../../src/components/StatusBadge'
 import StepProgress from '../../src/components/StepProgress'
 import { Button, Card, Collapsible, Notice } from '../../src/components/ui'
@@ -21,6 +22,7 @@ import { confirmAction } from '../../src/confirm'
 import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
 import { useAuthReady } from '../../src/auth/readyContext'
+import { STOPPED_COST_LINE, STOPPED_HELP } from '../../src/helpTopics'
 import { monoFont, radius, spacing, useColors } from '../../src/theme'
 
 // 갱신 간격 (웹 DeployDetailPage 와 같다) - 진행 중이거나 로그가 들어오는 동안 1.5초, 조회가 실패하면 5초, 떠 있는 동안은 30초 (새 문제가 생기면 카드·점이 나타나게)
@@ -227,10 +229,11 @@ function DeployDetail({ d_id }) {
 
         {status === 'stopped' && (
           <Card style={styles.stack}>
-            <Text style={[styles.strong, { color: colors.text }]}>멈춘 상태입니다.</Text>
-            <Text style={[styles.small, { color: colors.muted }]}>
-              컨테이너와 주소는 내려갔습니다. 이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.
-            </Text>
+            <View style={styles.stoppedRow}>
+              <Text style={[styles.strong, styles.stoppedText, { color: colors.text }]}>멈춘 상태입니다.</Text>
+              <HelpButton {...STOPPED_HELP} />
+            </View>
+            <Text style={[styles.small, { color: colors.muted }]}>{STOPPED_COST_LINE}</Text>
             <Button variant="primary" label="다시 켜기" onPress={start} disabled={busy} />
           </Card>
         )}
@@ -320,6 +323,8 @@ const styles = StyleSheet.create({
   tag: { paddingHorizontal: 10, paddingVertical: 2, borderRadius: radius.pill },
   tagText: { fontSize: 12, fontWeight: '700' },
   strong: { fontSize: 15, fontWeight: '700' },
+  stoppedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  stoppedText: { flexShrink: 1 },
   small: { fontSize: 13, lineHeight: 19 },
   code: { borderRadius: radius.sm, marginTop: spacing.sm },
   codeContent: { padding: spacing.md },

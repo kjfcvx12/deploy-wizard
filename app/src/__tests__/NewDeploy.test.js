@@ -234,7 +234,11 @@ describe('새 배포 화면', () => {
     await render(<NewDeploy />)
     await waitFor(() => expect(accountApi.getConnections).toHaveBeenCalled())
     expect(screen.queryByText(/연결 안 함/)).toBeNull()
+    // 안내 문장은 화면에 없고 "레포 입력" ? 팝업 안에 있다
+    expect(screen.queryByText(/지금은 public 레포만 됩니다/)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 레포 입력' }))
     expect(screen.getByText(/지금은 public 레포만 됩니다/)).toBeTruthy()
+    expect(screen.getByText(/브랜치를 고르지 않으면 레포의 기본 브랜치를 분석합니다/)).toBeTruthy()
   })
 
   test('연결 블록을 고르면 그 AWS 계정과 GitHub 설치로 분석하고 레포 목록이 나온다', async () => {
@@ -262,6 +266,8 @@ describe('새 배포 화면', () => {
     accountApi.getConnections.mockResolvedValue([block(1, '회사', 5, 3)])
     await render(<NewDeploy />)
     await waitFor(() => expect(accountApi.getGithubRepositories).toHaveBeenCalledWith(3))
+    expect(screen.queryByText(/GitHub 연결을 골랐으니 private 레포도 됩니다/)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 레포 입력' }))
     expect(screen.getByText(/GitHub 연결을 골랐으니 private 레포도 됩니다/)).toBeTruthy()
   })
 
@@ -391,7 +397,7 @@ describe('새 배포 화면 - 늦은 응답과 접근성 (수정 1차)', () => {
 })
 
 describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
-  const HINT = '연결된 계정이 없습니다. 계정 연결을 하면 비공개 레포와 내 AWS 계정으로 배포할 수 있습니다.'
+  const HINT = '연결된 계정이 없습니다.'
   const TWO = [block(1, '회사', 5, 3), block(2, '개인', 6, 4)]
 
   test('여러 블록이면 계정 연결 화면에서 선택해 둔 블록을 미리 고르고 그 레포 목록을 부른다', async () => {
@@ -489,6 +495,11 @@ describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
   test('쓸 수 있는 블록이 없으면 안내와 [계정 열기] 버튼이 나오고, 누르면 /accounts 로 간다', async () => {
     await render(<NewDeploy />)
     expect(await screen.findByText(HINT)).toBeTruthy()
+    // 한 줄 상태만 보이고 긴 안내는 ? 팝업 안에 있다
+    expect(screen.queryByText(/계정 연결을 하면 비공개 레포와 내 AWS 계정으로 배포할 수 있습니다/)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 연결된 계정 없음' }))
+    expect(screen.getByText('계정 연결을 하면 비공개 레포와 내 AWS 계정으로 배포할 수 있습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 연결된 계정 없음' }))
     const button = screen.getByRole('button', { name: '계정 열기' })
     expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44)
     await fireEvent.press(button)
@@ -529,7 +540,7 @@ describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
 })
 
 describe('새 배포 화면 - 돌아왔을 때 연결 목록 다시 받기 (최종 검토 3)', () => {
-  const HINT = '연결된 계정이 없습니다. 계정 연결을 하면 비공개 레포와 내 AWS 계정으로 배포할 수 있습니다.'
+  const HINT = '연결된 계정이 없습니다.'
   const ONE_BLOCK = [block(1, '회사', 5, 3)]
   const TWO = [block(1, '회사', 5, 3), block(2, '개인', 6, 4)]
   const regain = async () => { await act(async () => { mockFocus.regain() }) }

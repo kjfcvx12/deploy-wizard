@@ -1,0 +1,17 @@
+{
+  "id": "node_express",
+  "kind": "fill",
+  "title": "Node.js / Express (start 스크립트 있음, 포트 4000 코드에 고정)",
+  "language": "node",
+  "support_level": "official",
+  "expect": {
+    "port": 4000,
+    "start_any": ["\\b(npm (run )?start|node (\\./)?server\\.js)\\b"],
+    "base_prefixes": ["node:20", "node:22", "node:24"],
+    "must_contain": [
+      {"name": "npm 으로 설치", "any": ["npm (ci|install)"]}
+    ],
+    "must_not_contain": [],
+    "health_paths": ["/health"]
+  }
+}

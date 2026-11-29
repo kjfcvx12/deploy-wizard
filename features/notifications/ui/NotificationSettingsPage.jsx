@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
+import HelpButton from '@shared/ui/HelpButton.jsx'
 import SettingSwitch from '@shared/ui/SettingSwitch.jsx'
 
 import { notificationApi } from './api.js'
-import { KIND_HINT, MAIL_HINT, NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, PUSH_HINT_WEB } from './constants.js'
+import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL } from './constants.js'
+import { HELP_TOPICS } from './helpTopics.js'
 import { kindsAfterToggle, readSettingValues } from './logic.js'
 
 const SAVED_TEXT = '저장했습니다'
@@ -149,13 +151,16 @@ export default function NotificationSettingsPage() {
     <>
       <p className="small back-link"><Link to="/notifications">← 알림</Link></p>
 
-      <h1 className="settings-heading">알림 설정</h1>
+      <div className="title-row" style={{ marginBottom: 16 }}>
+        <h1 className="settings-heading">알림 설정</h1>
+        <HelpButton topics={HELP_TOPICS} topicKey="save" />
+      </div>
 
       <h2 className="settings-group-title">받는 방법</h2>
       <div className="settings-list">
         <SettingSwitch
           title="메일 받기"
-          description={MAIL_HINT}
+          help={<HelpButton topics={HELP_TOPICS} topicKey="mail" />}
           checked={values.notify_email}
           busy={!!busy.notify_email}
           label="메일 받기"
@@ -163,7 +168,7 @@ export default function NotificationSettingsPage() {
         />
         <SettingSwitch
           title="푸시 받기"
-          description={PUSH_HINT_WEB}
+          help={<HelpButton topics={HELP_TOPICS} topicKey="push" />}
           checked={values.notify_push}
           busy={!!busy.notify_push}
           label="푸시 받기"
@@ -171,13 +176,15 @@ export default function NotificationSettingsPage() {
         />
       </div>
 
-      <h2 className="settings-group-title">알림 종류</h2>
+      <div className="title-row settings-group-title">
+        <h2>알림 종류</h2>
+        <HelpButton topics={HELP_TOPICS} topicKey="kinds" />
+      </div>
       <div className="settings-list">
         {NOTIFICATION_KINDS.map((kind) => (
           <SettingSwitch
             key={kind}
             title={NOTIFICATION_KIND_LABEL[kind]}
-            description={KIND_HINT[kind]}
             checked={values.kinds.includes(kind)}
             busy={!!busy.kinds}
             label={`${NOTIFICATION_KIND_LABEL[kind]} 알림`}
@@ -190,8 +197,6 @@ export default function NotificationSettingsPage() {
       <div role="status" aria-live="polite" aria-atomic="true">
         {!!message && <div ref={noticeRef} className={`notice ${message.tone}`} style={{ marginTop: 0, marginBottom: 12 }}>{message.text}</div>}
       </div>
-
-      <p className="muted small">끈 종류는 알림 목록에도 남지 않습니다. 변경은 누르는 즉시 저장됩니다.</p>
     </>
   )
 }

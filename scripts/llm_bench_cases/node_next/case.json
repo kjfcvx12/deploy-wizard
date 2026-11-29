@@ -1,0 +1,18 @@
+{
+  "id": "node_next",
+  "kind": "fill",
+  "title": "Node.js / Next.js 14 (TypeScript, 빌드 필요, devDependencies 필요)",
+  "language": "node",
+  "support_level": "official",
+  "expect": {
+    "port": 3000,
+    "start_any": ["\\b(npm (run )?start|(npx )?next start)\\b"],
+    "base_prefixes": ["node:18", "node:20", "node:22", "node:24"],
+    "must_contain": [
+      {"name": "빌드 단계", "any": ["npm run build", "next build"]},
+      {"name": "devDependencies 설치 (템플릿이 NODE_ENV=production)", "any": ["--include=dev", "--production=false", "NODE_ENV=development"]}
+    ],
+    "must_not_contain": [],
+    "health_paths": ["/"]
+  }
+}

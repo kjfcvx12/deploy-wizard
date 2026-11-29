@@ -84,6 +84,9 @@ describe('알림 설정 - 처음 값', () => {
     expect(checked('배포 실패 알림')).toBe(true)
     expect(checked('새 커밋 알림')).toBe(true)
     expect(checked('문제 감지 알림')).toBe(false)
+    // 메일 설명 문구는 화면에 없고 줄 오른쪽 ? 팝업 안에 있다
+    expect(screen.queryByText('서버에 메일 설정이 있을 때만 보내집니다')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 메일 받기' }))
     expect(screen.getByText('서버에 메일 설정이 있을 때만 보내집니다')).toBeTruthy()
     expect(notificationApi.getSettings).toHaveBeenCalledTimes(1)
   })
@@ -253,27 +256,30 @@ describe('알림 설정 - 메일·종류 스위치', () => {
     expect(screen.getByText('모르는 종류입니다')).toBeTruthy()
   })
 
-  test('종류 섹션에 끈 종류는 앱 안 알림 목록에도 남지 않는다는 안내가 있다', async () => {
+  test('끈 종류는 앱 안 알림 목록에도 남지 않는다는 안내는 화면에 없고 받을 알림의 ? 팝업 안에 있다', async () => {
     await open()
+    expect(screen.queryByText('끈 종류는 앱 안 알림 목록에도 남지 않습니다')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 받을 알림' }))
     expect(screen.getByText('끈 종류는 앱 안 알림 목록에도 남지 않습니다')).toBeTruthy()
   })
 
-  test('저장 성공 안내가 맨 아래 자리에 뜨고 기본 글을 대신한다', async () => {
+  test('저장 성공 안내가 맨 아래 자리에 뜨고 3초 뒤 사라진다 ("변경은 누르는 즉시 저장됩니다." 는 머리 줄의 ? 팝업 안에 있다)', async () => {
     await open()
-    expect(screen.getByText('변경은 누르는 즉시 저장됩니다.')).toBeTruthy()
+    expect(screen.queryByText('변경은 누르는 즉시 저장됩니다.')).toBeNull()
     await fireEvent.press(row('메일 받기'))
     await flush()
     expect(screen.getByText('저장했습니다')).toBeTruthy()
-    expect(screen.queryByText('변경은 누르는 즉시 저장됩니다.')).toBeNull()
     await act(async () => { jest.advanceTimersByTime(3500) })
+    expect(screen.queryByText('저장했습니다')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 설정 저장' }))
     expect(screen.getByText('변경은 누르는 즉시 저장됩니다.')).toBeTruthy()
   })
 
-  test('종류 설명은 처음엔 접혀 있고 [설명 보기] 로 펼친다 (accessibilityHint 로는 항상 있다)', async () => {
+  test('종류 설명은 화면에 없고 ? 팝업 안에 있다 (accessibilityHint 로는 항상 있다)', async () => {
     await open()
     expect(screen.queryByText(/실행 중인 서비스에 문제가 감지됐을 때/)).toBeNull()
     expect(row('문제 감지 알림').props.accessibilityHint).toBe('실행 중인 서비스에 문제가 감지됐을 때')
-    await fireEvent.press(screen.getByRole('button', { name: '설명 보기' }))
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 받을 알림' }))
     expect(screen.getByText('문제 감지 — 실행 중인 서비스에 문제가 감지됐을 때')).toBeTruthy()
   })
 
@@ -544,8 +550,11 @@ describe('알림 설정 - 푸시 스위치는 이 기기가 준비됐을 때만 
     expect(checked('푸시 받기')).toBe(false)
   })
 
-  test('푸시 줄 아래에 "모든 기기에 적용" 안내가 있다', async () => {
+  test('"모든 기기에 적용" 안내는 화면에 없고 푸시 받기 ? 팝업 안에 설명과 함께 있다', async () => {
     await open()
+    expect(screen.queryByText('이 설정은 모든 기기에 적용됩니다')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 푸시 받기' }))
     expect(screen.getByText('이 설정은 모든 기기에 적용됩니다')).toBeTruthy()
+    expect(screen.getByText(/이 기기로 문제와 배포 소식을 바로 받습니다/)).toBeTruthy()
   })
 })

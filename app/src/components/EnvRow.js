@@ -49,7 +49,7 @@ function EnvRow({ row, busy, onPut, onClear }) {
         </View>
       ) : kind === 'unknown' ? (
         <View style={styles.stack}>
-          <Text style={[styles.note, { color: colors.muted }]}>이 변수는 어떤 종류인가요?</Text>
+          <Text style={[styles.note, { color: colors.muted }]}>변수 종류</Text>
           <View style={styles.actions}>
             {ENV_KINDS.map((k) => (
               <Button key={k.key} label={k.label} accessibilityLabel={`${name} 종류: ${k.label}`} onPress={() => { onPut(name, { kind: k.key }) }} disabled={busy} />

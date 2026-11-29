@@ -2,7 +2,7 @@ import { StyleSheet, View } from 'react-native'
 import { Text } from '../Text'
 import { Button, Card } from '../ui'
 import { spacing, useColors, wrapAnywhere } from '../../theme'
-import HelpButton from './HelpButton'
+import HelpButton from '../common/HelpButton'
 
 // 선택 버튼의 설명 - 도움말(?) 안에만 둔다
 export const PICK_HELP = '선택한 블록이 새 배포에서 미리 골라집니다.'

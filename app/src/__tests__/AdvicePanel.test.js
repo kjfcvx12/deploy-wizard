@@ -44,11 +44,21 @@ describe('분석 결과 패널', () => {
     expect(screen.getByText('앱 폴더: backend')).toBeTruthy()
     expect(screen.getByText('추천 수준: 보통')).toBeTruthy()
     expect(screen.getByText('확신도 보통')).toBeTruthy()
-    expect(screen.getByText('왜 이렇게 추천했나')).toBeTruthy()
+    expect(screen.getByText('추천 이유')).toBeTruthy()
+    expect(screen.queryByText('왜 이렇게 추천했나')).toBeNull()
     expect(screen.getByText('sqlalchemy 라이브러리를 사용해 중간 사양으로 잡았습니다 (requirements.txt)')).toBeTruthy()
     expect(screen.getByText('필요한 것')).toBeTruthy()
     expect(screen.getByText('환경변수 4개 입력이 필요합니다')).toBeTruthy()
-    expect(screen.getByText('분석은 읽기만 합니다. 배포를 누르기 전에는 AWS에 아무것도 만들지 않습니다.')).toBeTruthy()
+  })
+
+  test('"분석은 읽기만 합니다" 안내는 화면에 없고, 제목 옆 ? 를 누르면 팝업에 있다', async () => {
+    await setup()
+    const NOTE = '분석은 읽기만 합니다. 배포를 누르기 전에는 AWS에 아무것도 만들지 않습니다.'
+    expect(screen.queryByText(NOTE)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 분석 결과' }))
+    expect(screen.getByText(NOTE)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 분석 결과' }))
+    expect(screen.queryByText(NOTE)).toBeNull()
   })
 
   test('비용이 null 이면 계산할 수 없다는 문장이고 0 은 나오지 않는다', async () => {
@@ -121,7 +131,7 @@ describe('분석 결과 패널', () => {
 
   test('이유, 필요한 것, 알 수 없었던 것이 비면 그 제목을 그리지 않는다', async () => {
     await setup({ reasons: [], needs: [], unknowns: [] })
-    expect(screen.queryByText('왜 이렇게 추천했나')).toBeNull()
+    expect(screen.queryByText('추천 이유')).toBeNull()
     expect(screen.queryByText('필요한 것')).toBeNull()
     expect(screen.queryByText(/알 수 없었던 것/)).toBeNull()
     expect(screen.getByText('이 레포로 배포')).toBeTruthy()

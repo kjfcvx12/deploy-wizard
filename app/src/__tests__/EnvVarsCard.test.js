@@ -71,6 +71,8 @@ const open = async (props = {}) => {
   await screen.findByText('환경변수')
   return { onContinued, onRedeploy, view, ui }
 }
+const INTRO = '코드에서 필요한 값을 찾았습니다. 값은 이 화면에서만 입력하고, 한 번 저장하면 다시 보여 드리지 않습니다.'
+const MISSING = '자동으로 찾지 못한 변수가 있을 수 있습니다. 배포 후 앱이 시작하지 못하면 알려 드립니다.'
 const button = (name) => screen.getByRole('button', { name })
 const isDisabled = (name) => !!button(name).props.accessibilityState?.disabled
 const input = (name) => screen.getByLabelText(`${name} 값`)
@@ -78,8 +80,14 @@ const input = (name) => screen.getByLabelText(`${name} 값`)
 describe('환경변수 카드 - 묶음과 안내', () => {
   test('머리말, 항상 보이는 경고, 묶음 제목과 개수', async () => {
     await open()
-    expect(screen.getByText('코드에서 필요한 값을 찾았습니다. 값은 이 화면에서만 입력하고, 한 번 저장하면 다시 보여 드리지 않습니다.')).toBeTruthy()
-    expect(screen.getByText('자동으로 찾지 못한 변수가 있을 수 있습니다. 배포 후 앱이 시작하지 못하면 알려 드립니다.')).toBeTruthy()
+    // 머리말·"자동으로 찾지 못한 변수" 안내는 화면에 없고 제목 옆 ? 팝업 안에 있다
+    expect(screen.queryByText(INTRO)).toBeNull()
+    expect(screen.queryByText(MISSING)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 환경변수' }))
+    expect(screen.getByText(INTRO)).toBeTruthy()
+    expect(screen.getByText(MISSING)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 환경변수' }))
+    expect(screen.queryByText(INTRO)).toBeNull()
     expect(screen.getByText('꼭 필요해 보이는 것')).toBeTruthy()
     expect(screen.getByText('종류를 모르는 것')).toBeTruthy()
     expect(screen.getByText(/기본값이 있어 비워도 되는 것/)).toBeTruthy()
@@ -88,6 +96,9 @@ describe('환경변수 카드 - 묶음과 안내', () => {
     expect(screen.getAllByText('(2)').length).toBeGreaterThan(0)
     expect(screen.getByText('MY_THING_URL')).toBeTruthy()
     expect(screen.getByText('DATABASE_URL')).toBeTruthy()
+    // 종류를 모르는 줄의 라벨은 명사형이다
+    expect(screen.getByText('변수 종류')).toBeTruthy()
+    expect(screen.queryByText('이 변수는 어떤 종류인가요?')).toBeNull()
   })
 
   test('접힌 묶음은 눌러야 열린다', async () => {

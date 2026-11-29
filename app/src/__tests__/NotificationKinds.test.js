@@ -49,41 +49,37 @@ describe('알림 종류 - 타일', () => {
   })
 })
 
-describe('알림 종류 - 설명 접기', () => {
+describe('알림 종류 - 설명은 ? 팝업 안', () => {
   test('처음에는 설명 글이 안 보이고 accessibilityHint 로는 항상 있다', async () => {
     await draw()
     expect(screen.queryByText(new RegExp(KIND_HINT.incident_opened))).toBeNull()
     expect(tile('문제 감지').props.accessibilityHint).toBe(KIND_HINT.incident_opened)
-    expect(screen.getByRole('button', { name: '설명 보기' }).props.accessibilityState.expanded).toBe(false)
+    expect(screen.queryByText('설명 보기')).toBeNull()
   })
 
-  test('설명 보기 를 누르면 7줄 설명이 모두 보이고 버튼 글이 설명 닫기 로 바뀌며 expanded 가 true', async () => {
+  test('제목 옆 ? 를 누르면 7줄 설명과 끈 종류 안내가 모두 팝업에 보인다', async () => {
     await draw()
-    await fireEvent.press(screen.getByRole('button', { name: '설명 보기' }))
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 받을 알림' }))
     for (const kind of NOTIFICATION_KINDS) {
       expect(screen.getByText(`${NOTIFICATION_KIND_LABEL[kind]} — ${KIND_HINT[kind]}`)).toBeTruthy()
     }
-    expect(screen.queryByRole('button', { name: '설명 보기' })).toBeNull()
-    expect(screen.getByRole('button', { name: '설명 닫기' }).props.accessibilityState.expanded).toBe(true)
+    expect(screen.getByText(FOOT)).toBeTruthy()
   })
 
-  test('다시 누르면 접힌다', async () => {
+  test('닫으면 설명이 사라지고, 끈 종류 안내도 화면에는 없다', async () => {
     await draw()
-    await fireEvent.press(screen.getByRole('button', { name: '설명 보기' }))
-    await fireEvent.press(screen.getByRole('button', { name: '설명 닫기' }))
+    expect(screen.queryByText(FOOT)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 받을 알림' }))
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 받을 알림' }))
     expect(screen.queryByText(new RegExp(KIND_HINT.incident_opened))).toBeNull()
-    expect(screen.getByRole('button', { name: '설명 보기' })).toBeTruthy()
+    expect(screen.queryByText(FOOT)).toBeNull()
   })
 
-  test('설명 토글 버튼은 44pt 이상이다', async () => {
-    await draw()
-    expect(StyleSheet.flatten(screen.getByRole('button', { name: '설명 보기' }).props.style).minHeight).toBeGreaterThanOrEqual(44)
-  })
-
-  test('끈 종류는 앱 안 알림 목록에도 남지 않습니다 글이 접힘/펼침 모두에서 보인다', async () => {
-    await draw()
-    expect(screen.getByText(FOOT)).toBeTruthy()
-    await fireEvent.press(screen.getByRole('button', { name: '설명 보기' }))
-    expect(screen.getByText(FOOT)).toBeTruthy()
+  test('? 버튼은 44pt 이상이고 누른다고 종류가 바뀌지 않는다', async () => {
+    const { onToggle } = await draw()
+    const help = screen.getByRole('button', { name: '도움말: 받을 알림' })
+    expect(StyleSheet.flatten(help.props.style).height).toBeGreaterThanOrEqual(44)
+    await fireEvent.press(help)
+    expect(onToggle).not.toHaveBeenCalled()
   })
 })

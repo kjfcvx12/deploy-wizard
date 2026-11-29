@@ -15,6 +15,9 @@ TEST_DB=TEST_DATA / f"test-{os.getpid()}.db"
 # timeout=10 - 앞선 시험이 남긴 백그라운드 작업이 잠깐 쓰기 잠금을 쥐고 있어도 다음 시험의 표 만들기가 "database is locked" 로 바로 죽지 않게 기다린다
 os.environ["DB_URL"]=f"sqlite+aiosqlite:///{TEST_DB.as_posix()}?timeout=10"
 os.environ["LLM_ENABLED"]="false"
+# 실제 .env 의 LLM 키가 시험에 새어 들어가지 않게 비운다 (빈 값은 '키 없음')
+os.environ["GEMINI_API_KEY"]=""
+os.environ["ANTHROPIC_API_KEY"]=""
 os.environ["WORK_DIR"]=str(TEST_DATA / "work")
 os.environ["CACHE_DIR"]=str(TEST_DATA / "cache")
 # shared/secrets.py 테스트용 고정 키 - 실제 운영 키가 아니다

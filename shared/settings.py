@@ -2,6 +2,19 @@ from pydantic_settings import BaseSettings
 from pydantic import Field
 from pathlib import Path
 
+# 제공자별 기본 모델 - gemini 는 공식 문서(aistudio.google.com/docs/models·pricing, 2026-11-29)에서 Stable 이고 무료 등급이 있는 가장 싼 flash-lite. 바뀌면 docs/llm-notes.md 와 함께 고친다
+LLM_DEFAULT_MODELS={"anthropic": "claude-opus-5", "gemini": "gemini-3.5-flash-lite"}
+
+
+# LLM_MODEL 이 다른 제공자의 모델 이름이면 (예: gemini 가 주인데 LLM_MODEL=claude-…) 쓰지 않는다
+def _llm_model_of_other_provider(model:str, provider:str) -> bool:
+    lowered=model.lower()
+    if provider == "gemini":
+        return lowered.startswith("claude")
+
+    return lowered.startswith("gemini")
+
+
 #BaseSettings 환경변수 기반 설정 관리 클래스(DB, AWS, LLM 관련설정)
 #alias로 환경변수값이 있는지 확인->해당 값으로 필드 채움
 class Settings(BaseSettings):
@@ -23,7 +36,16 @@ class Settings(BaseSettings):
 
     # LLM
     llm_enabled:bool=Field(True, alias="LLM_ENABLED")
-    llm_model:str=Field("claude-opus-5", alias="LLM_MODEL")
+    # 쉼표로 이은 순서 목록 - 앞이 주(primary), 뒤는 자동 대체(fallback). 키가 없는 제공자는 건너뛴다. 값: anthropic | gemini
+    llm_provider:str=Field("anthropic,gemini", alias="LLM_PROVIDER")
+    # 주 제공자가 쓸 모델 (옛 설정 호환). 비우면 제공자별 기본값
+    llm_model:str|None=Field(None, alias="LLM_MODEL")
+    llm_model_anthropic:str|None=Field(None, alias="LLM_MODEL_ANTHROPIC")
+    llm_model_gemini:str|None=Field(None, alias="LLM_MODEL_GEMINI")
+    # API 키 - .env 에 둬도 되고 환경변수에 둬도 된다 (같은 이름이 둘 다 있으면 pydantic-settings 규칙대로 환경변수가 먼저).
+    # 값이 있으면 SDK 에 직접 넘기고, 없으면 SDK 가 자기 환경 탐색(ANTHROPIC_API_KEY·프로파일 / GOOGLE_API_KEY·GEMINI_API_KEY)을 한다. 로그·응답에 내보내지 않는다
+    anthropic_api_key:str|None=Field(None, alias="ANTHROPIC_API_KEY")
+    gemini_api_key:str|None=Field(None, alias="GEMINI_API_KEY")
 
     # 빌드
     work_dir:str=Field("./data/work", alias="WORK_DIR")
@@ -141,6 +163,29 @@ class Settings(BaseSettings):
     @property
     def managed_tags(self) -> list[dict]:
         return [{"key": self.managed_tag_key, "value": self.managed_tag_value}]
+
+    # LLM 제공자 순서 목록 - 모르는 이름·중복은 버리고, 비면 anthropic 하나
+    @property
+    def llm_provider_list(self) -> list[str]:
+        names=[]
+        for raw in (self.llm_provider or "").split(","):
+            name=raw.strip().lower()
+            if name in LLM_DEFAULT_MODELS and name not in names:
+                names.append(name)
+
+        return names or ["anthropic"]
+
+    # 제공자가 쓸 모델 - 제공자별 설정 > (주 제공자일 때만) LLM_MODEL > 기본값
+    def llm_model_for(self, provider:str) -> str:
+        specific=self.llm_model_anthropic if provider == "anthropic" else self.llm_model_gemini
+        if specific and specific.strip():
+            return specific.strip()
+
+        legacy=(self.llm_model or "").strip()
+        if legacy and self.llm_provider_list[0] == provider and not _llm_model_of_other_provider(legacy, provider):
+            return legacy
+
+        return LLM_DEFAULT_MODELS.get(provider, LLM_DEFAULT_MODELS["anthropic"])
 
     @property
     def work_path(self) -> Path:

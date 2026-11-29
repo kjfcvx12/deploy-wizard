@@ -8,7 +8,7 @@ import { githubCheckNotice } from '../../accounts/notices'
 import { radius, spacing, useColors, wrapAnywhere } from '../../theme'
 import { Button } from '../ui'
 import ExistingPicker from './ExistingPicker'
-import HelpButton from './HelpButton'
+import HelpButton from '../common/HelpButton'
 
 const OPEN_ERROR = '주소를 열 수 없습니다'
 

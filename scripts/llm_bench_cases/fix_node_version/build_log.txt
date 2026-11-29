@@ -1,0 +1,39 @@
+#9 [5/7] RUN npm ci --include=dev
+#9 3.912 npm WARN EBADENGINE Unsupported engine {
+#9 3.912 npm WARN EBADENGINE   package: 'vite@6.0.11',
+#9 3.912 npm WARN EBADENGINE   required: { node: '^18.0.0 || ^20.0.0 || >=22.0.0' },
+#9 3.912 npm WARN EBADENGINE   current: { node: 'v16.20.2', npm: '8.19.4' }
+#9 3.912 npm WARN EBADENGINE }
+#9 3.913 npm WARN EBADENGINE Unsupported engine {
+#9 3.913 npm WARN EBADENGINE   package: '@vitejs/plugin-react@4.3.4',
+#9 3.913 npm WARN EBADENGINE   required: { node: '^14.18.0 || >=16.0.0' },
+#9 3.913 npm WARN EBADENGINE   current: { node: 'v16.20.2', npm: '8.19.4' }
+#9 3.913 npm WARN EBADENGINE }
+#9 11.402
+#9 11.402 added 168 packages, and audited 169 packages in 11s
+#9 DONE 11.6s
+
+#10 [6/7] RUN npm run build
+#10 0.742
+#10 0.742 > todo-web@0.0.0 build
+#10 0.742 > vite build
+#10 0.742
+#10 1.317 failed to load config from /app/vite.config.js
+#10 1.322 error during build:
+#10 1.322 TypeError: crypto.getRandomValues is not a function
+#10 1.322     at resolveConfig (file:///app/node_modules/vite/dist/node/chunks/dep-DBxKXgDP.js:66339:25)
+#10 1.322     at async build (file:///app/node_modules/vite/dist/node/chunks/dep-DBxKXgDP.js:49187:20)
+#10 1.322     at async CAC.<anonymous> (file:///app/node_modules/vite/dist/node/cli.js:829:9)
+#10 ERROR: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1
+------
+ > [6/7] RUN npm run build:
+------
+Dockerfile:11
+--------------------
+   9 |     COPY . .
+  10 |     RUN npm ci --include=dev
+  11 | >>> RUN npm run build
+  12 |
+  13 |     RUN chown -R node:node /app
+--------------------
+ERROR: failed to solve: process "/bin/sh -c npm run build" did not complete successfully: exit code: 1

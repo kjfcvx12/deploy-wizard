@@ -12,6 +12,7 @@ from features.express.services import Express_Service
     "ghp_abcdefghijklmnopqrstuvwxyz0123456789",
     "AKIAIOSFODNN7EXAMPLE",
     "sk-ant-api03-abcdefghijklmnop",
+    "AIza" + "Sy" + "A" * 33,
 ])
 def test_mask_tokens(secret):
     assert secret not in mask_text(f"error while using {secret} here")

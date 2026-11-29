@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { isProgress } from '@features/deploys/ui/constants.js'
+import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { envApi } from './api.js'
 import { ENV_KINDS, ENV_SECRET_KINDS, canContinue, groupEnvVars, kindLabel } from './constants.js'
+import { HELP_TOPICS, envHelpLines } from './helpTopics.js'
 
 const NAME_PATTERN = /^[A-Za-z_][A-Za-z0-9_]{0,99}$/
 const NAME_MESSAGE = '이름은 영문자나 _로 시작하고, 영문자·숫자·_만 100자까지 쓸 수 있습니다.'
@@ -38,7 +40,7 @@ function EnvRow({ row, busy, onPut, onClear }) {
         </div>
       ) : kind === 'unknown' ? (
         <div className="env-actions">
-          <span className="muted small">이 변수는 어떤 종류인가요?</span>
+          <span className="muted small">변수 종류</span>
           {ENV_KINDS.map((k) => (
             <button key={k.key} onClick={() => onPut(row.name, { kind: k.key })} disabled={busy} aria-label={`${row.name} 종류: ${k.label}`}>{k.label}</button>
           ))}
@@ -194,12 +196,13 @@ export default function EnvVarsCard({ deploy, onContinued, onRedeploy }) {
 
   return (
     <section className="card" ref={cardRef}>
-      <h2 ref={headingRef} tabIndex={-1}>환경변수</h2>
+      <div className="title-row">
+        <h2 ref={headingRef} tabIndex={-1}>환경변수</h2>
+        <HelpButton topics={HELP_TOPICS} topicKey="intro" lines={envHelpLines(list.length === 0 && waiting)} />
+      </div>
 
-      {list.length === 0 && waiting ? (
+      {list.length === 0 && waiting && (
         <p className="muted" style={{ margin: 0 }}>입력할 환경변수를 찾지 못했습니다. [이어서 배포]를 눌러 계속하세요.</p>
-      ) : (
-        <p className="muted" style={{ margin: 0 }}>코드에서 필요한 값을 찾았습니다. 값은 이 화면에서만 입력하고, 한 번 저장하면 다시 보여 드리지 않습니다.</p>
       )}
 
       <EnvGroup title="꼭 필요해 보이는 것" rows={groups.need} {...rowProps} />
@@ -226,8 +229,6 @@ export default function EnvVarsCard({ deploy, onContinued, onRedeploy }) {
         <button type="submit" disabled={busy || newName === ''}>변수 직접 추가</button>
       </form>
       {nameError && <div id="env-name-error" className="small env-field-err" role="alert">{nameError}</div>}
-
-      <p className="muted small" style={{ margin: '12px 0 0' }}>자동으로 찾지 못한 변수가 있을 수 있습니다. 배포 후 앱이 시작하지 못하면 알려 드립니다.</p>
 
       {redeployHint && (
         <div className="notice warn">

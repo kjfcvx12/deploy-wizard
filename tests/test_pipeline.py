@@ -505,3 +505,78 @@ async def test_pipeline_unlinked_fails_without_aws(client, monkeypatch):
     body=await deploy_row(d_id)
     assert body.status == "failed" and body.error_msg == MESSAGE_SERVER_AWS_DENIED
     assert server_calls == []
+
+
+# 빌드 단계에서 실패한 상태를 DB에 채우고, 자가수정 서비스를 감시용으로 바꿔 둔다
+async def stub_build_failure(client, monkeypatch, build_error:str):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+
+    await stub_progress(d_id, status="failed", error_step="building",
+                        commit_sha="a" * 40, language="python", support_level="official", app_dir=".",
+                        dockerfile="FROM python:3.12\n", dockerfile_source="template_rule",
+                        port=8000, health_check_path="/")
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_write", staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+
+    def build(*_a, **_kw):
+        raise pipeline_module.Proc_Error("명령 실패 (exit 1) :docker build", build_error)
+
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(build))
+    return d_id
+
+
+@pytest.mark.asyncio
+async def test_pipeline_docker_unreachable_skips_dockerfile_self_fix(client, monkeypatch):
+    d_id=await stub_build_failure(client, monkeypatch, "ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.")
+
+    fixed=[]
+
+    async def fake_fix(result, output, detect):
+        fixed.append(output)
+        return result
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_fix", staticmethod(fake_fix))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert fixed == []
+    assert body["status"] == "failed"
+    assert body["error_step"] == "building"
+    assert body["fix_count"] == 0
+
+    logs=(await client.get(f"/api/deploys/{d_id}/logs")).json()
+    assert any(log["level"] == "warn" and "Docker 엔진에 연결할 수 없어" in log["message"] for log in logs)
+    assert body["explain"]["summary"] == "Docker가 실행 중이 아닙니다."
+
+
+@pytest.mark.asyncio
+async def test_pipeline_ordinary_build_error_still_self_fixes(client, monkeypatch):
+    d_id=await stub_build_failure(client, monkeypatch, "ERROR: failed to solve: npm ci did not complete successfully")
+
+    fixed=[]
+
+    async def fake_fix(result, output, detect):
+        fixed.append(output)
+        return result.model_copy(update={"dockerfile": "FROM python:3.12-slim\n", "source": "llm_fix", "reason": "고침"})
+
+    builds=[]
+
+    def build(*_a, **_kw):
+        builds.append(True)
+        if len(builds) == 1:
+            raise pipeline_module.Proc_Error("명령 실패 (exit 1) :docker build", "ERROR: failed to solve: npm ci did not complete successfully")
+        return ""
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_fix", staticmethod(fake_fix))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(build))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_push", staticmethod(boom))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert len(fixed) == 1
+    assert builds == [True, True]
+    assert body["fix_count"] == 1
+    assert body["error_step"] == "pushing"

@@ -202,7 +202,7 @@ describe('계정 삭제 화면', () => {
     await confirmDelete()
     expect(await screen.findByText('서버에 연결할 수 없습니다')).toBeTruthy()
     await confirmDelete()
-    expect(await screen.findByText('계정을 삭제했습니다')).toBeTruthy()
+    expect(await screen.findByText('계정 삭제 완료')).toBeTruthy()
     expect(authApi.deleteMe).toHaveBeenCalledTimes(2)
   })
 
@@ -217,7 +217,7 @@ describe('계정 삭제 화면', () => {
     await fireEvent.press(busy)
     expect(authApi.deleteMe).toHaveBeenCalledTimes(1)
     await act(async () => { pending.resolve(DONE) })
-    expect(await screen.findByText('계정을 삭제했습니다')).toBeTruthy()
+    expect(await screen.findByText('계정 삭제 완료')).toBeTruthy()
     expect(authApi.deleteMe).toHaveBeenCalledTimes(1)
   })
 
@@ -226,10 +226,10 @@ describe('계정 삭제 화면', () => {
     // 세션이 지워지는 순간 결과가 이미 화면에 있는지 적어 둔다
     const seenWhenCleared = []
     const stop = subscribeSession((state) => {
-      if (state.status === 'signed_out') seenWhenCleared.push(screen.queryByText('계정을 삭제했습니다') !== null)
+      if (state.status === 'signed_out') seenWhenCleared.push(screen.queryByText('계정 삭제 완료') !== null)
     })
     await confirmDelete()
-    expect(await screen.findByText('계정을 삭제했습니다')).toBeTruthy()
+    expect(await screen.findByText('계정 삭제 완료')).toBeTruthy()
     expect(screen.getByText(DONE.message)).toBeTruthy()
     for (const name of DONE.leftover_ecr_repositories) expect(screen.getByText(name)).toBeTruthy()
     expect(screen.getByText(ECR_GUIDE)).toBeTruthy()
@@ -251,7 +251,7 @@ describe('계정 삭제 화면', () => {
     expect(SecureStore.__items().has('dw-refresh')).toBe(false)
     // 결과 화면은 로그인 화면으로 튕겨 나가지 않는다
     expect(mockReplace).not.toHaveBeenCalled()
-    expect(screen.getByText('계정을 삭제했습니다')).toBeTruthy()
+    expect(screen.getByText('계정 삭제 완료')).toBeTruthy()
   })
 
   test('복사 버튼은 저장소 이름들을 한 번에 복사하고, 실패하면 안내한다', async () => {
@@ -367,7 +367,7 @@ describe('계정 삭제 화면', () => {
     forgetPushDevice.mockRejectedValue(new Error('storage down'))
     await signedInStart()
     await confirmDelete()
-    await screen.findByText('계정을 삭제했습니다')
+    await screen.findByText('계정 삭제 완료')
     await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
     expect(forgetPushDevice).toHaveBeenCalledTimes(1)
     expect(getSessionStatus()).toBe('signed_out')
@@ -398,7 +398,7 @@ describe('계정 삭제 화면', () => {
   test('결과가 그려진 뒤 화면이 사라져도 정리는 한 번만 한다', async () => {
     await signedInStart()
     await confirmDelete()
-    await screen.findByText('계정을 삭제했습니다')
+    await screen.findByText('계정 삭제 완료')
     await waitFor(() => expect(googleSignOut).toHaveBeenCalledTimes(1))
     await leaveScreen()
     expect(googleSignOut).toHaveBeenCalledTimes(1)
@@ -416,7 +416,7 @@ describe('계정 삭제 화면', () => {
   test('화면에 토큰이 없다', async () => {
     await signedInStart()
     await confirmDelete()
-    await screen.findByText('계정을 삭제했습니다')
+    await screen.findByText('계정 삭제 완료')
     const json = JSON.stringify(screen.toJSON())
     for (const secret of ['SECRET', 'dwr_']) expect(json).not.toContain(secret)
   })
