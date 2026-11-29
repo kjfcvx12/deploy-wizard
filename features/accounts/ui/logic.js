@@ -180,3 +180,28 @@ export function startConnectPolling({ connect, onStep, now = Date.now, setTimer 
     requestTimer = null
   }
 }
+
+
+// 이름 입력 창(블록 추가 / AWS 새 계정)의 글 - addTarget 이 null 이면 블록, c_id 면 그 블록의 AWS [계정 추가]. 닫기 버튼 이름은 앱과 같다
+export function addModalView(addTarget, blockLabel) {
+  if (addTarget === null || addTarget === undefined) {
+    return {
+      title: '연결 블록 추가',
+      description: '이 블록을 구분할 이름을 정하세요 (서비스 이름이 아닙니다). 블록이 만들어지면 그 안에서 AWS와 GitHub를 하나씩 연결합니다.',
+      submitText: '추가',
+      closeLabel: '블록 추가 닫기',
+    }
+  }
+
+  return {
+    title: 'AWS 계정 추가',
+    description: '새로 연결할 AWS 계정을 구분할 이름을 정하세요. [다음]을 누르면 안내 창이 뜹니다. 연결을 마친 뒤 상자에서 화살표로 찾아 [선택]하면 이 블록에 이어집니다.',
+    submitText: '다음',
+    closeLabel: `${blockLabel || ''} AWS 계정 추가 닫기`.trim(),
+  }
+}
+
+// 이름 창의 [추가]/[다음]을 누를 수 있는가 - 요청 중이거나 이름이 비었으면 잠근다
+export function canSubmitAddModal(label, busy) {
+  return !busy && String(label ?? '').trim() !== ''
+}
