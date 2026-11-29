@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 
 import { accountsApi } from './api.js'
 import {
-  CONNECT_WAITING_TEXT, accountNumberHint, isValidAccountNumber, normalizeAccountNumber, safeHttpsUrl, stackListUrl, startConnectPolling,
+  CONNECT_WAITING_TEXT, accountNumberHint, createAccountLookup, existingAccountNotice, isValidAccountNumber, normalizeAccountNumber, safeHttpsUrl, stackListUrl, startConnectPolling,
 } from './logic.js'
 import { CONSOLE_ERRORS, CONSOLE_ERRORS_NOTE, CONSOLE_ERRORS_TITLE } from './consoleErrors.js'
 
@@ -111,13 +111,17 @@ function ExistingStackHelp({ setup, standalone }) {
 
 // 빠른 방법 - 퀵 생성 링크로 스택을 만들고, 계정 번호만 알려 주면 서버가 역할을 찾아 연결한다 (5초마다 5분까지 확인)
 // active 가 false 로 바뀌거나(대화상자 닫힘) 화면이 사라지면 확인을 멈춘다. 늦게 온 응답은 버린다
+// 번호가 12자리가 되면 같은 번호로 이미 연결한 내 계정이 있는지 조용히 묻고, 있으면 막지 않는 안내를 보인다 (조회 오류는 안내 없음)
 function QuickConnect({ setup, active, onConnected }) {
   const inputId = useId()
   const [number, setNumber] = useState('')
   const [state, setState] = useState({ phase: 'idle', message: '' })
+  const [existing, setExisting] = useState(null)
   const stopRef = useRef(null)
+  const lookupRef = useRef(null)
   const connectedRef = useRef(onConnected)
   const url = safeHttpsUrl(setup.quick_create_url)
+  const existingText = existingAccountNotice(existing, setup.a_id)
   const waiting = state.phase === 'waiting'
   const hint = accountNumberHint(number)
 
@@ -129,6 +133,21 @@ function QuickConnect({ setup, active, onConnected }) {
   }
 
   useEffect(() => halt, [])
+
+  if (!lookupRef.current) {
+    lookupRef.current = createAccountLookup({ lookup: (aws_account_id) => accountsApi.lookupAws(aws_account_id), onResult: setExisting })
+  }
+
+  useEffect(() => () => lookupRef.current.cancel(), [])
+
+  useEffect(() => {
+    if (!active) {
+      lookupRef.current.cancel()
+      setExisting(null)
+      return
+    }
+    lookupRef.current.schedule(number)
+  }, [number, active])
 
   useEffect(() => {
     if (active) return
@@ -186,6 +205,9 @@ function QuickConnect({ setup, active, onConnected }) {
           />
         </div>
         {hint && <p className="small quick-hint">{hint}</p>}
+        <div role="status" aria-live="polite">
+          {existingText && <div className="notice warn quick-existing">{existingText}</div>}
+        </div>
       </Step>
 
       <Step num={2} title="AWS에서 스택 만들기">

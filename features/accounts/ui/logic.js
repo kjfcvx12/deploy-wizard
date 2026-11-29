@@ -1,4 +1,4 @@
-import { GITHUB_CALLBACK_OK, GITHUB_CALLBACK_ERROR_TEXT } from './constants.js'
+import { AWS_STATUS_LABEL, GITHUB_CALLBACK_OK, GITHUB_CALLBACK_ERROR_TEXT } from './constants.js'
 
 // 설치 콜백이 돌려보낸 주소(?connected=…)를 읽는다 - connected: 연결 성공, error: 보일 안내 글(없으면 null), known: 우리가 아는 값인가 (주소를 정리할지 정한다)
 export function githubCallbackResult(search) {
@@ -38,6 +38,60 @@ export function accountNumberHint(raw) {
   if (value === '' || /^\d{12}$/.test(value)) return ''
   if (/\D/.test(value)) return '계정 번호는 숫자 12자리입니다 (공백·하이픈은 알아서 뺍니다)'
   return `숫자 12자리여야 합니다 (지금 ${value.length}자리)`
+}
+
+// 번호 조회 (이미 연결한 내 계정 알림) - 번호가 12자리가 되고 이만큼 가만히 있으면 한 번 묻는다
+export const LOOKUP_DEBOUNCE_MS = 400
+
+// 이미 연결한 계정이 있을 때 보일 안내 글 - existing: 서버가 돌려준 { a_id, label, status }, 없으면 빈 글. 입력한 번호는 글에 넣지 않는다
+// currentAId: 지금 이 안내가 다루는 계정(setup.a_id) - 조회 결과가 바로 그 계정이면 새로 만드는 것과 무관하니 안내하지 않는다
+export function existingAccountNotice(existing, currentAId) {
+  if (!existing || typeof existing.label !== 'string') return ''
+  if (currentAId !== undefined && currentAId !== null && existing.a_id === currentAId) return ''
+  const state = Object.hasOwn(AWS_STATUS_LABEL, existing.status) ? ` (${AWS_STATUS_LABEL[existing.status]})` : ''
+  return `이 AWS 계정은 이미 '${existing.label}' 으로 연결되어 있습니다${state}. 새로 만들면 AWS 의 역할이 새 ExternalId 로 바뀌어 기존 연결이 끊어집니다. 기존 연결을 쓰려면 이 창을 닫고 계정 화면에서 [선택]하세요. 그래도 새로 연결하려면 계속하세요.`
+}
+
+// 번호 조회 관리자 - schedule(입력값): 입력이 바뀔 때마다 부른다. 12자리가 되면 delayMs 뒤 lookup(번호) 를 한 번 부르고 결과를 onResult(existing|null) 로 알린다
+// 입력이 바뀌면 이전 안내는 곧바로 지우고(onResult(null)), 늦게 온 이전 응답은 버린다. 같은 번호(공백·하이픈만 다른 것 포함)로 다시 불러도 다시 묻지 않는다. 조회 오류는 조용히 안내 없음으로 본다
+// cancel(): 예약과 진행 중인 응답을 버린다 (안내 창이 닫히거나 화면이 사라질 때)
+export function createAccountLookup({ lookup, onResult, setTimer = setTimeout, clearTimer = clearTimeout, delayMs = LOOKUP_DEBOUNCE_MS }) {
+  let seq = 0
+  let timer = null
+  let key = null
+
+  const drop = () => {
+    seq += 1
+    if (timer !== null) clearTimer(timer)
+    timer = null
+  }
+
+  return {
+    schedule(raw) {
+      const number = isValidAccountNumber(raw) ? normalizeAccountNumber(raw) : null
+      if (number === key) return
+      drop()
+      key = number
+      onResult(null)
+      if (number === null) return
+      const mine = seq
+      timer = setTimer(async () => {
+        timer = null
+        let existing = null
+        try {
+          const result = await lookup(number)
+          existing = result && result.existing ? result.existing : null
+        } catch {
+          existing = null
+        }
+        if (mine === seq) onResult(existing)
+      }, delayMs)
+    },
+    cancel() {
+      drop()
+      key = null
+    },
+  }
 }
 
 // 새 탭으로 열어도 되는 주소인가 - https 만 (서버가 준 값이어도 한 번 더 거른다). 아니면 null

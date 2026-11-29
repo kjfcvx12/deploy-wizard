@@ -11,7 +11,7 @@ from shared.settings import settings
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Role_Attach, Aws_Account_Connect, Aws_Account_Read,
-                                      Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
+                                      Aws_Account_Lookup, Aws_Account_Lookup_Read, Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
 from features.accounts.services import (Aws_Account_Service, Github_Service, Connection_Service,
                                         GH_NONCE_COOKIE, GH_NONCE_COOKIE_PATH, GH_NONCE_COOKIE_SECONDS, GH_CALLBACK_ERROR)
@@ -64,6 +64,12 @@ async def router_aws_account_template():
     return FileResponse(TEMPLATE_PATH, filename="deploy_wizard_role.yaml", media_type="application/x-yaml")
 
 
+# POST 계정 번호로 내 기존 연결 찾기 - 새로 만들기 전에 이미 연결한 계정인지 알린다. 내 행만 보고 번호·ARN·ExternalId 는 돌려주지 않는다
+@router.post('/aws/lookup', response_model=Aws_Account_Lookup_Read)
+async def router_aws_account_lookup(payload:Aws_Account_Lookup, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
+    return await Aws_Account_Service.services_aws_account_lookup(db, payload.aws_account_id, user.u_id)
+
+
 # GET AWS 계정 a_id 조회
 @router.get('/aws/{a_id}', response_model=Aws_Account_Read)
 async def router_aws_account_get_by_id(a_id:int, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
@@ -73,7 +79,7 @@ async def router_aws_account_get_by_id(a_id:int, db:AsyncSession=Depends(get_db)
 # PATCH 역할 ARN 등록 + 검증
 @router.patch('/aws/{a_id}/role-arn', response_model=Aws_Account_Read)
 async def router_aws_account_attach_role(a_id:int, payload:Aws_Account_Role_Attach, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
-    return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, payload.role_arn, user.u_id)
+    return await Aws_Account_Service.services_aws_account_role_register(db, a_id, payload.role_arn, user.u_id)
 
 
 # POST 계정 번호로 연결 확인 - 퀵 생성 뒤 번호로 역할 ARN 을 만들어 검증. 스택이 아직 없으면 200 으로 pending 그대로

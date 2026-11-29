@@ -41,6 +41,23 @@ class Aws_Account_Connect(BaseModel):
     aws_account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
 
 
+# 계정 번호로 내 기존 연결 찾기 - 12자리 숫자만
+class Aws_Account_Lookup(BaseModel):
+    aws_account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
+
+
+# 찾은 내 기존 연결 - 이름과 상태만. 번호·역할 ARN·ExternalId 는 싣지 않는다
+class Aws_Account_Existing_Read(BaseModel):
+    a_id: int
+    label: str
+    status: str
+
+
+# 없으면 existing 이 null
+class Aws_Account_Lookup_Read(BaseModel):
+    existing: Aws_Account_Existing_Read | None = None
+
+
 class Aws_Account_Read(BaseModel):
     a_id: int
     label: str

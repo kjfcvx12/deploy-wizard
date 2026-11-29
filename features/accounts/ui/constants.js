@@ -5,6 +5,9 @@ export const GITHUB_CALLBACK_TAKEN = 'github_taken'
 export const GITHUB_CALLBACK_UNVERIFIED = 'github_unverified'
 export const GITHUB_CALLBACK_REQUESTED = 'github_requested'
 
+// AWS 계정 상태 글 - 계정 화면의 배지와 번호 조회 안내가 같이 쓴다
+export const AWS_STATUS_LABEL = { pending: '역할 등록 대기', verified: '연결됨', invalid: '확인 실패' }
+
 // 연결이 안 됐을 때 보일 안내 (연결 성공은 서버에 다시 물어 확인한 결과를 보인다)
 export const GITHUB_CALLBACK_ERROR_TEXT = {
   [GITHUB_CALLBACK_ERROR]: 'GitHub 연결에 실패했습니다. 다시 시도해 주세요',

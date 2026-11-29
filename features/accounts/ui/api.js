@@ -15,6 +15,8 @@ export const accountsApi = {
   attachRole: (a_id, role_arn) => request(`/api/accounts/aws/${a_id}/role-arn`, { method: 'PATCH', body: { role_arn } }),
   // 퀵 생성 뒤 계정 번호로 연결 확인 - 스택이 아직 없으면 pending 행이 그대로 온다 (화면이 다시 부른다)
   connectAws: (a_id, aws_account_id) => request(`/api/accounts/aws/${a_id}/connect`, { method: 'POST', body: { aws_account_id } }),
+  // 같은 AWS 계정 번호로 이미 연결한 내 계정이 있는지 - { existing: null | { a_id, label, status } }. 번호·ARN·ExternalId 는 오지 않는다
+  lookupAws: (aws_account_id) => request('/api/accounts/aws/lookup', { method: 'POST', body: { aws_account_id } }),
   reverifyAws: (a_id) => request(`/api/accounts/aws/${a_id}/reverify`, { method: 'POST' }),
   getTemplateStatus: (a_id) => request(`/api/accounts/aws/${a_id}/template-status`),
   deleteTemplateFiles: (a_id) => request(`/api/accounts/aws/${a_id}/template-files`, { method: 'DELETE' }),

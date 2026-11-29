@@ -22,9 +22,10 @@ from shared.secrets import encrypt_secret, decrypt_secret
 from shared.masking import mask_text
 
 from features.accounts.crud import Aws_Account_Crud, Github_Installation_Crud, Connection_Crud
+from features.accounts.limiter import AWS_CONNECT_LIMITER
 from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error, GITHUB_AUTHORIZE_URL
-from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Template_Status, Github_Installation_Check, Github_Repository_Read,
-                                      Connection_Create, Connection_Update, Connection_Read)
+from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Template_Status, Aws_Account_Lookup_Read, Aws_Account_Existing_Read,
+                                      Github_Installation_Check, Github_Repository_Read, Connection_Create, Connection_Update, Connection_Read)
 
 # 계정 연결 (M6 기획서 03장) - 액세스 키·PAT를 받지 않는다. AWS는 CloudFormation+AssumeRole, GitHub는 App 설치
 
@@ -38,6 +39,10 @@ CFN_INFRASTRUCTURE_ROLE_NAME="DeployWizardEcsInfrastructureRole"
 
 REGION_PATTERN=re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d")
 ACCOUNT_ID_PATTERN=re.compile(r"[0-9]{12}")
+# 저장된 역할 ARN 에서 계정 번호를 꺼낸다 (번호 조회가 aws_account_id 가 비어 있는 행도 알아보게)
+ROLE_ARN_ACCOUNT_PATTERN=re.compile(r"arn:aws:iam::([0-9]{12}):role/.+")
+# 번호로 연결을 시도하는 횟수 제한(시간당 서로 다른 번호 10개)에 걸렸을 때 - 번호는 싣지 않는다
+MESSAGE_CONNECT_LIMIT="짧은 시간에 서로 다른 AWS 계정 번호를 너무 많이 시도했습니다. 번호를 잘못 넣은 것은 아닌지 확인하고, 약 {minutes}분 뒤에 다시 시도해 주세요"
 
 # 퀵 생성 링크가 만들 스택 이름 (영문자로 시작, 영숫자·하이픈) - 이미 있으면 콘솔이 "이미 존재" 오류를 낸다 (기존 스택 업데이트 안내가 받는다)
 QUICK_CREATE_STACK_NAME="deploy-wizard"
@@ -484,12 +489,84 @@ class Aws_Account_Service:
                                 detail=f"AWS 계정 확인 실패 :{e}")
 
 
+    # 한 행이 가리키는 AWS 계정 번호들 - 풀지 않은 원문(암호문)의 확인된 번호(aws_account_id)와 저장된 역할 ARN 에서 꺼낸 번호. 둘 다 없으면(pending) 빈 집합
+    # 해독이 안 되는 값(키가 바뀜·손상·암호화 전 평문)이 하나라도 있으면 None - 그 행은 건너뛴다. 오류 문구는 어디에도 싣지 않는다
+    @staticmethod
+    def services_aws_account_known_numbers(aws_account_id_raw:str|None, role_arn_raw:str|None) -> set[str]|None:
+        try:
+            aws_account_id=decrypt_secret(aws_account_id_raw) if aws_account_id_raw else None
+            role_arn=decrypt_secret(role_arn_raw) if role_arn_raw else None
+        except Exception:
+            return None
+
+        numbers=set()
+
+        if aws_account_id and ACCOUNT_ID_PATTERN.fullmatch(aws_account_id):
+            numbers.add(aws_account_id)
+
+        matched=ROLE_ARN_ACCOUNT_PATTERN.fullmatch(role_arn or "")
+
+        if matched:
+            numbers.add(matched.group(1))
+
+        return numbers
+
+
+    # 이 번호로 이미 연결한 내 AWS 계정 찾기 - 현재 사용자의 행만 본다 (aws_account_id 는 암호화 열이라 읽은 뒤 파이썬에서 비교). 여럿이면 verified 우선, 그다음 최신. 응답에 번호·ARN·ExternalId 는 없다
+    # 새로 연결하면 역할이 새 ExternalId 로 바뀌어 기존 연결이 끊어지므로, 화면이 시작 전에 알려 준다 (막지는 않는다)
+    @staticmethod
+    async def services_aws_account_lookup(db:AsyncSession, aws_account_id:str, u_id:int|None=None) -> Aws_Account_Lookup_Read:
+        try:
+            accounts=await Aws_Account_Crud.crud_aws_account_get_lookup_rows(db, u_id)
+            found=[a for a in accounts if aws_account_id in (Aws_Account_Service.services_aws_account_known_numbers(a.aws_account_id_raw, a.role_arn_raw) or ())]
+
+            if not found:
+                return Aws_Account_Lookup_Read(existing=None)
+
+            best=sorted(found, key=lambda a: (a.status != "verified", -a.a_id))[0]
+            return Aws_Account_Lookup_Read(existing=Aws_Account_Existing_Read(a_id=best.a_id, label=best.label, status=best.status))
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"AWS 계정 조회 실패 :{e}")
+
+
+    # 시도 제한 검사 - 소유 404 다음, AWS 를 부르기 전에. 서로 다른 번호 10개/시간을 넘기면 429 (connect 와 역할 ARN 등록이 같은 사용자별 기록을 쓴다)
+    @staticmethod
+    async def services_aws_account_connect_limit(db:AsyncSession, a_id:int, aws_account_id:str, u_id:int|None=None) -> None:
+        await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
+        retry_after=AWS_CONNECT_LIMITER.limiter_attempt_allow(u_id, aws_account_id)
+
+        if retry_after:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail=MESSAGE_CONNECT_LIMIT.format(minutes=max(1, -(-retry_after // 60))),
+                                headers={"Retry-After": str(retry_after)})
+
+
+    # 역할 ARN 등록 (PATCH) - ARN 에서 계정 번호를 꺼낼 수 있으면 connect 와 같은 시도 제한을 먼저 건다 (소유 404 → 429 → AWS). 꺼낼 수 없는 모양이면 제한 없이 예전 그대로
+    @staticmethod
+    async def services_aws_account_role_register(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
+        matched=ROLE_ARN_ACCOUNT_PATTERN.fullmatch(role_arn)
+
+        if matched:
+            await Aws_Account_Service.services_aws_account_connect_limit(db, a_id, matched.group(1), u_id)
+
+        return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id)
+
+
     # 계정 번호로 연결 - 번호로 위임 역할 ARN 을 만들어 역할 ARN 등록과 같은 검증(소유 404, 관문, 503)을 한다. 스택이 아직 없을 때의 AccessDenied 는 기록 없이 pending 그대로 (화면이 5초마다 다시 부른다)
+    # 소유 404 다음, AWS 를 부르기 전에 시도 제한을 본다 - 사용자마다 서로 다른 번호 10개/시간 (같은 번호 반복은 세지 않는다). 넘으면 429
     @staticmethod
     async def services_aws_account_connect(db:AsyncSession, a_id:int, aws_account_id:str, u_id:int|None=None):
         if not ACCOUNT_ID_PATTERN.fullmatch(aws_account_id):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail='AWS 계정 번호는 12자리 숫자입니다')
+
+        await Aws_Account_Service.services_aws_account_connect_limit(db, a_id, aws_account_id, u_id)
 
         role_arn=f"arn:aws:iam::{aws_account_id}:role/{CFN_CROSS_ROLE_NAME}"
         return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id, probe=True)

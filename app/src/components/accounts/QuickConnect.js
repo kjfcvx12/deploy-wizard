@@ -4,7 +4,7 @@ import { radius, spacing, useColors, wrapAnywhere } from '../../theme'
 import { Button, Notice } from '../ui'
 import { Text } from '../Text'
 import {
-  accountNumberHint, CONNECT_WAITING_TEXT, isValidAccountNumber, normalizeAccountNumber, startConnectPolling,
+  accountNumberHint, CONNECT_WAITING_TEXT, createAccountLookup, existingAccountNotice, isValidAccountNumber, normalizeAccountNumber, startConnectPolling,
 } from '../../accounts/quickConnect'
 import { accountApi } from '../../api'
 import { CONSOLE_ERRORS_TITLE } from '../../accounts/consoleErrors'
@@ -13,14 +13,18 @@ import { EXISTING_STACK_TITLE, STACK_NAME } from './ExistingStackHelp'
 
 // 빠른 방법 (웹 AwsStackGuide 의 QuickConnect) - 퀵 생성 링크로 스택을 만들고, 계정 번호만 알려 주면 서버가 역할을 찾아 연결한다
 // 5초마다 5분까지 확인하고, 안내 창이 닫히거나(언마운트) [그만 기다리기]를 누르면 멈춘다. 멈춘 뒤 늦게 온 응답은 버린다
+// 번호가 12자리가 되면 같은 번호로 이미 연결한 내 계정이 있는지 조용히 묻고, 있으면 막지 않는 안내를 보인다 (조회 오류는 안내 없음, 번호는 글·접근성 이름에 넣지 않는다)
 export default function QuickConnect({ setup, onConnected }) {
   const colors = useColors()
   const actions = useGuideActions()
   const [number, setNumber] = useState('')
   const [state, setState] = useState({ phase: 'idle', message: '' })
+  const [existing, setExisting] = useState(null)
   const stopRef = useRef(null)
+  const lookupRef = useRef(null)
   const connectedRef = useRef(onConnected)
   const label = setup.label
+  const existingText = existingAccountNotice(existing, setup.a_id)
   const waiting = state.phase === 'waiting'
   const valid = isValidAccountNumber(number)
   const hint = accountNumberHint(number)
@@ -34,6 +38,14 @@ export default function QuickConnect({ setup, onConnected }) {
   }
 
   useEffect(() => halt, [])
+
+  if (!lookupRef.current) {
+    lookupRef.current = createAccountLookup({ lookup: (aws_account_id) => accountApi.lookupAws(aws_account_id), onResult: setExisting })
+  }
+
+  // 번호 조회 - 입력이 바뀔 때마다 예약하고, 화면이 사라지면 예약과 늦게 온 응답을 버린다
+  useEffect(() => () => lookupRef.current.cancel(), [])
+  useEffect(() => { lookupRef.current.schedule(number) }, [number])
 
   // 연결 확인 - 바로 한 번 부르고 기다려야 하면 5초마다 이어서 부른다
   const start = () => {
@@ -86,6 +98,9 @@ export default function QuickConnect({ setup, onConnected }) {
           accessibilityLabel={`${label} AWS 계정 번호`}
         />
         {!!hint && <Text style={[styles.hint, wrapAnywhere, { color: colors.warn }]}>{hint}</Text>}
+        <View accessibilityLiveRegion="polite">
+          {!!existingText && <Notice tone="warn" testID="existing-account-notice">{existingText}</Notice>}
+        </View>
       </Step>
 
       <Step num={2} title="AWS에서 스택 만들기">

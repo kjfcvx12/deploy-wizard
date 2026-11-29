@@ -207,6 +207,8 @@ export const accountApi = {
   createAws: (label, region) => request('/api/accounts/aws', { method: 'POST', body: { label, region: region || null } }),
   attachRole: (a_id, role_arn) => request(`/api/accounts/aws/${a_id}/role-arn`, { method: 'PATCH', body: { role_arn } }),
   reverifyAws: (a_id) => request(`/api/accounts/aws/${a_id}/reverify`, { method: 'POST' }),
+  // 같은 AWS 계정 번호로 이미 연결한 내 계정이 있는지 - { existing: null | { a_id, label, status } }. 번호·ARN·ExternalId 는 오지 않는다
+  lookupAws: (aws_account_id) => request('/api/accounts/aws/lookup', { method: 'POST', body: { aws_account_id } }),
   connectAws: (a_id, aws_account_id) => request(`/api/accounts/aws/${a_id}/connect`, { method: 'POST', body: { aws_account_id } }),
   getTemplateStatus: (a_id) => request(`/api/accounts/aws/${a_id}/template-status`),
   deleteTemplateFiles: (a_id) => request(`/api/accounts/aws/${a_id}/template-files`, { method: 'DELETE' }),
