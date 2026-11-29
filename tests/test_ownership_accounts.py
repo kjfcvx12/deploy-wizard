@@ -1,4 +1,5 @@
 import time
+import secrets as py_secrets
 from urllib.parse import urlparse, parse_qs
 
 import jwt as pyjwt
@@ -130,12 +131,65 @@ async def accounts_make(u_id:int|None, installation_id:int=111, label:str="mine"
         return account.a_id, installation.g_id, connection.c_id
 
 
-# 설치 주소에서 state 를 꺼낸다
-async def install_state(client, headers=None, c_id:int|None=None) -> str:
+# 흐름을 시작한 브라우저가 가진 nonce 쿠키 값들 - nh(해시) -> 쿠키 값. 콜백 도우미가 state 의 nh 로 그 흐름의 쿠키를 찾아 보낸다 (한 클라이언트에서 흐름을 여러 개 섞어도 서로 쿠키를 덮어쓰지 않게)
+NONCE_COOKIES:dict[str, str]={}
+NONCE_COOKIE="dw_gh_nonce"
+AUTO=object()
+
+
+# 쿠키만 따로 만든다 - 반환: (쿠키 값, state 에 실을 nh). 해시는 서버 함수 그대로
+def nonce_make() -> tuple[str, str]:
+    nonce=py_secrets.token_urlsafe(32)
+    nh=accounts_module.Github_Service.services_github_nonce_hash(nonce)
+    NONCE_COOKIES[nh]=nonce
+    return nonce, nh
+
+
+# state(gh_state·gh_claim)가 묶인 흐름의 쿠키 값 - 서명 확인 없이 nh 만 읽는다. 모르면 None
+def nonce_of(token:str|None) -> str|None:
+    try:
+        nh=pyjwt.decode(token, options={"verify_signature": False}).get("nh")
+    except Exception:
+        return None
+
+    return NONCE_COOKIES.get(nh)
+
+
+# 콜백 요청에 실을 머리 - AUTO 는 state 가 묶인 흐름의 쿠키, None 은 쿠키 없음(클라이언트 쿠키 통도 비운다), 문자열은 그 값 그대로
+def cookie_headers(client, token:str|None, cookie) -> dict:
+    if cookie is AUTO:
+        cookie=nonce_of(token)
+
+    if cookie is None:
+        client.cookies.clear()
+        return {}
+
+    # 바이트로 보낸다 - 문자열 머리는 ASCII 만 받아서 ASCII 가 아닌 쿠키 값(공격 시험)을 못 보낸다
+    return {"Cookie": f"{NONCE_COOKIE}={cookie}".encode("utf-8")}
+
+
+# 설치 주소(/start)를 열어 흐름을 시작한다 - 반환: (state, 쿠키 값). 응답이 구운 쿠키는 클라이언트 쿠키 통에도 남는다 (진짜 브라우저처럼)
+async def install_start(client, headers=None, c_id:int|None=None) -> tuple[str, str]:
     params={"c_id": c_id} if c_id is not None else {}
     response=await client.get("/api/accounts/github/install-url", params=params, headers=headers or {})
     assert response.status_code == 200, response.text
-    return parse_qs(urlparse(response.json()["url"]).query)["state"][0]
+    url=response.json()["url"]
+    assert url.startswith("/api/accounts/github/start?t="), url
+
+    started=await client.get(url, follow_redirects=False)
+    assert started.status_code == 302, started.text
+    assert started.headers["location"].startswith("https://github.com/apps/deploy-wizard-test/installations/new?state=")
+
+    state=parse_qs(urlparse(started.headers["location"]).query)["state"][0]
+    nonce=started.cookies.get(NONCE_COOKIE)
+    assert nonce
+    NONCE_COOKIES[pyjwt.decode(state, options={"verify_signature": False})["nh"]]=nonce
+    return state, nonce
+
+
+# 설치 주소에서 state 를 꺼낸다 (/start 까지 열어서)
+async def install_state(client, headers=None, c_id:int|None=None) -> str:
+    return (await install_start(client, headers, c_id))[0]
 
 
 # GitHub 사용자 인증 가짜 - 교환·목록·폐기를 적는다 (실제 GitHub 는 부르지 않는다). authorize 주소 만들기는 진짜 함수(네트워크 없음)
@@ -179,8 +233,13 @@ def fake_github_oauth(monkeypatch, accessible:set[int]|None=None) -> Fake_Github
     return fake
 
 
-# Setup URL 레그 (켬 모드) - 돌아온 주소를 그대로 돌려준다
-async def setup_leg(client, state, installation_id:int|None=555, **extra) -> str:
+# Setup URL 레그 (켬 모드) - 돌아온 주소를 그대로 돌려준다. cookie: AUTO(그 state 의 흐름이 받은 쿠키)·None(없음)·문자열
+async def setup_leg(client, state, installation_id:int|None=555, cookie=AUTO, **extra) -> str:
+    return (await setup_raw(client, state, installation_id, cookie, **extra)).headers["location"]
+
+
+# Setup URL 레그 - 응답 전체 (쿠키 지움 확인용)
+async def setup_raw(client, state, installation_id:int|None=555, cookie=AUTO, **extra):
     params={}
     if installation_id is not None:
         params["installation_id"]=installation_id
@@ -188,9 +247,9 @@ async def setup_leg(client, state, installation_id:int|None=555, **extra) -> str
         params["state"]=state
     params.update(extra)
 
-    response=await client.get("/api/accounts/github/callback", params=params, follow_redirects=False)
+    response=await client.get("/api/accounts/github/callback", params=params, headers=cookie_headers(client, state, cookie), follow_redirects=False)
     assert response.status_code in (302, 307)
-    return response.headers["location"]
+    return response
 
 
 # GitHub authorize 주소에서 우리가 실은 gh_claim state 를 꺼낸다
@@ -202,7 +261,12 @@ def claim_state_of(location:str) -> str:
 
 
 # OAuth Callback 레그 - 돌아온 주소를 그대로 돌려준다
-async def oauth_leg(client, state, code:str|None=USER_CODE, **extra) -> str:
+async def oauth_leg(client, state, code:str|None=USER_CODE, cookie=AUTO, **extra) -> str:
+    return (await oauth_raw(client, state, code, cookie, **extra)).headers["location"]
+
+
+# OAuth Callback 레그 - 응답 전체 (쿠키 지움 확인용)
+async def oauth_raw(client, state, code:str|None=USER_CODE, cookie=AUTO, **extra):
     params={}
     if code is not None:
         params["code"]=code
@@ -210,9 +274,9 @@ async def oauth_leg(client, state, code:str|None=USER_CODE, **extra) -> str:
         params["state"]=state
     params.update(extra)
 
-    response=await client.get("/api/accounts/github/oauth-callback", params=params, follow_redirects=False)
+    response=await client.get("/api/accounts/github/oauth-callback", params=params, headers=cookie_headers(client, state, cookie), follow_redirects=False)
     assert response.status_code in (302, 307)
-    return response.headers["location"]
+    return response
 
 
 # 두 왕복을 한 번에 - Setup 레그가 GitHub authorize 로 보내면 그 state 로 OAuth 레그를 부른다. 반환: (Setup 레그 주소, OAuth 레그 주소)
@@ -349,16 +413,18 @@ async def test_github_callback_signed_state(client, monkeypatch):
     state=await install_state(client, auth_header(a), c_id)
     assert not state.isdigit()
 
+    # 위조·만료 state 에도 nonce 해시와 맞는 쿠키를 보낸다 - 막히는 이유가 쿠키가 아니라 서명·만료임을 보이려고
+    _, nh=nonce_make()
     now=int(time.time())
-    forged=pyjwt.encode({"typ": "gh_state", "u": b, "c": None, "iat": now, "exp": now + 900}, "wrong-key", algorithm="HS256")
-    expired=pyjwt.encode({"typ": "gh_state", "u": a, "c": c_id, "iat": now - 2000, "exp": now - 1000}, settings.auth_jwt_key, algorithm="HS256")
+    forged=pyjwt.encode({"typ": "gh_state", "u": b, "c": None, "nh": nh, "iat": now, "exp": now + 900}, "wrong-key", algorithm="HS256")
+    expired=pyjwt.encode({"typ": "gh_state", "u": a, "c": c_id, "nh": nh, "iat": now - 2000, "exp": now - 1000}, settings.auth_jwt_key, algorithm="HS256")
     wrong_typ=auth_header(a)["Authorization"].split(" ", 1)[1]
 
     for bad in (forged, expired, "5", str(c_id), wrong_typ, "garbage", None):
         params={"installation_id": 556}
         if bad is not None:
             params["state"]=bad
-        response=await client.get("/api/accounts/github/callback", params=params, follow_redirects=False)
+        response=await client.get("/api/accounts/github/callback", params=params, headers=cookie_headers(client, bad, AUTO), follow_redirects=False)
         assert response.status_code in (302, 307)
         assert response.headers["location"] == "/accounts?connected=github_error", bad
 
@@ -531,8 +597,8 @@ async def test_github_callback_race_same_user(client, monkeypatch):
     race_two_callbacks(monkeypatch)
 
     first, second=await asyncio.gather(
-        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_one}, follow_redirects=False),
-        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_two}, follow_redirects=False))
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_one}, headers=cookie_headers(client, claim_one, AUTO), follow_redirects=False),
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_two}, headers=cookie_headers(client, claim_two, AUTO), follow_redirects=False))
 
     assert first.status_code in (302, 307) and second.status_code in (302, 307)
     assert first.headers["location"] == "/accounts?connected=github" and second.headers["location"] == "/accounts?connected=github"
@@ -555,8 +621,8 @@ async def test_github_callback_race_different_users(client, monkeypatch):
     race_two_callbacks(monkeypatch)
 
     first, second=await asyncio.gather(
-        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_a}, follow_redirects=False),
-        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_b}, follow_redirects=False))
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c1", "state": claim_a}, headers=cookie_headers(client, claim_a, AUTO), follow_redirects=False),
+        client.get("/api/accounts/github/oauth-callback", params={"code": "c2", "state": claim_b}, headers=cookie_headers(client, claim_b, AUTO), follow_redirects=False))
 
     locations=sorted([first.headers["location"], second.headers["location"]])
     assert locations == ["/accounts?connected=github", "/accounts?connected=github_taken"]
@@ -642,7 +708,7 @@ async def test_github_callback_setup_redirects_to_authorize(client, monkeypatch)
     query=parse_qs(urlparse(location).query)
     assert sorted(query) == ["client_id", "state"]
     assert CLIENT_SECRET not in location and USER_CODE not in location
-    assert accounts_module.Github_Service.services_github_claim_state_decode(claim) == (a, c_id, 555)
+    assert accounts_module.Github_Service.services_github_claim_state_decode(claim) == (a, c_id, 555, pyjwt.decode(state, options={"verify_signature": False})["nh"])
     assert pyjwt.decode(claim, options={"verify_signature": False})["typ"] == "gh_claim"
 
     assert await installations_count() == 0
@@ -655,9 +721,10 @@ async def test_github_callback_setup_guards(client, monkeypatch):
     a, _=await users_on(monkeypatch)
     fake=fake_github_oauth(monkeypatch, {555})
     state=await install_state(client, auth_header(a))
+    _, nh=nonce_make()
     now=int(time.time())
-    claim_typ=pyjwt.encode({"typ": "gh_claim", "u": a, "c": None, "i": 555, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
-    no_user=pyjwt.encode({"typ": "gh_state", "u": None, "c": None, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
+    claim_typ=pyjwt.encode({"typ": "gh_claim", "u": a, "c": None, "i": 555, "nh": nh, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
+    no_user=pyjwt.encode({"typ": "gh_state", "u": None, "c": None, "nh": nh, "iat": now, "exp": now + 900}, settings.auth_jwt_key, algorithm="HS256")
     error="/accounts?connected=github_error"
 
     assert await setup_leg(client, "garbage", 555) == error
@@ -737,9 +804,11 @@ async def test_github_oauth_callback_state_binding(client, monkeypatch):
     fake=fake_github_oauth(monkeypatch, {555, 666})
     now=int(time.time())
     key=settings.auth_jwt_key
+    _, nh=nonce_make()
 
+    # 모든 변형에 nonce 해시와 맞는 쿠키가 따라간다 - 막히는 이유가 쿠키가 아니라 state 의 서명·값임을 보이려고
     def claim(typ="gh_claim", u=a, c=None, key=key, exp=now + 900, **extra):
-        claims={"typ": typ, "u": u, "c": c, "iat": now, "exp": exp, **extra}
+        claims={"typ": typ, "u": u, "c": c, "nh": nh, "iat": now, "exp": exp, **extra}
         return pyjwt.encode(claims, key, algorithm="HS256")
 
     good=claim(i=555)
@@ -757,7 +826,7 @@ async def test_github_oauth_callback_state_binding(client, monkeypatch):
     service=accounts_module.Github_Service
     assert service.services_github_state_decode(good) is None
     assert service.services_github_claim_state_decode(await install_state(client, auth_header(a))) is None
-    assert service.services_github_claim_state_decode(good) == (a, None, 555)
+    assert service.services_github_claim_state_decode(good) == (a, None, 555, nh)
 
     # 쿼리에 installation_id 를 붙여도 무시된다 - 저장되는 id 는 state 의 i
     location=await oauth_leg(client, good, installation_id=666)
@@ -931,7 +1000,7 @@ async def test_github_oauth_callback_requires_active_user(client, monkeypatch):
     error="/accounts?connected=github_error"
     assert await oauth_leg(client, claim_a) == error
 
-    ghost=accounts_module.Github_Service.services_github_claim_state_issue(a + b + 1000, None, 555)
+    ghost=accounts_module.Github_Service.services_github_claim_state_issue(a + b + 1000, None, 555, nonce_make()[1])
     assert await oauth_leg(client, ghost) == error
 
     assert fake.calls == 0 and client.calls == [] and await installations_count() == 0

@@ -22,7 +22,7 @@ from shared.secrets import encrypt_secret, decrypt_secret
 from shared.masking import mask_text
 
 from features.accounts.crud import Aws_Account_Crud, Github_Installation_Crud, Connection_Crud
-from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error
+from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error, GITHUB_AUTHORIZE_URL
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Template_Status, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
 
@@ -73,6 +73,20 @@ GH_CALLBACK_NEUTRAL="/accounts"
 GH_SETUP_ACTION_UPDATE="update"
 # 조직 소유자 승인을 기다리는 설치 요청 (값 자체는 G6a 확인 안 됨 - 달라도 installation_id 없음으로 닫힌다)
 GH_SETUP_ACTION_REQUEST="request"
+
+# 설치 시작 티켓·브라우저 nonce (D7) - 설치 주소 API 는 우리 서버의 시작 주소(/start)만 돌려주고, 설치를 여는 브라우저가 그 주소를 열 때 nonce 쿠키가 구워진다
+# 두 콜백은 쿠키의 nonce 를 해시해 state 의 nh 와 맞을 때만 일한다 - state 만 훔치거나 남이 만든 주소를 열게 해도 다른 브라우저에서는 저장되지 않는다
+# 티켓 종류(typ)는 gh_state·gh_claim·액세스 토큰과 달라 서로 대신 못 쓴다. 티켓은 URL 에 실리므로 짧게(5분) 둔다
+GH_TICKET_TYPE="gh_ticket"
+GH_TICKET_SECONDS=300
+GH_START_PATH="/api/accounts/github/start"
+# 쿠키는 GitHub 가 우리 콜백으로 돌려보내는 교차 사이트 최상위 GET 에도 실려야 해서 SameSite=Lax (Strict 는 안 실린다). 콜백 경로에만 보낸다
+GH_NONCE_COOKIE="dw_gh_nonce"
+GH_NONCE_COOKIE_PATH="/api/accounts/github"
+GH_NONCE_COOKIE_SECONDS=900
+GH_NONCE_HASH_LABEL=b"deploy-wizard:github-install-nonce"
+GH_NONCE_HASH_PATTERN=re.compile(r"[0-9a-f]{32}")
+GH_NONCE_MAX_LENGTH=128
 
 # 배포의 AWS 묶음 (보안 관문 계획 Task 4) - deploys.aws_binding. server = 처음부터 서버 자신의 AWS 계정(소유자 개발 배포), account = AWS 계정 연결이 있었다(끊겨도 그대로)
 AWS_BINDING_SERVER="server"
@@ -619,9 +633,35 @@ class Github_Service:
         return None
 
 
-    # 설치 state 만들기 - 누가(u, 끔 모드는 None) 어느 블록(c)에서 눌렀는지를 서명한 15분짜리 JWT
+    # 브라우저 nonce 의 해시 - state 에는 이 값(nh)만 싣고 nonce 원문은 쿠키에만 둔다. 키가 없거나 nonce 모양이 아니면 None
     @staticmethod
-    def services_github_state_issue(c_id:int|None, u_id:int|None) -> str:
+    def services_github_nonce_hash(nonce:str|None) -> str|None:
+        key=Github_Service.services_github_state_key()
+
+        if not key or not isinstance(nonce, str) or not nonce or len(nonce) > GH_NONCE_MAX_LENGTH:
+            return None
+
+        digest=hmac.new(key.encode("utf-8"), GH_NONCE_HASH_LABEL + b":" + nonce.encode("utf-8"), hashlib.sha256).hexdigest()
+        return digest[:32]
+
+
+    # 쿠키의 nonce 가 state 의 nh 와 맞는가 - 상수 시간 비교. 없거나 모양이 다르면 어느 쪽이 틀렸는지 가리지 않고 False
+    @staticmethod
+    def services_github_nonce_match(nonce:str|None, nh:str|None) -> bool:
+        if not isinstance(nh, str) or not GH_NONCE_HASH_PATTERN.fullmatch(nh):
+            return False
+
+        expected=Github_Service.services_github_nonce_hash(nonce)
+
+        if expected is None:
+            return False
+
+        return hmac.compare_digest(expected.encode("ascii"), nh.encode("ascii"))
+
+
+    # 설치 시작 티켓 만들기 - 인증된 설치 주소 API 가 (사용자, 블록)을 5분짜리 서명 JWT 로 싣는다. nonce 는 싣지 않는다 (/start 가 브라우저마다 새로 만든다)
+    @staticmethod
+    def services_github_ticket_issue(c_id:int|None, u_id:int|None) -> str:
         key=Github_Service.services_github_state_key()
 
         if not key:
@@ -629,13 +669,53 @@ class Github_Service:
                                 detail='GitHub 연결에 쓸 서명 키가 없습니다. 서버의 .env 에 AUTH_JWT_KEY 또는 SECRET_KEY 를 설정해야 합니다.')
 
         now=int(time.time())
-        claims={"typ": GH_STATE_TYPE, "u": u_id, "c": c_id, "iat": now, "exp": now + GH_STATE_SECONDS}
+        claims={"typ": GH_TICKET_TYPE, "u": u_id, "c": c_id, "iat": now, "exp": now + GH_TICKET_SECONDS}
         return jwt.encode(claims, key, algorithm=GH_STATE_ALGORITHM)
 
 
-    # 설치 state 확인 - 서명·만료·종류가 맞으면 (u_id, c_id), 아니면(위조·만료·옛 숫자 형식) None. 원문은 어디에도 남기지 않는다
+    # 설치 시작 티켓 확인 - 서명·만료·종류가 맞으면 (u_id, c_id), 아니면 None. 원문은 어디에도 남기지 않는다
     @staticmethod
-    def services_github_state_decode(state:str) -> tuple[int|None, int|None]|None:
+    def services_github_ticket_decode(ticket:str|None) -> tuple[int|None, int|None]|None:
+        key=Github_Service.services_github_state_key()
+
+        if not key or not ticket or not isinstance(ticket, str):
+            return None
+
+        try:
+            claims=jwt.decode(ticket, key, algorithms=[GH_STATE_ALGORITHM], options={"require": ["exp", "iat", "typ"]})
+        except jwt.PyJWTError:
+            return None
+
+        if claims.get("typ") != GH_TICKET_TYPE:
+            return None
+
+        u_id, c_id=claims.get("u"), claims.get("c")
+
+        # 정수 또는 None 만 (bool 은 int 의 하위형이라 따로 막는다)
+        for value in (u_id, c_id):
+            if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
+                return None
+
+        return u_id, c_id
+
+
+    # 설치 state 만들기 - 누가(u, 끔 모드는 None) 어느 블록(c)에서 눌렀는지와 브라우저 nonce 의 해시(nh)를 서명한 15분짜리 JWT
+    @staticmethod
+    def services_github_state_issue(c_id:int|None, u_id:int|None, nh:str) -> str:
+        key=Github_Service.services_github_state_key()
+
+        if not key:
+            raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                                detail='GitHub 연결에 쓸 서명 키가 없습니다. 서버의 .env 에 AUTH_JWT_KEY 또는 SECRET_KEY 를 설정해야 합니다.')
+
+        now=int(time.time())
+        claims={"typ": GH_STATE_TYPE, "u": u_id, "c": c_id, "nh": nh, "iat": now, "exp": now + GH_STATE_SECONDS}
+        return jwt.encode(claims, key, algorithm=GH_STATE_ALGORITHM)
+
+
+    # 설치 state 확인 - 서명·만료·종류·nh 모양이 맞으면 (u_id, c_id, nh), 아니면(위조·만료·옛 숫자 형식·nh 없는 옛 state) None. 원문은 어디에도 남기지 않는다
+    @staticmethod
+    def services_github_state_decode(state:str) -> tuple[int|None, int|None, str]|None:
         key=Github_Service.services_github_state_key()
 
         if not key or not state:
@@ -646,7 +726,7 @@ class Github_Service:
         except jwt.PyJWTError:
             return None
 
-        u_id, c_id=claims.get("u"), claims.get("c")
+        u_id, c_id, nh=claims.get("u"), claims.get("c"), claims.get("nh")
 
         if claims.get("typ") != GH_STATE_TYPE:
             return None
@@ -656,12 +736,15 @@ class Github_Service:
             if value is not None and (not isinstance(value, int) or isinstance(value, bool)):
                 return None
 
-        return u_id, c_id
+        if not isinstance(nh, str) or not GH_NONCE_HASH_PATTERN.fullmatch(nh):
+            return None
+
+        return u_id, c_id, nh
 
 
-    # 설치 주장 state 만들기 - 사용자(u)·블록(c)·이번 installation_id(i)를 한 덩어리로 서명한 15분짜리 JWT. gh_state 와 같은 키, 종류(typ)만 다르다
+    # 설치 주장 state 만들기 - 사용자(u)·블록(c)·이번 installation_id(i)·브라우저 nonce 해시(nh)를 한 덩어리로 서명한 15분짜리 JWT. gh_state 와 같은 키, 종류(typ)만 다르다
     @staticmethod
-    def services_github_claim_state_issue(u_id:int, c_id:int|None, installation_id:int) -> str:
+    def services_github_claim_state_issue(u_id:int, c_id:int|None, installation_id:int, nh:str) -> str:
         key=Github_Service.services_github_state_key()
 
         if not key:
@@ -669,13 +752,13 @@ class Github_Service:
                                 detail='GitHub 연결에 쓸 서명 키가 없습니다. 서버의 .env 에 AUTH_JWT_KEY 또는 SECRET_KEY 를 설정해야 합니다.')
 
         now=int(time.time())
-        claims={"typ": GH_CLAIM_STATE_TYPE, "u": u_id, "c": c_id, "i": installation_id, "iat": now, "exp": now + GH_CLAIM_STATE_SECONDS}
+        claims={"typ": GH_CLAIM_STATE_TYPE, "u": u_id, "c": c_id, "i": installation_id, "nh": nh, "iat": now, "exp": now + GH_CLAIM_STATE_SECONDS}
         return jwt.encode(claims, key, algorithm=GH_STATE_ALGORITHM)
 
 
-    # 설치 주장 state 확인 - 서명·만료·종류·u·i 가 맞으면 (u_id, c_id, installation_id), 하나라도 어긋나면 None. 원문은 어디에도 남기지 않는다
+    # 설치 주장 state 확인 - 서명·만료·종류·u·i·nh 가 맞으면 (u_id, c_id, installation_id, nh), 하나라도 어긋나면 None. 원문은 어디에도 남기지 않는다
     @staticmethod
-    def services_github_claim_state_decode(state:str|None) -> tuple[int, int|None, int]|None:
+    def services_github_claim_state_decode(state:str|None) -> tuple[int, int|None, int, str]|None:
         key=Github_Service.services_github_state_key()
 
         if not key or not state:
@@ -689,7 +772,7 @@ class Github_Service:
         if claims.get("typ") != GH_CLAIM_STATE_TYPE:
             return None
 
-        u_id, c_id, installation_id=claims.get("u"), claims.get("c"), claims.get("i")
+        u_id, c_id, installation_id, nh=claims.get("u"), claims.get("c"), claims.get("i"), claims.get("nh")
 
         # u·i 는 반드시 정수, c 는 정수 또는 None (bool 은 int 의 하위형이라 따로 막는다)
         for value in (u_id, installation_id):
@@ -699,10 +782,13 @@ class Github_Service:
         if c_id is not None and (not isinstance(c_id, int) or isinstance(c_id, bool)):
             return None
 
-        return u_id, c_id, installation_id
+        if not isinstance(nh, str) or not GH_NONCE_HASH_PATTERN.fullmatch(nh):
+            return None
+
+        return u_id, c_id, installation_id, nh
 
 
-    # GitHub App 설치 화면 주소 - 사용자가 여기서 레포를 고르고 설치한다. state 에 서명한 (사용자, 블록)을 싣는다
+    # GitHub App 설치 시작 주소 - 우리 서버의 /start 상대 주소(티켓 포함)를 돌려준다. 클라이언트는 이 주소를 설치할 브라우저로 열기만 하고, 그 브라우저가 nonce 쿠키를 받은 뒤 GitHub 설치 화면으로 간다
     @staticmethod
     def services_github_install_url(c_id:int|None, u_id:int|None) -> str:
         # 앱 등록은 서비스 운영자가 한 번 하는 일이다. 안 돼 있으면 깨진 GitHub 주소로 보내지 말고 여기서 알린다
@@ -715,10 +801,7 @@ class Github_Service:
             raise HTTPException(status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
                                 detail='GitHub 연결 확인 설정이 없습니다. 서비스 운영자가 GitHub App 의 Client ID·Client secret 을 서버 .env 의 GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET 에 넣어야 합니다.')
 
-        url=f"https://github.com/apps/{settings.github_app_slug}/installations/new"
-
-        # GitHub 가 콜백에 state 를 그대로 돌려준다 - 콜백이 서명을 확인해 그 사용자에게 설치를 주고 그 블록에 잇는다
-        return f"{url}?state={Github_Service.services_github_state_issue(c_id, u_id)}"
+        return f"{GH_START_PATH}?t={quote(Github_Service.services_github_ticket_issue(c_id, u_id), safe='')}"
 
 
     # 설치 주소 (라우터용) - c_id 를 주면 내 블록인지 먼저 본다 (남의 블록 404)
@@ -730,12 +813,53 @@ class Github_Service:
         return Github_Service.services_github_install_url(c_id, u_id)
 
 
+    # 설치 시작 (/start) - 티켓을 확인하고 이 브라우저용 nonce 를 새로 만들어 (GitHub 설치 화면 주소, nonce)를 돌려준다. 라우터가 nonce 를 쿠키로 굽는다
+    # 티켓 불량·만료·종류 다름·설정 없음·그 사이 탈퇴한 사용자 -> None (라우터가 github_error 로 보낸다, 이유는 가리지 않는다). 이 레그는 GitHub 를 부르지 않는다
+    @staticmethod
+    async def services_github_start(db:AsyncSession, ticket:str|None) -> tuple[str, str]|None:
+        decoded=Github_Service.services_github_ticket_decode(ticket)
+
+        if decoded is None:
+            return None
+        u_id, c_id=decoded
+
+        if not settings.github_app_slug:
+            return None
+
+        if settings.auth_enabled:
+            if u_id is None or not settings.github_oauth_ready:
+                return None
+
+            from features.auth.services import Auth_Service
+            if not await Auth_Service.services_auth_user_active(db, u_id):
+                return None
+
+        nonce=py_secrets.token_urlsafe(32)
+        nh=Github_Service.services_github_nonce_hash(nonce)
+
+        if nh is None:
+            return None
+
+        # GitHub 가 콜백에 state 를 그대로 돌려준다 - 콜백이 서명과 nonce 를 확인해 그 사용자에게 설치를 주고 그 블록에 잇는다
+        state=Github_Service.services_github_state_issue(c_id, u_id, nh)
+        return f"https://github.com/apps/{settings.github_app_slug}/installations/new?state={state}", nonce
+
+
+    # 콜백이 돌려준 주소가 GitHub authorize 로 이어지는 중간 레그인가 - 그렇지 않으면 흐름이 끝난 것이라 nonce 쿠키를 지운다
+    @staticmethod
+    def services_github_flow_continues(location:str) -> bool:
+        return location.startswith(GITHUB_AUTHORIZE_URL + "?")
+
+
     # 설치 콜백 (Setup URL 레그) - state 를 확인한다. 돌아갈 주소(우리 화면 또는 GitHub authorize)를 돌려준다
+    # state 가 있으면(두 모드 모두) 쿠키 nonce(nonce)가 state 의 nh 와 맞아야 한다 - 안 맞거나 쿠키가 없으면 저장 없이 github_error (어느 검사가 걸렸는지는 가리지 않는다)
     # 끔 모드: 지금처럼 바로 저장 (state 없음도 받는다). 켬 모드: 저장하지 않고 installation_id 를 실은 gh_claim state 로 GitHub authorize 로 보낸다 - 저장은 OAuth 콜백 레그가 한다
     # 서명 불량·만료·옛 숫자 state -> 저장 없이 github_error. 이미 다른 사용자의 설치 -> 그대로 두고 github_taken (브라우저 리다이렉트라 409 대신)
     # 켬 모드에서 state 없이 setup_action=update 로 온 것은 GitHub 가 설치 변경 뒤 돌려보낸 것이라 오류로 보지 않고 아무것도 저장하지 않은 채 /accounts 로 보낸다
     @staticmethod
-    async def services_github_callback(db:AsyncSession, installation_id:int|None, state:str|None, setup_action:str|None=None) -> str:
+    async def services_github_callback(db:AsyncSession, installation_id:int|None, state:str|None, setup_action:str|None=None, nonce:str|None=None) -> str:
+        nh=None
+
         if state is None:
             if settings.auth_enabled:
                 return GH_CALLBACK_NEUTRAL if setup_action == GH_SETUP_ACTION_UPDATE else GH_CALLBACK_ERROR
@@ -746,7 +870,11 @@ class Github_Service:
 
             if decoded is None:
                 return GH_CALLBACK_ERROR
-            u_id, c_id=decoded
+            u_id, c_id, nh=decoded
+
+            # 이 state 를 시작한 브라우저인가 (D7) - 다른 브라우저가 연 주소·훔친 state 는 여기서 멈춘다
+            if not Github_Service.services_github_nonce_match(nonce, nh):
+                return GH_CALLBACK_ERROR
 
         if settings.auth_enabled and u_id is None:
             return GH_CALLBACK_ERROR
@@ -768,7 +896,7 @@ class Github_Service:
 
         # 켬 모드 - installation_id 는 위조할 수 있다(G4e). 저장하지 않고 사용자 인증으로 보낸다. 이 레그는 GitHub 를 부르지 않는다(주소만 만든다)
         if settings.auth_enabled:
-            claim_state=Github_Service.services_github_claim_state_issue(u_id, c_id, installation_id)
+            claim_state=Github_Service.services_github_claim_state_issue(u_id, c_id, installation_id, nh)
 
             try:
                 return Github_Oauth.github_oauth_authorize_url(claim_state)
@@ -780,8 +908,9 @@ class Github_Service:
 
     # 설치 콜백 (OAuth Callback URL 레그, 켬 모드만) - code 를 사용자 토큰으로 바꿔 GET /user/installations 에 state 의 i 가 있을 때만 저장한다
     # 쿼리의 installation_id 는 받지 않는다 (state 에 묶인 값만 쓴다). 토큰은 지역 변수로만 쓰고 끝나면 폐기한다. 확인하지 못한 모든 경우 -> 저장 없이 github_unverified
+    # 쿠키 nonce(nonce)가 state 의 nh 와 맞아야 한다 (D7) - 안 맞거나 쿠키가 없으면 GitHub 를 부르기 전에 github_error
     @staticmethod
-    async def services_github_oauth_callback(db:AsyncSession, code:str|None, state:str|None) -> str:
+    async def services_github_oauth_callback(db:AsyncSession, code:str|None, state:str|None, nonce:str|None=None) -> str:
         if not settings.auth_enabled:
             return GH_CALLBACK_ERROR
 
@@ -789,7 +918,10 @@ class Github_Service:
 
         if decoded is None:
             return GH_CALLBACK_ERROR
-        u_id, c_id, installation_id=decoded
+        u_id, c_id, installation_id, nh=decoded
+
+        if not Github_Service.services_github_nonce_match(nonce, nh):
+            return GH_CALLBACK_ERROR
 
         # 서명 state 는 15분 동안 살아 있으니 그 사이 탈퇴·삭제된 사용자의 주장은 받지 않는다 (GitHub 를 부르기 전에)
         from features.auth.services import Auth_Service

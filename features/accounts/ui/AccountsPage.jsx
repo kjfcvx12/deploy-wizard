@@ -5,7 +5,7 @@ import { accountsApi } from './api.js'
 import AwsStackGuide from './AwsStackGuide.jsx'
 import AwsStackUpdateGuide from './AwsStackUpdateGuide.jsx'
 import { ACCOUNTS_CHANNEL, openGuideWindow } from './guideWindow.js'
-import { githubCallbackResult } from './logic.js'
+import { githubCallbackResult, githubInstallTarget } from './logic.js'
 import { readPickedBlock, writePickedBlock } from './pickedBlock.js'
 
 const AWS_STATUS_LABEL = { pending: '역할 등록 대기', verified: '연결됨', invalid: '확인 실패' }
@@ -278,8 +278,8 @@ export default function AccountsPage() {
     setBusy(false)
   }
 
-  // GitHub 상자의 [계정 추가] - 안내 창을 먼저 띄우고(클릭 처리 안에서), 이 창은 GitHub 설치 화면으로 간다
-  // 설치가 끝나면 GitHub가 이 창을 연결 화면으로 돌려보내고, 서버가 그 설치를 이 블록에 잇는다
+  // GitHub 상자의 [계정 추가] - 안내 창을 먼저 띄우고(클릭 처리 안에서), 이 창은 서버의 설치 시작 주소(/api/accounts/github/start)로 간다
+  // 서버가 이 브라우저에 nonce 쿠키를 굽고 GitHub 설치 화면으로 보낸다. 설치가 끝나면 GitHub가 이 창을 연결 화면으로 돌려보내고, 서버가 그 쿠키를 확인한 뒤 설치를 이 블록에 잇는다 (D7)
   const connectGithub = async (c_id) => {
     const guide = openGuideWindow('github')
     setBusy(true)
@@ -287,7 +287,9 @@ export default function AccountsPage() {
     setCallbackError('')
     try {
       const { url } = await accountsApi.getGithubInstallUrl(c_id)
-      window.location.href = url
+      const target = githubInstallTarget(url)
+      if (!target) throw new Error('GitHub 설치 주소를 열 수 없습니다')
+      window.location.href = target
     } catch (e) {
       guide?.close()
       setError(e.message)

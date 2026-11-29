@@ -12,7 +12,9 @@ jest.mock('../api', () => ({
   accountApi: { getGithubInstallUrl: jest.fn(), checkGithub: jest.fn(), setConnectionGithub: jest.fn() },
 }))
 
-const INSTALL = 'https://github.com/apps/deploy-wizard/installations/new?state=1'
+// 서버가 주는 설치 시작 주소 - 우리 서버의 상대 주소다 (D7). 앱은 API 주소를 붙여 연다
+const INSTALL = '/api/accounts/github/start?t=TICKET'
+const INSTALL_OPENED = 'http://localhost:8081/api/accounts/github/start?t=TICKET'
 const NOTICE = 'GitHub 설치 화면에서 설치를 마치고 이 앱으로 돌아오세요.'
 const NOT_YET = '아직 설치가 확인되지 않았습니다. GitHub 설치를 마쳤는지 확인하고 다시 시도하세요. 서버의 GitHub 앱 콜백 주소를 이 폰에서 열 수 없으면 PC에서 연결해야 합니다.'
 const gh = (over = {}) => ({
@@ -82,8 +84,38 @@ describe('GitHub 상자 - 연결 전', () => {
     await waitFor(() => expect(setNotice).toHaveBeenLastCalledWith(NOTICE))
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledWith(1)
     expect(Linking.openURL).toHaveBeenCalledTimes(1)
-    expect(Linking.openURL).toHaveBeenCalledWith(INSTALL)
+    expect(Linking.openURL).toHaveBeenCalledWith(INSTALL_OPENED)
     expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+  })
+
+  test.each([
+    ['API 주소 아래 http 주소 (개발 서버)', 'http://localhost:8081/api/accounts/github/start?t=T', true],
+    ['예전 서버가 준 GitHub https 주소', 'https://github.com/apps/deploy-wizard/installations/new?state=1', true],
+    ['GitHub http 주소', 'http://github.com/apps/x/installations/new', false],
+    ['프로토콜 상대 주소 (//호스트)', '//evil.example.com/api/accounts/github/start?t=T', false],
+    ['API 주소로 시작하는 다른 호스트', 'http://localhost:8081.evil.example.com/api/accounts/github/start?t=T', false],
+    ['다른 포트의 http 주소', 'http://localhost:9999/api/accounts/github/start?t=T', false],
+    ['javascript 주소', 'javascript:alert(1)', false],
+    ['빈 값', '', false],
+  ])('설치 시작 주소 열기 규칙 - %s', async (_label, url, opens) => {
+    accountApi.getGithubInstallUrl.mockResolvedValue({ url })
+    await show(blockOf(null))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    if (opens) {
+      await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(url))
+      expect(setNotice).toHaveBeenLastCalledWith(NOTICE)
+    } else {
+      expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
+      expect(Linking.openURL).not.toHaveBeenCalled()
+    }
+  })
+
+  test('열 수 없는 주소는 오류 글에 주소(티켓)를 싣지 않는다', async () => {
+    accountApi.getGithubInstallUrl.mockResolvedValue({ url: '//evil.example.com/x?t=SECRET-TICKET' })
+    await show(blockOf(null))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
+    expect(screen.queryByText(/SECRET-TICKET/)).toBeNull()
   })
 
   test('https 가 아닌 주소는 열지 않고 알린다', async () => {
@@ -195,7 +227,7 @@ describe('GitHub 상자 - 연결됨', () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     await show(blockOf(gh()))
     await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
-    await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(INSTALL))
+    await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(INSTALL_OPENED))
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledWith(null)
     expect(setNotice.mock.calls.at(-1)[0]).toBe(`${NOTICE} 새 계정을 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요.`)
   })

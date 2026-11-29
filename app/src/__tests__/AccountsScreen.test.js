@@ -663,7 +663,7 @@ describe('계정 연결 화면 - GitHub 상자와 앱 복귀', () => {
   test('설치 화면을 열고 돌아와 블록에 설치가 생기면 확인을 한 번 하고 알림을 맨 위에 보인다', async () => {
     accountApi.getConnections.mockResolvedValueOnce(ONE).mockResolvedValue(WITH_GH)
     accountApi.listGithub.mockResolvedValue([GH])
-    accountApi.getGithubInstallUrl.mockResolvedValue({ url: 'https://github.com/apps/deploy-wizard/installations/new?state=1' })
+    accountApi.getGithubInstallUrl.mockResolvedValue({ url: '/api/accounts/github/start?t=TICKET' })
     accountApi.checkGithub.mockResolvedValue(CHECK)
     await render(<AccountsScreen />)
     await screen.findByText('운영 계정')
@@ -671,6 +671,7 @@ describe('계정 연결 화면 - GitHub 상자와 앱 복귀', () => {
     expect(await screen.findByText('GitHub 설치 화면에서 설치를 마치고 이 앱으로 돌아오세요.')).toBeTruthy()
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledWith(1)
     expect(Linking.openURL).toHaveBeenCalledTimes(1)
+    expect(Linking.openURL).toHaveBeenCalledWith('http://localhost:8081/api/accounts/github/start?t=TICKET')
     expect(accountApi.checkGithub).not.toHaveBeenCalled()
     await goAway()
     await comeBack()
