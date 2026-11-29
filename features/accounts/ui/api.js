@@ -13,6 +13,8 @@ export const accountsApi = {
   listAws: () => request('/api/accounts/aws'),
   createAws: (label, region) => request('/api/accounts/aws', { method: 'POST', body: { label, region: region || null } }),
   attachRole: (a_id, role_arn) => request(`/api/accounts/aws/${a_id}/role-arn`, { method: 'PATCH', body: { role_arn } }),
+  // 퀵 생성 뒤 계정 번호로 연결 확인 - 스택이 아직 없으면 pending 행이 그대로 온다 (화면이 다시 부른다)
+  connectAws: (a_id, aws_account_id) => request(`/api/accounts/aws/${a_id}/connect`, { method: 'POST', body: { aws_account_id } }),
   reverifyAws: (a_id) => request(`/api/accounts/aws/${a_id}/reverify`, { method: 'POST' }),
   getTemplateStatus: (a_id) => request(`/api/accounts/aws/${a_id}/template-status`),
   deleteTemplateFiles: (a_id) => request(`/api/accounts/aws/${a_id}/template-files`, { method: 'DELETE' }),

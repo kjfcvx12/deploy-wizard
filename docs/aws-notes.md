@@ -120,7 +120,7 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 
 흐름: 사용자가 우리 화면에서 템플릿 다운로드 → 자기 콘솔에서 스택 생성(파라미터: `TrustedAwsAccountId`, `ExternalId` — 둘 다 화면이 만들어 보여준 값) → 출력된 `RoleArn`을 화면에 붙여넣음 → 우리 서버가 `sts:AssumeRole` 검증.
 
-원클릭 CloudFormation 링크(`quickcreate?templateURL=...`)는 쓰지 않는다 — 템플릿이 공개 URL(보통 S3)에 있어야 하는데 지금은 로컬 서버뿐이다. 지금은 다운로드 후 콘솔에 수동 업로드. 실제 서비스가 되면 템플릿을 S3에 올리고 링크 방식으로 바꾸면 된다(설계는 그대로).
+원클릭 CloudFormation 퀵 생성 링크는 2026-11-29부터 지원한다 (아래 "퀵 생성 링크와 템플릿 공개"). `AWS_TEMPLATE_URL` 이 없으면 예전처럼 다운로드 후 콘솔에 수동 업로드만 보여준다.
 
 ### 템플릿 변경 이력 — 이미 만든 스택은 업데이트해야 반영된다
 
@@ -131,7 +131,7 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 | 2026-10-06 | `ecr:DeleteRepository` | 연결된 계정의 배포 [삭제]가 ECR 단계에서 AccessDenied — 이미지가 남아 저장 요금이 계속 나간다 |
 | 2026-10-06 | 버전 표시: 위임 역할에 태그 `template-version: '2'` + 자기 역할에 대한 `iam:GetRole` | 화면이 버전을 못 읽어 0으로 보고 "스택 업데이트 필요"를 띄운다 |
 
-**템플릿의 권한을 바꾸면 반드시 함께:** 템플릿의 `template-version` 태그 값과 `features/accounts/services.py`의 `TEMPLATE_VERSION`을 같이 올린다(어긋나면 테스트가 깨진다). 그러면 기존 연결의 화면에 "스택 업데이트 필요"와 [스택 업데이트] 버튼이 자동으로 뜬다. 사용자 계정의 역할은 사용자만 바꿀 수 있어서 우리가 대신 업데이트할 수 없다.
+**템플릿의 권한을 바꾸면 반드시 함께:** 템플릿의 `template-version` 태그 값과 `features/accounts/services.py`의 `TEMPLATE_VERSION`을 같이 올린다(어긋나면 테스트가 깨진다). 그러면 기존 연결의 화면에 "스택 업데이트 필요"와 [스택 업데이트] 버튼이 자동으로 뜬다. 사용자 계정의 역할은 사용자만 바꿀 수 있어서 우리가 대신 업데이트할 수 없다. **퀵 생성 링크를 쓰는 서버라면 한 가지 더:** 공개되는 객체 이름이 `templates/deploy_wizard_role-v<TEMPLATE_VERSION>.yaml` 이므로, 버전을 올린 뒤에는 `python scripts/publish_template.py --yes` 를 다시 실행하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꿔야 한다. 안 하면 새로 연결하는 계정이 옛 템플릿으로 스택을 만들어 곧바로 "스택 업데이트 필요"가 뜬다.
 
 2026-10-06 실제 확인: 소유자 계정의 `deploy-wizard` 스택을 변경 세트로 업데이트 → `DeployWizardTrustRole`만 `Modify`(교체 없음), `UPDATE_COMPLETE`. 그 뒤 위임 역할로 `iam:GetRole` 태그 읽기(버전 2), `s3:ListAllMyBuckets`·`s3:ListBucket`·`s3:DeleteObject`(템플릿 파일 1개 삭제) 모두 성공.
 
@@ -161,6 +161,33 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 - 이 시험이 성공하면 역할의 신뢰 정책이 `sts:ExternalId` 를 요구하지 않는다는 뜻이다(AWS 는 필요 없는 ExternalId 를 무시한다) - 서버 자격증명으로 assume 되는 임의의 역할이 사용자 배포에 쓰이는 것을 막으려고 거절한다.
 - 코드는 `AccessDenied`/`AccessDeniedException` 만 "ExternalId 를 본다"의 증거로 본다. 다른 오류(스로틀·네트워크)는 확인 실패로 닫는다(503, 상태 변경 없음). 첫 assume 의 확정 아닌 오류도 같다 - 붙인 역할을 저장하지 않는다.
 - [ ] 실제 AWS 에서 ExternalId 조건이 있는 역할에 틀린 ExternalId 로 assume 하면 `ClientError` 코드가 `AccessDenied` 인가 — 문서상 그렇지만 이 계정에서 한 번도 확인하지 않았다. 다른 코드가 오면 정상 역할이 503 으로 막힌다(안전한 쪽)
+
+### 퀵 생성 링크와 템플릿 공개 (2026-11-29, 실제 AWS 미검증)
+
+링크 형식 (AWS 문서 "Use quick-create links to create CloudFormation stacks"로 확인):
+`https://{region}.console.aws.amazon.com/cloudformation/home?region={region}#/stacks/create/review?templateURL={S3 주소, URL 인코딩}&stackName={이름}&param_{파라미터 이름}={값}`
+- `templateURL` 은 S3 주소여야 한다. 공개 읽기가 필요한지·콘솔이 어떻게 가져오는지는 문서에 적혀 있지 않다 - 아래 스크립트는 공개 읽기로 만든다 (**실제 링크가 열리는지는 미확인**).
+- IAM 승인(`CAPABILITY_NAMED_IAM`)을 링크로 미리 체크하는 파라미터는 없다 - 사용자가 직접 체크한다.
+- `NoEcho` 파라미터는 링크가 **무시한다** - 템플릿의 `TrustedAwsAccountId`·`ExternalId` 는 `NoEcho` 가 아니다 (테스트 `test_template_parameters_are_not_noecho_and_role_name_matches` 가 지킨다). 파라미터 이름은 대소문자를 구분한다.
+- `stackName` 은 영숫자·하이픈, 영문자로 시작, 128자 이하 (`deploy-wizard`). 같은 이름의 스택이 이미 있을 때의 동작은 문서에 없다 - 기존 "이미 있으면 업데이트" 안내가 받는다.
+- 스택 리전(사용자 선택)과 템플릿 S3 버킷 리전(서버 리전)이 다를 때 콘솔이 템플릿을 가져오는지는 미확인.
+- 위임 역할 이름 상수 `CFN_CROSS_ROLE_NAME`(`features/accounts/services.py`) = 템플릿의 `DeployWizardTrustRole` `RoleName` (테스트가 지킨다). `POST /aws/{a_id}/connect` 가 이 이름과 계정 번호로 ARN 을 만든다.
+
+`scripts/publish_template.py`(기본은 계획만, `--yes` 가 실제 실행)가 쓰는 S3 호출 - 설치된 botocore(1.43.126) 서비스 모델의 입력 모양으로 확인했다 (네트워크 호출은 하지 않았다):
+
+| 호출 | 쓰는 파라미터 |
+|------|---------------|
+| `head_bucket` | `Bucket`, `ExpectedBucketOwner` (없으면 404, 남의 것이면 403) |
+| `create_bucket` | `Bucket`, `CreateBucketConfiguration={"LocationConstraint": <리전>}` (`us-east-1` 은 생략). `BucketAlreadyOwnedByYou` 는 무시 |
+| `put_bucket_tagging` | `Bucket`, `Tagging={"TagSet":[{"Key","Value"}]}` - `managed-by=deploy-wizard` (태그 전체를 덮어쓴다) |
+| `put_public_access_block` | `Bucket`, `PublicAccessBlockConfiguration` - `BlockPublicAcls`·`IgnorePublicAcls` 는 `True`, `BlockPublicPolicy`·`RestrictPublicBuckets` 만 `False` |
+| `put_bucket_policy` | `Bucket`, `Policy`(JSON 문자열) - `Principal:"*"` 에 `s3:GetObject` 를 `arn:aws:s3:::<버킷>/templates/*` 에만 허용 |
+| `put_object` | `Bucket`, `Key=templates/deploy_wizard_role-v<TEMPLATE_VERSION>.yaml`, `Body`, `ContentType` |
+
+- 버킷 이름 `deploy-wizard-templates-<서버 계정 번호>` (리전 = `AWS_REGION`). 정책을 붙이려면 `put_public_access_block` 이 `put_bucket_policy` 보다 먼저여야 한다. 모든 호출은 같은 값을 덮어쓰므로 여러 번 실행해도 같다 (버킷이 있으면 만들지 않는다).
+- 객체 목록(`s3:ListBucket`)과 쓰기는 열지 않는다. 템플릿에는 비밀이 없다 (ExternalId 는 링크가 따로 싣는다).
+- **정리 스크립트와의 관계**: `scripts/cleanup.py` 는 태그 API 로 `ecs:service`·`ecr:repository` 만 찾고, `scripts/session_end.py` 는 거기에 사용자 계정의 `cf-templates-*` 안 템플릿 사본만 더한다 - 이 버킷(S3)은 둘 다 **건드리지 않는다**. 용량이 수 KB 라 요금이 사실상 없어 "남겨 두는 것"으로 둔다. 지우려면 직접: 객체 `templates/*` 삭제 -> 버킷 삭제 (소유자 확인 후).
+- [ ] 실제 AWS 에서 스크립트를 한 번 실행해 보고, 링크를 열어 템플릿이 읽히는지(공개 읽기로 충분한지) 확인 - 소유자가 `--yes` 를 승인한 뒤
 
 ### 운영 복구 (2026-11-10, 실제 AWS 미검증)
 

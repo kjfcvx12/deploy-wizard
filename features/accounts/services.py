@@ -5,6 +5,7 @@ import re
 import time
 import secrets as py_secrets
 from datetime import datetime, timezone
+from urllib.parse import quote, urlparse
 
 import boto3
 import httpx
@@ -27,12 +28,19 @@ from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws
 
 # 계정 연결 (M6 기획서 03장) - 액세스 키·PAT를 받지 않는다. AWS는 CloudFormation+AssumeRole, GitHub는 App 설치
 
+# 위임 역할(사용자 계정에 만들어지는 역할)의 이름 - 계정 번호만 받아 ARN 을 만드는 데 쓴다. 템플릿의 DeployWizardTrustRole 의 RoleName 과 같아야 한다 (테스트가 확인)
+CFN_CROSS_ROLE_NAME="DeployWizardCrossAccountRole"
+
 # cloudformation/deploy_wizard_role.yaml 의 RoleName 과 같아야 한다
 # 흔한 이름(ecsTaskExecutionRole)을 쓰면 사용자 계정에 이미 있을 때 스택 생성이 이름 충돌로 실패한다 - 우리 접두어를 붙인다
 CFN_EXECUTION_ROLE_NAME="DeployWizardEcsTaskExecutionRole"
 CFN_INFRASTRUCTURE_ROLE_NAME="DeployWizardEcsInfrastructureRole"
 
 REGION_PATTERN=re.compile(r"[a-z]{2}(?:-[a-z]+)+-\d")
+ACCOUNT_ID_PATTERN=re.compile(r"[0-9]{12}")
+
+# 퀵 생성 링크가 만들 스택 이름 (영문자로 시작, 영숫자·하이픈) - 이미 있으면 콘솔이 "이미 존재" 오류를 낸다 (기존 스택 업데이트 안내가 받는다)
+QUICK_CREATE_STACK_NAME="deploy-wizard"
 
 # 콘솔에서 "템플릿 파일 업로드"를 하면 AWS가 cf-templates-<해시>-<리전> 버킷을 만들고 <시각><난수>-<파일명> 으로 저장한다 (2026-10-06 실제 계정에서 확인)
 TEMPLATE_BUCKET_PREFIX="cf-templates-"
@@ -135,6 +143,42 @@ class Aws_Account_Service:
         return Aws_Account_Service.services_aws_account_console_url(region, "stacks/create")
 
 
+    # 퀵 생성 링크가 쓸 템플릿 주소 - https 이고 호스트가 .amazonaws.com 으로 끝나는 S3 주소만. 아니면 없는 것으로 본다
+    @staticmethod
+    def services_aws_account_template_url() -> str|None:
+        url=(settings.aws_template_url or "").strip()
+
+        if not url or "\\" in url or re.search(r"\s", url):
+            return None
+
+        try:
+            parsed=urlparse(url)
+            host=parsed.hostname
+            parsed.port  # 잘못된 포트는 읽을 때 ValueError 가 난다
+        except ValueError:
+            return None
+
+        if parsed.scheme != "https" or not host or not host.endswith(".amazonaws.com") or parsed.username or parsed.password:
+            return None
+
+        return url
+
+
+    # 콘솔의 퀵 생성 링크 - 템플릿·스택 이름·두 파라미터를 미리 채운 스택 생성 확인 화면. 템플릿 주소가 없으면 None
+    # 파라미터는 NoEcho 이면 링크가 무시하므로 템플릿의 두 파라미터는 NoEcho 가 아니다 (테스트가 지킨다). external_id 는 이 주소에만 들어가고 로그에 남기지 않는다
+    @staticmethod
+    def services_aws_account_quick_create_url(region:str|None, external_id:str, our_account_id:str) -> str|None:
+        template_url=Aws_Account_Service.services_aws_account_template_url()
+
+        if not template_url:
+            return None
+
+        query=(f"templateURL={quote(template_url, safe='')}&stackName={QUICK_CREATE_STACK_NAME}"
+               f"&param_TrustedAwsAccountId={quote(our_account_id, safe='')}&param_ExternalId={quote(external_id, safe='')}")
+
+        return Aws_Account_Service.services_aws_account_console_url(region, f"stacks/create/review?{query}")
+
+
     # 사용자 계정에 깔린 템플릿 버전 - 위임 역할의 태그로 읽는다. 태그가 없거나 읽을 권한이 없으면(버전 표시 전 템플릿) 0
     @staticmethod
     def services_aws_account_template_version(session:boto3.Session, role_arn:str) -> int:
@@ -205,7 +249,8 @@ class Aws_Account_Service:
 
             return Aws_Account_Setup(a_id=new_account.a_id, label=new_account.label, external_id=external_id,
                                      our_account_id=our_account_id, template_download_url="/api/accounts/aws/template",
-                                     stack_create_url=Aws_Account_Service.services_aws_account_stack_create_url(payload.region))
+                                     stack_create_url=Aws_Account_Service.services_aws_account_stack_create_url(payload.region),
+                                     quick_create_url=Aws_Account_Service.services_aws_account_quick_create_url(payload.region, external_id, our_account_id))
 
         except HTTPException:
             raise
@@ -352,8 +397,10 @@ class Aws_Account_Service:
 
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
     # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified. 실패한 역할은 저장하지 않고(같은 ARN 의 재확인이면 invalid 표시만), 확인 못 한 일시 오류는 503 으로 아무것도 안 바꾼다
+    # probe=True(계정 번호로 연결할 때): 확인된 역할이 아직 없는 행(role_arn 없음)에서 첫 assume 이 AccessDenied 면 스택이 아직 안 만들어졌거나 번호가 틀린 것 - 아무것도 기록하지 않고 지금 행을 그대로 돌려준다 (화면이 다시 확인한다)
+    # 이미 역할이 저장된 행이면 이 지름길을 쓰지 않고 역할 ARN 등록과 똑같이 처리한다 (스택 삭제를 연결됨으로 잘못 알리지 않는다). 그 밖의 거절·관문도 그대로
     @staticmethod
-    async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
+    async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None, probe:bool=False):
         try:
             account=await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
             external_id=decrypt_secret(account.external_id_encrypted)
@@ -384,6 +431,9 @@ class Aws_Account_Service:
                 })
 
             except (ClientError, ParamValidationError) as e:
+                if probe and account.role_arn is None and isinstance(e, ClientError) and e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
+                    return account
+
                 masked=mask_text(str(e))
 
                 if settings.auth_enabled:
@@ -418,6 +468,17 @@ class Aws_Account_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"AWS 계정 확인 실패 :{e}")
+
+
+    # 계정 번호로 연결 - 번호로 위임 역할 ARN 을 만들어 역할 ARN 등록과 같은 검증(소유 404, 관문, 503)을 한다. 스택이 아직 없을 때의 AccessDenied 는 기록 없이 pending 그대로 (화면이 5초마다 다시 부른다)
+    @staticmethod
+    async def services_aws_account_connect(db:AsyncSession, a_id:int, aws_account_id:str, u_id:int|None=None):
+        if not ACCOUNT_ID_PATTERN.fullmatch(aws_account_id):
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                                detail='AWS 계정 번호는 12자리 숫자입니다')
+
+        role_arn=f"arn:aws:iam::{aws_account_id}:role/{CFN_CROSS_ROLE_NAME}"
+        return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id, probe=True)
 
 
     # 다시 확인 - 저장된 role_arn 그대로 재검증 ([다시 확인] 버튼)

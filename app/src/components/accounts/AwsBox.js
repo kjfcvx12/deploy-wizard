@@ -90,6 +90,15 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
     await announce(done, linked)
   })
 
+  // 빠른 방법으로 연결이 확인됐다 - 역할 ARN 을 등록한 것과 같은 마무리 (안내를 닫아 ExternalId 를 비우고, 목록을 받고, 알린다)
+  const quickConnected = (done) => run(async () => {
+    const { linked } = guide
+    setGuideError('')
+    setGuide(null)
+    await reload()
+    await announce(done, linked)
+  })
+
   // 연결 확인·다시 확인 - 역할을 다시 빌려 보고 결과를 알린다. 실패해도 목록은 다시 받는다
   const verify = () => {
     run(async () => {
@@ -260,7 +269,7 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
       </View>
 
       {guide && (
-        <AwsGuide setup={guide.setup} resume={guide.resume} busy={busy} error={guideError} onSubmit={attach} onClose={() => setGuide(null)} />
+        <AwsGuide setup={guide.setup} resume={guide.resume} busy={busy} error={guideError} onSubmit={attach} onConnected={quickConnected} onClose={() => setGuide(null)} />
       )}
       {update && (
         <AwsUpdateGuide info={update} busy={busy} error={updateError} onCheck={checkUpdate} onClose={() => setUpdate(null)} />

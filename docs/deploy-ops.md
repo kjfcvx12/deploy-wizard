@@ -28,7 +28,7 @@
 | 권한 | 용도 |
 |---|---|
 | `sts:GetCallerIdentity` | 등록 시작 때 서버 계정 ID 를 알려 줌 (`services_aws_account_create`) |
-| `sts:AssumeRole` — 대상 `arn:aws:iam::*:role/DeployWizard*` | 사용자 계정 역할 위임 (ExternalId 필수) |
+| `sts:AssumeRole` — 대상 `arn:aws:iam::*:role/DeployWizard*` | 사용자 계정 역할 위임 (ExternalId 필수). 퀵 생성이 만드는 `DeployWizardCrossAccountRole` 도 이 패턴에 이미 들어간다 |
 | 소유자 본인 개발 배포(`users.server_aws_allowed`)용 ECS·ECR·IAM 권한 | **소유자 한 명용이다.** 쓰지 않으면 주지 않는다. 쓰면 별도 역할로 분리하고 `docs/aws-notes.md` 의 호출 목록과 맞춘다 |
 
 ## 필요한 `.env` 값 (운영)
@@ -45,6 +45,7 @@
 | `GITHUB_APP_*` | 그대로. 앱 설정의 Redirect URI·Setup URL 을 `https://<도메인>/api/accounts/github/oauth-callback`·`…/callback` 으로 변경. `.pem` 은 `GITHUB_APP_PRIVATE_KEY_PATH` |
 | `APP_LINK_BASE` | 알림이 여는 앱 링크 (앱 스킴) |
 | `MAIL_*` | 메일 알림을 쓸 때 |
+| `AWS_TEMPLATE_URL` | (선택) 퀵 생성 링크용 템플릿 주소. `python scripts/publish_template.py --yes` 가 출력하는 `AWS_TEMPLATE_URL=` 줄을 그대로 넣는다. 비우면 예전 수동 안내(템플릿 다운로드 + 콘솔 업로드 + ARN 붙여넣기)만 쓴다. `TEMPLATE_VERSION` 을 올릴 때마다 다시 발행하고 값을 바꾼다 |
 
 ### 비밀값 보관
 
@@ -62,7 +63,8 @@
 - [ ] **D7(쿠키 nonce) 구현.** 끝나기 전에는 허용 목록에 다른 사용자를 넣지 않는다
 - [ ] `AUTH_COOKIE_SECURE=true` 와 HTTPS 확인 (HTTP 로 들어오면 로그인 쿠키가 가지 않는다)
 - [ ] `AWS_PROFILE` 비움 + 인스턴스 프로파일 연결 + `python scripts/check_aws.py` 로 자격 확인
-- [ ] 사용자 등록 흐름 실제 확인: AWS 계정 등록 → 화면의 CloudFormation 링크 → ARN 붙여넣기 → `verified`
+- [ ] 사용자 등록 흐름 실제 확인 (실제 AWS 미검증): AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
+- [ ] (퀵 생성을 쓸 때) 운영자가 자기 세션으로 `python scripts/publish_template.py --yes` 를 한 번 실행하고 출력된 `AWS_TEMPLATE_URL` 을 `.env` 에 넣는다 (실제 AWS 미검증). 이 스크립트를 돌리는 쪽에 `s3:CreateBucket`, `s3:PutBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketPolicy`, `s3:PutObject` 가 필요하다 - 서버의 인스턴스 역할에는 **필요 없다** (운영자 본인 세션에서 실행). 계정 수준 S3 퍼블릭 액세스 차단 설정이 켜져 있으면 `put_bucket_policy` 가 실패하니 그 설정을 먼저 확인한다
 - [ ] GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
 - [ ] **남의 레포를 서버에서 빌드한다.** 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근, 가능하면 빌드를 별도 인스턴스로 분리 (🟨 설계 미정)
 - [ ] 백업: `data/wizard.db` 정기 스냅샷 + `migrate_login.py backup`, 키 사본 서버 밖 보관

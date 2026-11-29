@@ -3,6 +3,7 @@ import * as Clipboard from 'expo-clipboard'
 import { StrictMode } from 'react'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
 import { render, screen, fireEvent, act, within } from '@testing-library/react-native'
+import { accountApi } from '../api'
 import AwsGuide from '../components/accounts/AwsGuide'
 import AwsUpdateGuide from '../components/accounts/AwsUpdateGuide'
 import ExistingPicker from '../components/accounts/ExistingPicker'
@@ -21,7 +22,7 @@ jest.mock('react-native/Libraries/Components/Keyboard/KeyboardAvoidingView', () 
   }
 })
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
-jest.mock('../api', () => ({ BASE_URL: 'http://localhost:8081', accountApi: {} }))
+jest.mock('../api', () => ({ BASE_URL: 'http://localhost:8081', accountApi: { connectAws: jest.fn() } }))
 
 const SECRET = 'EXT-9f3a7c1d-SECRET-VALUE'
 const CONSOLE = 'https://ap-northeast-2.console.aws.amazon.com/cloudformation/home?region=ap-northeast-2#/stacks/create'
@@ -38,6 +39,7 @@ const INFO = {
 beforeEach(() => {
   mockKavProps.length = 0
   Clipboard.setStringAsync.mockReset().mockResolvedValue(true)
+  accountApi.connectAws.mockReset()
   jest.spyOn(Linking, 'openURL').mockReset().mockResolvedValue(true)
   jest.spyOn(console, 'error')
   jest.spyOn(console, 'warn')
@@ -426,5 +428,222 @@ describe('ExistingPicker', () => {
   test('항목이 많으면 안에서 스크롤한다', async () => {
     await render(<ExistingPicker title="고르기" items={items} onPick={jest.fn()} onClose={jest.fn()} />)
     expect(screen.getByTestId('picker-list').props.keyboardShouldPersistTaps).toBe('handled')
+  })
+})
+
+describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
+  const QUICK = `https://ap-northeast-2.console.aws.amazon.com/cloudformation/home?region=ap-northeast-2#/stacks/create/review?templateURL=x&param_ExternalId=${SECRET}`
+  const QSETUP = { ...SETUP, quick_create_url: QUICK }
+  const ARN_INPUT = 'arn:aws:iam::...:role/DeployWizardCrossAccountRole'
+  const number = () => screen.getByPlaceholderText('1234-5678-9012')
+  const check = () => screen.getByRole('button', { name: '운영 계정 연결 확인' })
+  const pending = () => ({ a_id: 7, label: '운영 계정', status: 'pending', aws_account_id: null })
+  const verified = () => ({ a_id: 7, label: '운영 계정', status: 'verified', aws_account_id: '123456789012' })
+  const err = (message, status) => Object.assign(new Error(message), { status })
+  const tick = (ms) => act(async () => { await jest.advanceTimersByTimeAsync(ms) })
+  const press = async (button) => { await fireEvent.press(button); await tick(0) }
+
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  test('quick_create_url 이 없으면 빠른 방법 없이 예전 7단계 그대로다', async () => {
+    await guide({ setup: { ...SETUP, quick_create_url: null } })
+    expect(screen.queryByText('빠른 방법')).toBeNull()
+    expect(screen.queryByRole('button', { name: '운영 계정 직접 하기' })).toBeNull()
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(7)
+    expect(screen.getByRole('button', { name: '운영 계정 역할 ARN 확인' })).toBeTruthy()
+  })
+
+  test('https 가 아닌 quick_create_url 은 쓰지 않는다', async () => {
+    await guide({ setup: { ...SETUP, quick_create_url: 'http://evil.example/x' } })
+    expect(screen.queryByText('빠른 방법')).toBeNull()
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(7)
+  })
+
+  test('있으면 빠른 방법이 맨 위에 오고, 직접 하기는 접혀 있다 (확인 버튼도 같이 숨는다)', async () => {
+    await guide({ setup: QSETUP })
+    expect(screen.getByText('빠른 방법')).toBeTruthy()
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(3)
+    expect(screen.getByText('AWS 계정 번호 넣기')).toBeTruthy()
+    expect(screen.queryByPlaceholderText(ARN_INPUT)).toBeNull()
+    expect(screen.queryByText('템플릿 내려받기')).toBeNull()
+    expect(screen.queryByRole('button', { name: '운영 계정 역할 ARN 확인' })).toBeNull()
+    expect(screen.getByRole('button', { name: '운영 계정 안내 나중에' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '운영 계정 직접 하기' }).props.accessibilityState).toMatchObject({ expanded: false })
+  })
+
+  test('직접 하기를 펼치면 예전 7단계와 RoleArn 확인이 보이고, 접으면 다시 숨는다', async () => {
+    await guide({ setup: QSETUP })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 직접 하기' }))
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(3 + 7)
+    expect(screen.getByText('템플릿 내려받기')).toBeTruthy()
+    expect(screen.getByPlaceholderText(ARN_INPUT)).toBeTruthy()
+    expect(screen.getByRole('button', { name: '운영 계정 역할 ARN 확인' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: '운영 계정 직접 하기' }).props.accessibilityState).toMatchObject({ expanded: true })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 직접 하기' }))
+    expect(screen.queryByText('템플릿 내려받기')).toBeNull()
+  })
+
+  test('직접 하기 안의 RoleArn 등록은 예전과 같이 동작한다', async () => {
+    const onSubmit = jest.fn()
+    await guide({ setup: QSETUP, onSubmit })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 직접 하기' }))
+    await fireEvent.changeText(screen.getByPlaceholderText(ARN_INPUT), ' arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole ')
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 역할 ARN 확인' }))
+    expect(onSubmit).toHaveBeenCalledWith('arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole')
+  })
+
+  test('이어서 하기(resume)에는 빠른 방법이 없다', async () => {
+    await guide({ setup: { a_id: 7, label: '운영 계정', quick_create_url: QUICK }, resume: true })
+    expect(screen.queryByText('빠른 방법')).toBeNull()
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(1)
+  })
+
+  test('AWS에서 만들기는 퀵 생성 주소를 연다 (https 만)', async () => {
+    await guide({ setup: QSETUP })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 AWS에서 만들기' }))
+    expect(Linking.openURL).toHaveBeenCalledWith(QUICK)
+    expect(screen.getByText(/IAM 리소스 생성 승인을 체크하고 \[스택 생성\]을 누릅니다/)).toBeTruthy()
+  })
+
+  test('열기가 거부되면 그 단계 안에 알린다', async () => {
+    Linking.openURL.mockRejectedValueOnce(new Error('x'))
+    await guide({ setup: QSETUP })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 AWS에서 만들기' }))
+    expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
+    expect(within(screen.getAllByTestId('guide-step')[1]).getByText('주소를 열 수 없습니다')).toBeTruthy()
+  })
+
+  test('계정 번호가 12자리 숫자가 아니면 연결 확인이 잠기고 안내가 보인다', async () => {
+    await guide({ setup: QSETUP })
+    expect(check()).toBeDisabled()
+    await fireEvent.changeText(number(), '1234-5678')
+    expect(check()).toBeDisabled()
+    expect(screen.getByText('숫자 12자리여야 합니다 (지금 8자리)')).toBeTruthy()
+    await fireEvent.changeText(number(), '1234abcd5678')
+    expect(screen.getByText('계정 번호는 숫자 12자리입니다 (공백·하이픈은 알아서 뺍니다)')).toBeTruthy()
+    await fireEvent.press(check())
+    expect(accountApi.connectAws).not.toHaveBeenCalled()
+    await fireEvent.changeText(number(), '1234-5678-9012')
+    expect(check()).toBeEnabled()
+    expect(screen.queryByText(/숫자 12자리/)).toBeNull()
+  })
+
+  test('연결 확인: 하이픈을 뺀 번호로 바로 한 번 부르고, pending 이면 기다리는 글과 5초마다 다시 부른다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '1234-5678-9012')
+    await press(check())
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+    expect(accountApi.connectAws).toHaveBeenCalledWith(7, '123456789012')
+    expect(screen.getByText('스택이 만들어지길 기다리는 중…')).toBeTruthy()
+    expect(check()).toBeDisabled()
+    await tick(5000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(2)
+    await tick(5000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(3)
+    // 기다리는 동안 번호 칸은 잠긴다
+    expect(number().props.editable).toBe(false)
+  })
+
+  test('verified 가 오면 연결된 행으로 onConnected 를 한 번 부르고 반복을 멈춘다', async () => {
+    const onConnected = jest.fn()
+    accountApi.connectAws.mockResolvedValueOnce(pending()).mockResolvedValue(verified())
+    await guide({ setup: QSETUP, onConnected })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    expect(onConnected).not.toHaveBeenCalled()
+    await tick(5000)
+    expect(onConnected).toHaveBeenCalledTimes(1)
+    expect(onConnected).toHaveBeenCalledWith(verified())
+    expect(screen.getByText('연결을 확인했습니다')).toBeTruthy()
+    await tick(60000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(2)
+  })
+
+  test('4xx 는 서버 메시지를 보이고 멈춘다 - 다시 누를 수 있다', async () => {
+    accountApi.connectAws.mockRejectedValueOnce(err('역할을 찾았지만 ExternalId 가 맞지 않습니다', 400)).mockResolvedValue(pending())
+    await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    expect(screen.getByText('역할을 찾았지만 ExternalId 가 맞지 않습니다')).toBeTruthy()
+    await tick(60000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+    expect(check()).toBeEnabled()
+    await press(check())
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(2)
+    expect(screen.queryByText('역할을 찾았지만 ExternalId 가 맞지 않습니다')).toBeNull()
+  })
+
+  test('503 은 메시지를 보이고 5초 뒤 다시 해서 이어서 연결된다', async () => {
+    const onConnected = jest.fn()
+    accountApi.connectAws.mockRejectedValueOnce(err('AWS 가 잠시 응답하지 않습니다', 503)).mockResolvedValue(verified())
+    await guide({ setup: QSETUP, onConnected })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    expect(screen.getByText('AWS 가 잠시 응답하지 않습니다 — 5초 뒤 다시 확인합니다')).toBeTruthy()
+    await tick(5000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(2)
+    expect(onConnected).toHaveBeenCalledWith(verified())
+  })
+
+  test('5분 동안 pending 이면 안내를 보이고 멈춘다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    await tick(5 * 60 * 1000)
+    expect(screen.getByText(/5분이 지나도 연결을 확인하지 못했습니다/)).toBeTruthy()
+    const calls = accountApi.connectAws.mock.calls.length
+    await tick(60000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(calls)
+  })
+
+  test('그만 기다리기는 반복을 멈추고 다시 시작할 수 있게 한다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 그만 기다리기' }))
+    await tick(60000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+    expect(screen.queryByText('스택이 만들어지길 기다리는 중…')).toBeNull()
+    expect(check()).toBeEnabled()
+  })
+
+  test('안내가 사라지면(닫힘) 반복이 멈추고 늦게 온 응답은 버려진다', async () => {
+    let resolve
+    accountApi.connectAws.mockReturnValueOnce(new Promise((r) => { resolve = r })).mockResolvedValue(pending())
+    const onConnected = jest.fn()
+    const view = await guide({ setup: QSETUP, onConnected })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+    await view.unmount()
+    await act(async () => { resolve(verified()) })
+    await tick(60000)
+    expect(onConnected).not.toHaveBeenCalled()
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+  })
+
+  test('기다리는 중에 닫아도 예약된 확인이 남지 않는다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    const view = await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '123456789012')
+    await press(check())
+    await view.unmount()
+    await tick(60000)
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+  })
+
+  test('빠른 방법에서도 ExternalId 와 계정 번호는 접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {
+    await guide({ setup: QSETUP })
+    await fireEvent.changeText(number(), '123456789012')
+    const values = a11yValues()
+    expect(values.length).toBeGreaterThan(5)
+    for (const v of values) {
+      expect(v).not.toContain(SECRET)
+      expect(v).not.toContain('123456789012')
+    }
   })
 })

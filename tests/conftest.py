@@ -31,6 +31,8 @@ os.environ["GOOGLE_CLIENT_ID_ANDROID"]=""
 os.environ["GITHUB_APP_CLIENT_ID"]=""
 os.environ["GITHUB_APP_CLIENT_SECRET"]=""
 os.environ["GITHUB_APP_OAUTH_REDIRECT_URI"]=""
+# 실제 .env 의 퀵 생성 템플릿 주소가 시험에 새어 들어가지 않게 비운다 (필요한 시험이 직접 정한다)
+os.environ["AWS_TEMPLATE_URL"]=""
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 

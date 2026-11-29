@@ -11,7 +11,7 @@ jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
 jest.mock('../api', () => ({
   BASE_URL: 'http://localhost:8081',
   accountApi: {
-    createConnectionAws: jest.fn(), createAws: jest.fn(), attachRole: jest.fn(), reverifyAws: jest.fn(),
+    createConnectionAws: jest.fn(), createAws: jest.fn(), attachRole: jest.fn(), connectAws: jest.fn(), reverifyAws: jest.fn(),
     getTemplateStatus: jest.fn(), deleteTemplateFiles: jest.fn(), deleteAws: jest.fn(), setConnectionAws: jest.fn(),
   },
 }))
@@ -197,6 +197,39 @@ describe('AWS 상자 - 안내와 RoleArn 등록', () => {
     expect(reload).toHaveBeenCalledTimes(2)
     expect(accountApi.getTemplateStatus).toHaveBeenCalledWith(7)
     expect(setNotice).toHaveBeenLastCalledWith(awsVerifiedNotice(done, status({ a_id: 7 })))
+  })
+
+  test('빠른 방법: 연결 확인이 verified 면 RoleArn 등록과 같이 안내를 닫고, 목록을 다시 받고, 확인 알림을 낸다', async () => {
+    accountApi.createConnectionAws.mockResolvedValue({ ...SETUP, quick_create_url: `https://ap-northeast-2.console.aws.amazon.com/cloudformation/home#/stacks/create/review?param_ExternalId=${SECRET}` })
+    await show(blockOf(null))
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await screen.findByText('빠른 방법')
+    const done = aws({ a_id: 7, label: '운영 계정' })
+    accountApi.connectAws.mockResolvedValue(done)
+    accountApi.getTemplateStatus.mockResolvedValue(status({ a_id: 7, current_version: 2 }))
+    await fireEvent.changeText(screen.getByPlaceholderText('1234-5678-9012'), '2222-2222-2222')
+    await fireEvent.press(btn('운영 계정 연결 확인'))
+    await waitFor(() => expect(screen.queryByText(/역할 만들고 붙여넣기/)).toBeNull())
+    expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+    expect(accountApi.connectAws).toHaveBeenCalledWith(7, '222222222222')
+    expect(accountApi.attachRole).not.toHaveBeenCalled()
+    expect(reload).toHaveBeenCalledTimes(2)
+    expect(accountApi.getTemplateStatus).toHaveBeenCalledWith(7)
+    expect(setNotice).toHaveBeenLastCalledWith(awsVerifiedNotice(done, status({ a_id: 7 })))
+    expect(treeText()).not.toContain(SECRET)
+  })
+
+  test('빠른 방법: 서버가 거절(400)하면 안내를 그대로 두고 메시지를 보인다', async () => {
+    accountApi.createConnectionAws.mockResolvedValue({ ...SETUP, quick_create_url: 'https://ap-northeast-2.console.aws.amazon.com/x' })
+    await show(blockOf(null))
+    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await screen.findByText('빠른 방법')
+    accountApi.connectAws.mockRejectedValue(Object.assign(new Error('계정 번호가 맞지 않습니다'), { status: 400 }))
+    await fireEvent.changeText(screen.getByPlaceholderText('1234-5678-9012'), '222222222222')
+    await fireEvent.press(btn('운영 계정 연결 확인'))
+    expect(await screen.findByText('계정 번호가 맞지 않습니다')).toBeTruthy()
+    expect(screen.getByText(/역할 만들고 붙여넣기/)).toBeTruthy()
+    expect(reload).toHaveBeenCalledTimes(1)
   })
 
   test('안내를 닫으면 ExternalId 가 화면 트리에서 사라지고 어떤 요청에도 실리지 않는다', async () => {

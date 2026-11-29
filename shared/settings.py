@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     ecs_infrastructure_role_arn:str|None=Field(None, alias="ECS_INFRASTRUCTURE_ROLE_ARN")
     ecs_cpu:str|None=Field(None, alias="ECS_CPU")
     ecs_memory:str|None=Field(None, alias="ECS_MEMORY")
+    # 퀵 생성 링크가 가리킬 CloudFormation 템플릿의 S3 주소 (scripts/publish_template.py 가 출력). 비면 퀵 생성 링크를 만들지 않는다
+    aws_template_url:str|None=Field(None, alias="AWS_TEMPLATE_URL")
 
     # 우리가 만든 리소스 표시용 태그 (수정·삭제는 이 태그가 붙은 것만)
     managed_tag_key:str=Field("managed-by", alias="MANAGED_TAG_KEY")
