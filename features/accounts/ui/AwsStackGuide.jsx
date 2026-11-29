@@ -8,6 +8,7 @@ import { CONSOLE_ERRORS, CONSOLE_ERRORS_NOTE, CONSOLE_ERRORS_TITLE } from './con
 
 const STACK_NAME = 'deploy-wizard'
 const TEMPLATE_FILE = 'deploy_wizard_role.yaml'
+const EXISTING_STACK_TITLE = `이미 ${STACK_NAME} 스택이 있으면 (업데이트)`
 
 // 값 하나를 클립보드로 - 콘솔 입력 칸에 그대로 붙여넣게 한다
 function CopyButton({ value }) {
@@ -71,6 +72,40 @@ export function Step({ num, title, children }) {
         {children}
       </div>
     </div>
+  )
+}
+
+// 이미 만든 deploy-wizard 스택을 업데이트하는 안내 (접힘) - 빠른 방법(standalone)과 직접 하기가 같은 글을 쓴다
+// standalone(빠른 방법): 새 ExternalId 를 볼 곳이 이 안뿐이라 템플릿 받기 링크와 TrustedAwsAccountId·ExternalId 복사 칸을 같이 둔다
+// 직접 하기: 같은 값이 바로 위 3단계에 있으므로 칸 없이 그 값을 쓰라고만 한다
+function ExistingStackHelp({ setup, standalone }) {
+  return (
+    <details className="guide-exists">
+      <summary className="small">{EXISTING_STACK_TITLE}</summary>
+      <p className="small">
+        "이미 존재합니다(already exists)" 오류가 나면 이 AWS 계정에 전에 만든 <b>{STACK_NAME}</b> 스택이 남아 있는 것입니다. 연결을 해제해도 사용자 계정의 스택은 지워지지 않고,
+        IAM 역할 이름이 계정 전체에서 하나로 정해져 있어서 새 스택을 또 만들 수 없습니다. 새로 만들지 말고 <b>기존 스택을 업데이트</b>하세요.
+      </p>
+      <ol className="small">
+        <li><a href={stackListUrl(setup)} target="_blank" rel="noreferrer">AWS 콘솔의 스택 목록 열기</a> (새 탭) → <b>{STACK_NAME}</b> 선택 → [업데이트] → "직접 업데이트"</li>
+        <li>
+          "기존 템플릿 교체" → "템플릿 파일 업로드"로 {standalone ? '' : '1단계에서 받은 '}{TEMPLATE_FILE} 올리기
+          {standalone && <> (<a href={setup.template_download_url} target="_blank" rel="noreferrer">{TEMPLATE_FILE} 내려받기</a>)</>}
+        </li>
+        <li>
+          파라미터의 TrustedAwsAccountId가 {standalone ? '아래 값' : '위 3단계의 값'}과 같은지 확인하고, <b>ExternalId를 {standalone ? '아래의 새 값' : '지금 보이는 새 값'}으로 바꿉니다</b> (예전 값이 남아 있으면 연결이 거절됩니다).
+          {standalone && (
+            <>
+              <ShotField label="TrustedAwsAccountId" value={setup.our_account_id} />
+              <ShotField label="ExternalId (새 값)" value={setup.external_id} />
+            </>
+          )}
+        </li>
+        <li>IAM 승인을 체크하고 [전송] → 상태가 UPDATE_COMPLETE 가 되면 {standalone ? '위의 "연결 확인"을 누릅니다' : '[출력] 탭의 RoleArn을 복사합니다'}</li>
+      </ol>
+      {standalone && <p className="muted small">ExternalId는 지금 한 번만 보여줍니다. 이 창을 닫으면 다시 볼 수 없으니, 예전 값을 새 값으로 꼭 바꾸세요. 바꾼 뒤 "연결 확인"을 누르세요.</p>}
+      <p className="muted small">스택 목록에 {STACK_NAME} 이 안 보이면 다른 리전에 있는 것입니다. 오른쪽 위 리전을 바꿔 가며 찾으세요.</p>
+    </details>
   )
 }
 
@@ -158,7 +193,7 @@ function QuickConnect({ setup, active, onConnected }) {
           ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer">AWS에서 만들기</a> (새 탭)</p>
           : <p className="small muted">열 수 있는 주소가 아닙니다. 아래 "직접 하기"를 따라 주세요.</p>}
         <p className="small">열린 화면 맨 아래에서 <b>IAM 리소스 생성 승인</b>을 체크하고 <b>[스택 생성]</b>을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</p>
-        <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "직접 하기"의 업데이트 안내를 따르세요.</p>
+        <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</p>
         <p className="muted small">AWS 콘솔에 영어 오류가 나오면 아래 "{CONSOLE_ERRORS_TITLE}" 도움말에서 뜻과 할 일을 찾아보세요.</p>
       </Step>
 
@@ -174,6 +209,8 @@ function QuickConnect({ setup, active, onConnected }) {
           {state.phase === 'done' && <div className="notice ok">{state.message}</div>}
         </div>
       </Step>
+
+      <ExistingStackHelp setup={setup} standalone />
     </section>
   )
 }
@@ -198,7 +235,8 @@ function ConsoleErrorHelp() {
 }
 
 // 직접 하기 - 템플릿 파일을 내려받아 올리는 예전 안내 (M6). 템플릿 받기부터 RoleArn 복사까지, 콘솔 화면 순서 그대로
-function ManualGuide({ setup }) {
+// quick: 빠른 방법 아래에 접혀 들어간 경우 - 기존 스택 업데이트 안내는 빠른 방법 쪽에 한 번만 두고 여기서는 가리키기만 한다
+function ManualGuide({ setup, quick }) {
   return (
     <div>
       <p className="muted small">그림은 콘솔 화면을 단순하게 그린 것입니다. 실제 화면과 문구가 조금 다를 수 있습니다. 주황색 테두리가 직접 건드릴 곳입니다.</p>
@@ -238,23 +276,9 @@ function ManualGuide({ setup }) {
         </Shot>
         <p className="muted small">ExternalId는 지금 한 번만 보여줍니다. 이 창을 닫으면 다시 볼 수 없습니다.</p>
 
-        <details className="guide-exists">
-          <summary className="small">"이미 존재합니다(already exists)" 오류가 나면</summary>
-          <p className="small">
-            이 AWS 계정에 전에 만든 <b>{STACK_NAME}</b> 스택이 남아 있는 것입니다. 연결을 해제해도 사용자 계정의 스택은 지워지지 않고,
-            IAM 역할 이름이 계정 전체에서 하나로 정해져 있어서 새 스택을 또 만들 수 없습니다. 새로 만들지 말고 <b>기존 스택을 업데이트</b>하세요.
-          </p>
-          <ol className="small">
-            <li><a href={stackListUrl(setup)} target="_blank" rel="noreferrer">AWS 콘솔의 스택 목록 열기</a> (새 탭) → <b>{STACK_NAME}</b> 선택 → [업데이트] → "직접 업데이트"</li>
-            <li>"기존 템플릿 교체" → "템플릿 파일 업로드"로 1단계에서 받은 {TEMPLATE_FILE} 올리기</li>
-            <li>
-              파라미터의 <b>ExternalId를 지금 보이는 새 값으로 바꿉니다</b> (예전 값이 남아 있으면 연결이 거절됩니다). TrustedAwsAccountId도 같은지 확인합니다.
-              <ShotField label="ExternalId" value={setup.external_id} />
-            </li>
-            <li>IAM 승인을 체크하고 [전송] → 상태가 UPDATE_COMPLETE 가 되면 [출력] 탭의 RoleArn을 복사합니다</li>
-          </ol>
-          <p className="muted small">스택 목록에 {STACK_NAME} 이 안 보이면 다른 리전에 있는 것입니다. 오른쪽 위 리전을 바꿔 가며 찾으세요.</p>
-        </details>
+        {quick
+          ? <p className="muted small">이미 만든 {STACK_NAME} 스택이 있으면 위 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</p>
+          : <ExistingStackHelp setup={setup} />}
       </Step>
 
       <Step num={4} title="스택 옵션은 그대로 두고 [다음]">
@@ -310,7 +334,7 @@ export default function AwsStackGuide({ setup, active = true, onConnected, child
       <ConsoleErrorHelp />
       <details className="guide-manual">
         <summary>직접 하기 (파일 업로드)</summary>
-        <ManualGuide setup={setup} />
+        <ManualGuide setup={setup} quick />
         {children}
       </details>
     </>

@@ -20,7 +20,7 @@ export const CONNECT_POLL_TIMEOUT_MS = 5 * 60 * 1000
 export const CONNECT_REQUEST_TIMEOUT_MS = 15000
 export const CONNECT_REQUEST_TIMEOUT_TEXT = '서버 응답이 늦습니다'
 export const CONNECT_WAITING_TEXT = '스택이 만들어지길 기다리는 중…'
-export const CONNECT_TIMEOUT_TEXT = '5분이 지나도 연결을 확인하지 못했습니다. AWS 콘솔에서 스택 상태가 CREATE_COMPLETE 인지, 입력한 계정 번호가 맞는지 확인한 뒤 [연결 확인]을 다시 눌러 주세요. 이미 있던 스택이면 "직접 하기"의 업데이트 안내로 ExternalId 를 바꾸세요'
+export const CONNECT_TIMEOUT_TEXT = '5분이 지나도 연결을 확인하지 못했습니다. AWS 콘솔에서 스택 상태가 CREATE_COMPLETE 인지, 입력한 계정 번호가 맞는지 확인한 뒤 [연결 확인]을 다시 눌러 주세요. 이미 있던 스택이면 "이미 deploy-wizard 스택이 있으면 (업데이트)" 안내로 ExternalId 를 바꾸세요'
 
 // 입력한 AWS 계정 번호에서 공백·하이픈만 걷어 낸다 (콘솔 오른쪽 위에 "1234-5678-9012" 로 보인다). 다른 글자는 그대로 둬서 검증에서 걸리게 한다
 export function normalizeAccountNumber(raw) {
