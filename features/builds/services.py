@@ -1,5 +1,6 @@
 import base64
 import os
+import re
 import boto3
 from pathlib import Path
 from typing import Callable
@@ -9,6 +10,11 @@ from shared.proc import proc_run, Proc_Error
 
 # 이미지 빌드와 ECR 푸시 (M2)
 # 모든 AWS 호출은 session을 첫 인자로 받는다 (기획서 03장 설계 제약)
+
+# Docker 엔진에 못 닿는 오류 - 리눅스·맥 소켓 메시지와 윈도 named pipe 메시지를 함께 본다
+DOCKER_UNREACHABLE=re.compile(
+    r"Cannot connect to the Docker daemon|docker daemon is not running|error during connect"
+    r"|failed to connect to the docker API|dockerDesktopLinuxEngine|//\./pipe/docker", re.I)
 
 
 class Build_Service:
@@ -116,6 +122,12 @@ class Build_Service:
         proc_run(["docker", "push", image_uri], timeout=1800, on_line=on_line, env=env)
 
         return image_uri
+
+
+    # 빌드 출력이 "Docker 엔진에 연결 못 함"인지 - 이 경우 Dockerfile 을 고쳐도 소용없다
+    @staticmethod
+    def services_build_docker_unreachable(output:str) -> bool:
+        return bool(DOCKER_UNREACHABLE.search(output or ""))
 
 
     # 로컬에 해당 태그 이미지가 남아 있는지 - 이어하기에서 빌드를 건너뛸지 판단 (기획서 04장)

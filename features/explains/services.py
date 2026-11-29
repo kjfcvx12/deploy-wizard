@@ -69,10 +69,12 @@ EXPLAIN_RULES=[
      "Express Mode는 기본 VPC의 퍼블릭 서브넷에 로드밸런서를 만듭니다. 계정에 기본 VPC가 없으면 실패합니다.",
      ["VPC 콘솔에서 '기본 VPC 생성'을 실행합니다.", "다른 리전을 쓰고 있다면 .env의 AWS_REGION 을 확인합니다."]),
 
-    (re.compile(r"Cannot connect to the Docker daemon|docker daemon is not running|error during connect", re.I),
+    (re.compile(r"Cannot connect to the Docker daemon|docker daemon is not running|error during connect"
+                r"|failed to connect to the docker API|dockerDesktopLinuxEngine|//\./pipe/docker", re.I),
      "Docker가 실행 중이 아닙니다.",
      "이미지를 빌드하려면 이 컴퓨터에서 Docker 엔진이 돌고 있어야 합니다.",
-     ["Docker Desktop을 실행하고 완전히 켜질 때까지 기다린 뒤 다시 배포합니다."]),
+     ["Docker Desktop을 실행하고 완전히 켜질 때까지 기다린 뒤 다시 배포합니다.",
+      "이미 켜 두었다면 Docker Desktop 이 완전히 켜졌는지(고래 아이콘이 움직이는 중이 아닌지) 확인합니다."]),
 
     (re.compile(r"Repository not found|Authentication failed|could not read Username", re.I),
      "레포를 가져오지 못했습니다.",

@@ -304,6 +304,11 @@ class Deploy_Pipeline:
                     break
 
                 except Proc_Error as e:
+                    # Docker 엔진에 못 닿는 오류는 Dockerfile 문제가 아니다 - LLM 호출·수정 횟수를 쓰지 않는다
+                    if Build_Service.services_build_docker_unreachable(e.output):
+                        buffer.buffer_add("Docker 엔진에 연결할 수 없어 Dockerfile 자가수정을 하지 않습니다 - Docker Desktop 을 켠 뒤 [다시 배포]", 'warn')
+                        raise
+
                     # 레포에 원래 있던 Dockerfile은 사용자 코드다. 고치지 않는다
                     if result.source == 'repo' or fix_count >= fix_limit:
                         raise

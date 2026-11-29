@@ -97,3 +97,15 @@ def test_build_login_failure_keeps_reason(monkeypatch):
         Build_Service.services_build_login(Fake_Session())
 
     assert "stub received bad data" in str(info.value)
+
+
+# Docker 엔진 연결 불가 판별 - 윈도 named pipe·리눅스 소켓은 true, 일반 빌드 오류는 false
+@pytest.mark.parametrize("output, expected", [
+    ("ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.", True),
+    ("ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?", True),
+    ("error during connect: this error may indicate that the docker daemon is not running", True),
+    ("npm ERR! code ERESOLVE\nERROR: failed to solve: process \"/bin/sh -c npm ci\" did not complete successfully", False),
+    ("", False),
+])
+def test_build_docker_unreachable_detects_engine_errors(output, expected):
+    assert Build_Service.services_build_docker_unreachable(output) is expected

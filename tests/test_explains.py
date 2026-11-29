@@ -94,3 +94,19 @@ async def test_explain_llm_unavailable_is_not_cached(monkeypatch):
 
     assert len(calls) == 2
     assert first.source == "none" and second.source == "none"
+
+
+# Docker 엔진에 못 닿는 오류 - 윈도 named pipe 메시지와 리눅스 소켓 메시지 둘 다 같은 해설로 간다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_msg", [
+    "ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.",
+    "ERROR: Cannot connect to the Docker daemon at unix:///var/run/docker.sock. Is the docker daemon running?",
+    "error during connect: Get http://%2F%2F.%2Fpipe%2Fdocker_engine/v1.24/info",
+])
+async def test_explain_rule_docker_unreachable_matches(monkeypatch, error_msg):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+
+    result=await Explain_Service.services_explain_error("building", error_msg)
+
+    assert result.source == "rule"
+    assert result.summary == "Docker가 실행 중이 아닙니다."
