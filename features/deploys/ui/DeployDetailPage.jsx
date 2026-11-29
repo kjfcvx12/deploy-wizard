@@ -12,7 +12,7 @@ import { pricingApi } from '@features/pricing/ui/api.js'
 
 import { deployApi } from './api.js'
 import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard } from './constants.js'
-import { HELP_TOPICS } from './helpTopics.js'
+import { HELP_TOPICS, STOPPED_COST_LINE } from './helpTopics.js'
 import StatusBadge from './StatusBadge.jsx'
 import StopDialog from './StopDialog.jsx'
 import StepProgress from './StepProgress.jsx'
@@ -279,6 +279,7 @@ function DeployDetail({ d_id }) {
                 <strong>멈춘 상태입니다.</strong>
                 <HelpButton topics={HELP_TOPICS} topicKey="stopped" />
               </div>
+              <p className="muted small">{STOPPED_COST_LINE}</p>
             </div>
             <button className="primary" onClick={start} disabled={busy}>다시 켜기</button>
           </div>

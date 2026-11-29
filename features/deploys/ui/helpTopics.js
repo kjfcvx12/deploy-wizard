@@ -7,11 +7,11 @@ export const HELP_TOPICS = {
     title: '레포 입력',
     lines: ['브랜치를 고르지 않으면 레포의 기본 브랜치를 분석합니다.'],
   },
-  // 배포 상세 - 멈춘 상태 카드 ("멈춘 상태입니다." 한 줄은 화면에 남는다)
+  // 배포 상세 - 멈춘 상태 카드 ("멈춘 상태입니다." 한 줄과 요금 문장(STOPPED_COST_LINE)은 화면에 남는다)
   stopped: {
     topic: '멈춘 상태',
     title: '멈춘 상태',
-    lines: ['컨테이너와 주소는 내려갔습니다. 이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.'],
+    lines: ['컨테이너와 주소는 내려갔습니다.'],
   },
   // 배포 설정 - 스위치 둘의 설명 (주제 이름은 스위치 이름)
   autoRedeploy: {
@@ -45,3 +45,6 @@ export function repoInputHelpLines(connected, repoCount) {
   const list = repoCount > 0 ? ` — 입력창을 누르면 이 계정의 레포 ${repoCount}개가 목록으로 나옵니다` : ''
   return [branchLine, `GitHub 연결을 골랐으니 private 레포도 됩니다${list}.`]
 }
+
+// 배포 상세 - 멈춘 상태 카드에 늘 보이는 요금 문장 (요금 이야기는 "?" 뒤로 보내지 않는다. 앱 STOPPED_COST_LINE 과 같은 글)
+export const STOPPED_COST_LINE = '이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.'

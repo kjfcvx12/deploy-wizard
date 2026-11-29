@@ -5,7 +5,7 @@ import { helpCloseLabel, helpLabel, helpLines, helpRegistryProblems } from '../.
 import { HELP_TOPICS as ACCOUNTS } from '../../features/accounts/ui/helpTopics.js'
 import { HELP_TOPICS as ADVICE } from '../../features/advice/ui/helpTopics.js'
 import { HELP_TOPICS as AUTH, loginHelpLines } from '../../features/auth/ui/helpTopics.js'
-import { HELP_TOPICS as DEPLOYS, repoInputHelpLines } from '../../features/deploys/ui/helpTopics.js'
+import { HELP_TOPICS as DEPLOYS, STOPPED_COST_LINE, repoInputHelpLines } from '../../features/deploys/ui/helpTopics.js'
 import { HELP_TOPICS as ENVVARS, envHelpLines } from '../../features/envvars/ui/helpTopics.js'
 import { HELP_TOPICS as EXPLAINS } from '../../features/explains/ui/helpTopics.js'
 import { HELP_TOPICS as INCIDENTS } from '../../features/incidents/ui/helpTopics.js'
@@ -56,7 +56,7 @@ test('옮긴 글은 앱과 같은 문장 그대로다', () => {
   assert.deepEqual(ADVICE.analysis.lines, ['분석은 읽기만 합니다. 배포를 누르기 전에는 AWS에 아무것도 만들지 않습니다.'])
   assert.deepEqual(EXPLAINS.noChoice.lines, ['아무것도 누르지 않으면 그대로 둡니다. 자동으로 지우지 않습니다.'])
   assert.deepEqual(INCIDENTS.noChoice.lines, ['아무것도 누르지 않으면 그대로 둡니다. 마법사가 자동으로 지우거나 바꾸지 않습니다.'])
-  assert.deepEqual(DEPLOYS.stopped.lines, ['컨테이너와 주소는 내려갔습니다. 이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.'])
+  assert.deepEqual(DEPLOYS.stopped.lines, ['컨테이너와 주소는 내려갔습니다.'])
   assert.deepEqual(DEPLOYS.plannedHours.lines, ['넘기면 알림만 보냅니다. 자동으로 끄지 않습니다. 비워 두면 예정 시간 없이 계속 쓰는 것으로 봅니다.'])
   assert.deepEqual(DEPLOYS.settingsSave.lines, ['스위치는 누르는 즉시 저장되고, 예정 사용 시간은 [저장]을 눌러야 반영됩니다. 이미 진행 중인 배포에는 영향이 없습니다.'])
   assert.match(DEPLOYS.autoRedeploy.lines[0], /^이 레포의 배포 브랜치에 새 커밋이 올라오면 마법사가 다시 배포합니다\./)
@@ -139,4 +139,12 @@ test('"?" 뒤로 옮긴 설명 글은 화면 파일에 다시 놓이지 않았�
   for (const [file, text] of readUiSources()) {
     for (const phrase of moved) assert.ok(!text.includes(phrase), `${file}: ${phrase}`)
   }
+})
+
+// 요금 문장은 "?" 뒤로 보내지 않는다 - 멈춘 상태 카드에 늘 보이고 앱과 같은 글이다
+test('stopped-state cost sentence stays visible and matches the app', () => {
+  assert.equal(STOPPED_COST_LINE, '이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.')
+  assert.ok(!DEPLOYS.stopped.lines.join(' ').includes('저장 요금'))
+  const page = readFileSync(new URL('../../features/deploys/ui/DeployDetailPage.jsx', import.meta.url), 'utf8')
+  assert.ok(page.includes('{STOPPED_COST_LINE}'))
 })
