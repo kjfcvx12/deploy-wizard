@@ -1,16 +1,15 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: >
-  AWS 자동 배포 마법사가 이 계정에 배포할 수 있도록 만드는 역할 세 개.
-  주의 - 미검증 템플릿입니다. 실제 AWS에서 아직 확인되지 않았습니다 (기획서 06장: "AI가 없는 파라미터를 지어낸다").
-  두 번째 AWS 계정으로 반드시 먼저 테스트하고, docs/aws-notes.md의 "M6에서 확인할 것"에 결과를 기록하세요.
+  Roles that let AWS Deploy Wizard deploy into this account (one cross-account role and two ECS roles).
+  Delete this stack to remove them.
 
 Parameters:
   TrustedAwsAccountId:
     Type: String
-    Description: 배포 마법사를 실행하는 우리 쪽 AWS 계정 번호 (화면에 표시된 값)
+    Description: AWS account ID that runs Deploy Wizard (the value shown on the wizard screen)
   ExternalId:
     Type: String
-    Description: 배포 마법사 화면에서 생성해 보여준 값을 그대로 붙여넣으세요
+    Description: Value generated and shown on the Deploy Wizard screen. Paste it as is
 
 Resources:
   DeployWizardTrustRole:
@@ -164,4 +163,4 @@ Resources:
 Outputs:
   RoleArn:
     Value: !GetAtt DeployWizardTrustRole.Arn
-    Description: 이 값을 배포 마법사 화면에 붙여넣으세요
+    Description: Paste this value into the Deploy Wizard screen
