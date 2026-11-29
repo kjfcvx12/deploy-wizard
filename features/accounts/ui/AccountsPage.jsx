@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import AccountBox from './AccountBox.jsx'
 import FormModal from './FormModal.jsx'
+import HelpButton from './HelpButton.jsx'
 import { accountsApi } from './api.js'
 import AwsStackGuide from './AwsStackGuide.jsx'
 import AwsStackUpdateGuide from './AwsStackUpdateGuide.jsx'
@@ -418,14 +419,13 @@ export default function AccountsPage() {
       {notice && <div className="notice ok" style={{ marginBottom: 16 }}>{notice}</div>}
 
       <div className="row spread" style={{ marginBottom: 12 }}>
-        <h1 className="page-title">계정</h1>
+        <div className="row">
+          <h1 className="page-title">계정</h1>
+          <HelpButton topicKey="page" empty={connections?.length === 0} />
+        </div>
         {connections?.length === 0 && <button className="primary" onClick={openAddDialog} disabled={busy}>＋ 블록 추가</button>}
       </div>
 
-      <p className="muted" style={{ marginTop: 0 }}>
-        블록 하나에 AWS 계정 하나와 GitHub 하나를 묶어 연결합니다. 한 번 연결해 두면 그 블록으로 몇 개든 배포할 수 있어 보통 블록 하나면 충분합니다. 다른 AWS 계정에도 배포할 때만 블록을 추가하세요.
-        {connections && connections.length === 0 && ' 아직 블록이 없습니다 — 위 [＋ 블록 추가]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다.'}
-      </p>
 
       {connections?.slice(blockIndex, blockIndex + 1).map((block) => {
         // 블록이 하나뿐이면 고를 것도 없이 그 블록이 쓰인다 (AccountPicker 와 같은 규칙)
@@ -454,6 +454,7 @@ export default function AccountsPage() {
             <div className="account-boxes">
               <AccountBox
                 title="AWS 계정"
+                help={!block.aws ? <HelpButton topicKey="awsNone" /> : null}
                 badge={awsPicked
                   ? { text: AWS_STATUS_LABEL[account.status] || account.status, tone: account.status === 'verified' ? 'ok' : account.status === 'invalid' ? 'err' : '' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -473,12 +474,12 @@ export default function AccountsPage() {
                   <>
                     <div className="deploy-name">{account.label}</div>
                     <div className="deploy-meta">
-                      {account.aws_account_id ? `계정 ${account.aws_account_id}` : '역할 미등록 — 스택을 만들고 RoleArn을 넣으면 연결됩니다'}
+                      {account.aws_account_id ? `계정 ${account.aws_account_id}` : '역할 미등록'}
                       {account.role_arn && ` · ${account.role_arn.split('/').pop()}`}
+                      {!account.aws_account_id && <HelpButton topicKey="awsNoRole" />}
                     </div>
                   </>
                 )}
-                {!block.aws && <div className="deploy-meta">이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.</div>}
                 {state && !state.update_needed && (
                   <div className="deploy-meta">
                     템플릿 최신 (버전 {state.current_version})
@@ -504,6 +505,7 @@ export default function AccountsPage() {
 
               <AccountBox
                 title="GitHub 계정"
+                help={!block.github ? <HelpButton topicKey="githubNone" /> : null}
                 badge={githubPicked
                   ? { text: GITHUB_STATUS_LABEL[github.status] || github.status, tone: github.status === 'active' ? 'ok' : 'err' }
                   : { text: '연결 안 됨', tone: '' }}
@@ -526,7 +528,6 @@ export default function AccountsPage() {
                     </div>
                   </>
                 )}
-                {!block.github && <div className="deploy-meta">이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.</div>}
               </AccountBox>
             </div>
 
@@ -535,7 +536,7 @@ export default function AccountsPage() {
               <div className="account-choose">
                 <span className="muted small">{blockIndex + 1} / {connections.length}</span>
                 <button className={blockPicked ? '' : 'primary'} onClick={() => pickBlock(block.c_id)} disabled={busy || blockPicked}>{blockPicked ? '선택됨' : '선택'}</button>
-                <span className="muted small">선택한 블록이 새 배포에서 미리 골라집니다.</span>
+                <HelpButton topicKey="blockPick" />
               </div>
               <button className="account-arrow" onClick={() => moveBlock(blockIndex, 1)} disabled={busy || connections.length < 2} aria-label="다음 블록">›</button>
             </div>
