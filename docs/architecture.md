@@ -36,7 +36,7 @@
 │   ├── database.py             ← async 엔진, 세션, Base, ensure_columns (옛 DB 열 보정), bootstrap_schema (서버 시작·scripts 가 같이 쓰는 표 만들기+열 보정)
 │   ├── specs.py                ← 사양 프리셋 쌍 4개와 .env 기본 사양 검사 (features/pricing·express 가 같이 쓴다)
 │   ├── aws_session.py          ← 세션 주입 (내 계정 / AssumeRole)
-│   ├── llm.py                  ← 구조화 출력 전용 LLM 클라이언트
+│   ├── llm.py                  ← 구조화 출력 전용 LLM 클라이언트 (Anthropic → Gemini 순서 대체, 쿨다운, docs/llm-notes.md)
 │   ├── masking.py              ← 토큰 마스킹
 │   ├── secrets.py · crypto_types.py ← Fernet(SECRET_KEY + SECRET_KEYS_OLD), 블라인드 인덱스·토큰 해시, 암호화 열 타입 Encrypted_Text
 │   ├── ownership.py            ← 소유권 조건(owner_where) - u_id 가 None 이면 거르지 않는다

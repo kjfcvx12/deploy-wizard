@@ -16,7 +16,7 @@ GitHub 주소 → 클론 → 언어 판별(규칙) → Dockerfile(템플릿+LLM)
 | API | FastAPI (Python 3.12), async SQLAlchemy 2.0 |
 | DB | SQLite (기본, `DB_URL`로 교체 가능) |
 | AWS | boto3 · ECS Express Mode · ECR |
-| LLM | Anthropic SDK (`claude-opus-5`, 구조화 출력) — 없어도 정식 언어는 규칙으로 동작 |
+| LLM | Anthropic(`claude-opus-5`) 먼저, Google Gemini(`gemini-3.5-flash-lite`, `google-genai`)는 자동 대체 (`LLM_PROVIDER`, 구조화 출력) — 없어도 정식 언어는 규칙으로 동작. 키 만드는 법 `docs/llm-notes.md` |
 | 화면 | React 19 · Vite · react-router |
 | 도구 | git, Docker |
 
@@ -56,6 +56,7 @@ pip install -r requirements.txt
 copy .env.example .env            # AWS_REGION 확인
 aws login                         # 브라우저 콘솔 로그인 (AWS CLI 2.32.0+). 액세스 키 불필요, 12시간마다 다시
 python scripts/check_aws.py       # 붙는지 확인 (읽기 전용)
+python scripts/check_llm.py       # (선택) LLM 제공자·모델·키 보이는지 확인 (호출 없음). --call 은 작은 호출 1번, --call --all 은 제공자마다
 python scripts/setup_roles.py     # IAM 역할 두 개 생성 → 출력된 두 줄을 .env 에
 python scripts/publish_template.py  # (선택) 퀵 생성 링크용 템플릿을 S3 에 공개 - 계획만 출력. --yes 가 실제 실행, 출력된 AWS_TEMPLATE_URL 을 .env 에
 
