@@ -28,6 +28,7 @@ Spec: `AWS_자동배포마법사_개인프로젝트_기획서.pdf`. Code comment
 | `docs/aws-notes.md` | writing/editing any boto3 call |
 | `docs/github-notes.md` | writing/editing any GitHub API call |
 | `docs/milestones.md` | what to do next |
+| `docs/deploy-ops.md` | putting the server on AWS for other users |
 
 ## Layout — by feature, not back/front
 ```

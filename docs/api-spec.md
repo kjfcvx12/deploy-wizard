@@ -511,7 +511,7 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | POST | `/api/accounts/connections/{c_id}/aws` | 블록의 AWS 연결 시작 - 블록 이름으로 계정을 만들어 잇고 external_id 발급. 이미 있으면 409 | 201 `Aws_Account_Setup` |
 | PATCH | `/api/accounts/connections/{c_id}` | 블록에 이미 연결한 AWS 계정(`{aws_account_id}`)·GitHub 설치(`{github_installation_id}`)를 잇거나 뗀다(`null`). 보내지 않은 쪽은 그대로. 여러 블록이 같은 계정·설치를 가리킬 수 있다. 없는 id는 404 | 200 `Connection_Read` |
 | DELETE | `/api/accounts/connections/{c_id}` | 블록 삭제 - 그 블록의 AWS 계정 연결도 삭제(다른 블록이 같이 쓰는 계정은 남긴다), GitHub 설치는 남긴다. 켬 모드에서 그 계정에 리소스가 남은 배포가 있으면 `DELETE /aws/{a_id}` 와 같은 409 (블록도 남는다) | 200 `dict` |
-| POST | `/api/accounts/aws` | AWS 계정 연결 시작 - external_id 발급 (화면은 블록 경로를 쓴다) | 201 `Aws_Account_Setup` |
+| POST | `/api/accounts/aws` | AWS 계정 연결 시작 - external_id 발급 (화면은 블록 경로를 쓴다). 서버 자신의 AWS 자격이 끊기면(aws login 만료 등) 503 + 사용자용 문장 | 201 `Aws_Account_Setup` / 503 |
 | GET | `/api/accounts/aws` | 전 AWS 계정 조회 | 200 `Aws_Account_Read[]` |
 | GET | `/api/accounts/server-aws` | 이 사용자가 서버의 AWS 계정으로 연결 없이 배포해도 되는가 (`users.server_aws_allowed`). 끔 모드는 항상 `true`. 로그인(또는 개인 토큰) 필요 - 토큰 없으면 401. 새 배포 폼·MCP 가 "연결 없음" 선택지를 미리 막는 데 쓴다 | 200 `{"allowed": bool}` |
 | GET | `/api/accounts/aws/template` | CloudFormation 템플릿 다운로드 | 200 yaml 파일 |
