@@ -38,3 +38,14 @@ test('unknown, missing or hostile values show nothing', () => {
     assert.deepEqual(githubCallbackResult(search), { connected: false, error: null, known: false }, String(search))
   }
 })
+
+// 이미 스택이 있을 때 안내가 여는 스택 목록 주소 - 생성 주소와 같은 리전·콘솔, 해시만 목록으로
+test('stackListUrl turns the stack-create url into the stack list url of the same region', async () => {
+  const { stackListUrl } = await import('../../features/accounts/ui/logic.js')
+  assert.equal(
+    stackListUrl({ stack_create_url: 'https://ap-northeast-2.console.aws.amazon.com/cloudformation/home?region=ap-northeast-2#/stacks/create' }),
+    'https://ap-northeast-2.console.aws.amazon.com/cloudformation/home?region=ap-northeast-2#/stacks',
+  )
+  assert.equal(stackListUrl({}), '')
+  assert.equal(stackListUrl(null), '')
+})

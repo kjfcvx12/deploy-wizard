@@ -21,3 +21,6 @@ export const CLEANUP_TEXT = {
 
 // 바깥 주소는 https:// 로 시작하는 것만 연다 (대소문자 무시, 앞뒤 공백·가운데 공백이나 호스트 없는 주소는 거절)
 export const isHttps = (url) => typeof url === 'string' && /^https:\/\/\S+$/i.test(url)
+
+// 스택 생성 주소에서 스택 목록 주소를 만든다 - 같은 콘솔·리전의 목록 화면 (이미 있는 스택을 업데이트할 때, 웹 logic.js stackListUrl 과 같다)
+export const stackListUrl = (setup) => String((setup && setup.stack_create_url) || '').replace(/#\/stacks\/create$/, '#/stacks')
