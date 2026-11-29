@@ -159,6 +159,13 @@ describe('AWS 연결 안내 - 바깥 주소 열기', () => {
     expect(Linking.openURL).toHaveBeenCalledWith(CONSOLE)
   })
 
+  test('이미 스택이 있을 때: 안내 글이 보이고 스택 목록 열기는 같은 리전의 목록 주소를 연다', async () => {
+    await guide()
+    expect(screen.getByText(/"이미 존재합니다\(already exists\)" 오류가 나면/)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 스택 목록 열기' }))
+    expect(Linking.openURL).toHaveBeenCalledWith(STACKS)
+  })
+
   test('템플릿 받기는 상대 주소를 API 주소에 붙여 연다 (로컬 API 는 http 여도 된다)', async () => {
     await guide()
     await fireEvent.press(screen.getByRole('button', { name: '운영 계정 템플릿 받기' }))

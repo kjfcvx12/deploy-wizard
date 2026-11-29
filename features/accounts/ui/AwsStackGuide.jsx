@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { stackListUrl } from './logic.js'
 
 const STACK_NAME = 'deploy-wizard'
 const TEMPLATE_FILE = 'deploy_wizard_role.yaml'
@@ -108,6 +109,24 @@ export default function AwsStackGuide({ setup }) {
           <div className="shot-line"><span className="shot-btn">다음</span></div>
         </Shot>
         <p className="muted small">ExternalId는 지금 한 번만 보여줍니다. 이 창을 닫으면 다시 볼 수 없습니다.</p>
+
+        <details className="guide-exists">
+          <summary className="small">"이미 존재합니다(already exists)" 오류가 나면</summary>
+          <p className="small">
+            이 AWS 계정에 전에 만든 <b>{STACK_NAME}</b> 스택이 남아 있는 것입니다. 연결을 해제해도 사용자 계정의 스택은 지워지지 않고,
+            IAM 역할 이름이 계정 전체에서 하나로 정해져 있어서 새 스택을 또 만들 수 없습니다. 새로 만들지 말고 <b>기존 스택을 업데이트</b>하세요.
+          </p>
+          <ol className="small">
+            <li><a href={stackListUrl(setup)} target="_blank" rel="noreferrer">AWS 콘솔의 스택 목록 열기</a> (새 탭) → <b>{STACK_NAME}</b> 선택 → [업데이트] → "직접 업데이트"</li>
+            <li>"기존 템플릿 교체" → "템플릿 파일 업로드"로 1단계에서 받은 {TEMPLATE_FILE} 올리기</li>
+            <li>
+              파라미터의 <b>ExternalId를 지금 보이는 새 값으로 바꿉니다</b> (예전 값이 남아 있으면 연결이 거절됩니다). TrustedAwsAccountId도 같은지 확인합니다.
+              <ShotField label="ExternalId" value={setup.external_id} />
+            </li>
+            <li>IAM 승인을 체크하고 [전송] → 상태가 UPDATE_COMPLETE 가 되면 [출력] 탭의 RoleArn을 복사합니다</li>
+          </ol>
+          <p className="muted small">스택 목록에 {STACK_NAME} 이 안 보이면 다른 리전에 있는 것입니다. 오른쪽 위 리전을 바꿔 가며 찾으세요.</p>
+        </details>
       </Step>
 
       <Step num={4} title="스택 옵션은 그대로 두고 [다음]">

@@ -7,3 +7,9 @@ export function githubCallbackResult(search) {
   const error = Object.hasOwn(GITHUB_CALLBACK_ERROR_TEXT, value) ? GITHUB_CALLBACK_ERROR_TEXT[value] : null
   return { connected, error, known: connected || error !== null }
 }
+
+
+// 스택 생성 주소에서 스택 목록 주소를 만든다 - 같은 콘솔·리전의 목록 화면 (이미 있는 스택을 업데이트할 때)
+export function stackListUrl(setup) {
+  return String((setup && setup.stack_create_url) || '').replace(/#\/stacks\/create$/, '#/stacks')
+}
