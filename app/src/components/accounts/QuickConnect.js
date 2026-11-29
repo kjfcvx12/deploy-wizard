@@ -9,8 +9,7 @@ import {
 import { accountApi } from '../../api'
 import { CONSOLE_ERRORS_TITLE } from '../../accounts/consoleErrors'
 import { GuideError, Para, Step, useGuideActions } from './GuideParts'
-
-const STACK_NAME = 'deploy-wizard'
+import { EXISTING_STACK_TITLE, STACK_NAME } from './ExistingStackHelp'
 
 // 빠른 방법 (웹 AwsStackGuide 의 QuickConnect) - 퀵 생성 링크로 스택을 만들고, 계정 번호만 알려 주면 서버가 역할을 찾아 연결한다
 // 5초마다 5분까지 확인하고, 안내 창이 닫히거나(언마운트) [그만 기다리기]를 누르면 멈춘다. 멈춘 뒤 늦게 온 응답은 버린다
@@ -93,7 +92,7 @@ export default function QuickConnect({ setup, onConnected }) {
         <Button label="AWS에서 만들기" accessibilityLabel={`${label} AWS에서 만들기`} variant="primary" onPress={() => actions.open(setup.quick_create_url)} />
         <GuideError>{actions.error}</GuideError>
         <Para>열린 화면 맨 아래에서 IAM 리소스 생성 승인을 체크하고 [스택 생성]을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</Para>
-        <Para muted>이미 만든 {STACK_NAME} 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "직접 하기"의 업데이트 안내를 따르세요.</Para>
+        <Para muted>이미 만든 {STACK_NAME} 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</Para>
         <Para muted>AWS 콘솔에 영어 오류가 나오면 아래 "{CONSOLE_ERRORS_TITLE}" 도움말에서 뜻과 할 일을 찾아보세요.</Para>
       </Step>
 

@@ -67,7 +67,7 @@ test('timeout constants are 5 s ticks up to 5 minutes, one request gets 15 s', (
   assert.equal(CONNECT_POLL_INTERVAL_MS, 5000)
   assert.equal(CONNECT_POLL_TIMEOUT_MS, 300000)
   assert.equal(CONNECT_REQUEST_TIMEOUT_MS, 15000)
-  assert.match(CONNECT_TIMEOUT_TEXT, /직접 하기.*ExternalId/)
+  assert.match(CONNECT_TIMEOUT_TEXT, /업데이트.*ExternalId/)
 })
 
 // 가짜 시계 - 시간을 직접 흘려 보낸다

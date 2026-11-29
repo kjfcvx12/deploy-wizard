@@ -3,18 +3,17 @@ import { Pressable, StyleSheet, TextInput, View } from 'react-native'
 import { Text } from '../Text'
 import { radius, spacing, useColors } from '../../theme'
 import { Button, Notice } from '../ui'
-import { stackListUrl } from '../../accounts/constants'
 import { hasQuickCreate } from '../../accounts/quickConnect'
 import QuickConnect from './QuickConnect'
 import ConsoleErrorHelp from './ConsoleErrorHelp'
+import ExistingStackHelp, { EXISTING_STACK_TITLE, STACK_NAME } from './ExistingStackHelp'
 import {
   GuideError, GuideModal, Para, Shot, ShotField, ShotItem, ShotLabel, ShotLine, Step, TEMPLATE_FILE, useGuideActions,
 } from './GuideParts'
 
-const STACK_NAME = 'deploy-wizard'
-
 // AWS 연결 안내 (웹 AwsStackGuide + 대화상자) - 템플릿 받기부터 RoleArn 등록까지. setup(ExternalId 포함)은 부모 상태에서만 받고 이 창이 닫히면 사라진다
 // resume 이면 ExternalId 없이 RoleArn 입력만 보인다
+// 기존 deploy-wizard 스택 업데이트 안내(ExistingStackHelp)는 빠른 방법이 있으면 그 아래(접힘, 새 ExternalId 복사 칸 포함), 없으면 3단계 안(펼침)에 한 번만 나온다
 // "AWS 콘솔에 영어 오류가 나오면" 접힌 도움말(ConsoleErrorHelp)은 빠른 방법 아래, 빠른 방법이 없으면 7단계 아래에 있다 (이어서 하기에는 없다)
 // setup.quick_create_url(https)이 있으면 맨 위에 "빠른 방법"이 오고 예전 7단계는 접힌 "직접 하기" 안으로 들어간다 (없으면 예전 그대로). onConnected: 빠른 방법으로 연결이 확인됐을 때(연결된 행을 받는다)
 export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConnected, onClose }) {
@@ -36,6 +35,7 @@ export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConne
   return (
     <GuideModal title={`역할 만들고 붙여넣기 — ${label}`} closeLabel={`${label} 안내 닫기`} onClose={onClose}>
       {quick && <QuickConnect setup={setup} onConnected={onConnected} />}
+      {quick && <ExistingStackHelp setup={setup} standalone />}
       {quick && <ConsoleErrorHelp label={label} />}
       {quick && (
         <Pressable
@@ -93,9 +93,9 @@ export default function AwsGuide({ setup, resume, busy, error, onSubmit, onConne
                 </Shot>
                 <GuideError>{actions.copyError}</GuideError>
                 <Para muted>ExternalId는 지금 한 번만 보여줍니다. 이 창을 닫으면 다시 볼 수 없습니다.</Para>
-                <Para muted>"이미 존재합니다(already exists)" 오류가 나면: 이 AWS 계정에 전에 만든 {STACK_NAME} 스택이 남아 있는 것입니다. IAM 역할 이름이 계정 전체에서 하나로 정해져 있어 새 스택을 또 만들 수 없습니다. 새로 만들지 말고 기존 스택을 업데이트하세요.</Para>
-                <Button label="스택 목록 열기" accessibilityLabel={`${label} 스택 목록 열기`} onPress={() => actions.open(stackListUrl(setup))} />
-                <Para muted>{STACK_NAME} 선택 → [업데이트] → 직접 업데이트 → "기존 템플릿 교체"로 1단계 파일 올리기 → 파라미터의 ExternalId를 위에서 복사한 새 값으로 바꾸기(예전 값이 남아 있으면 연결이 거절됩니다) → IAM 승인 체크 후 [전송] → UPDATE_COMPLETE 가 되면 [출력] 탭의 RoleArn 복사. 목록에 안 보이면 다른 리전에 있는 것이니 리전을 바꿔 가며 찾으세요.</Para>
+                {quick
+                  ? <Para muted>이미 만든 {STACK_NAME} 스택이 있으면 위 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</Para>
+                  : <ExistingStackHelp setup={setup} />}
               </Step>
 
               <Step num={4} title="스택 옵션은 그대로 두고 [다음]">

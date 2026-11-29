@@ -94,6 +94,12 @@ describe('AWS 연결 안내 - 7단계', () => {
     expect(Clipboard.setStringAsync).toHaveBeenCalledTimes(3)
   })
 
+  test('복사 칸 순서는 스택 이름, TrustedAwsAccountId, ExternalId (콘솔 파라미터 순서)', async () => {
+    await guide()
+    const names = screen.getAllByRole('button', { name: /복사$/ }).map((b) => b.props.accessibilityLabel)
+    expect(names).toEqual(['운영 계정 스택 이름 복사', '운영 계정 TrustedAwsAccountId 복사', '운영 계정 ExternalId 복사'])
+  })
+
   test('복사하면 그 버튼만 잠깐 복사됨으로 바뀐다', async () => {
     await guide()
     await fireEvent.press(screen.getByRole('button', { name: '운영 계정 ExternalId 복사' }))
@@ -634,6 +640,79 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
     await view.unmount()
     await tick(60000)
     expect(accountApi.connectAws).toHaveBeenCalledTimes(1)
+  })
+
+  const HELP = '운영 계정 기존 스택 업데이트 안내'
+  const openHelp = () => fireEvent.press(screen.getByRole('button', { name: HELP }))
+
+  test('이미 스택이 있으면 (업데이트) 안내가 직접 하기 밖에 접힌 채로 있고 단계 수에 들어가지 않는다', async () => {
+    await guide({ setup: QSETUP })
+    expect(screen.getByRole('button', { name: HELP }).props.accessibilityState).toMatchObject({ expanded: false })
+    expect(screen.getByText('▸ 이미 deploy-wizard 스택이 있으면 (업데이트)')).toBeTruthy()
+    expect(screen.queryByText(SECRET)).toBeNull()
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(3)
+    await openHelp()
+    expect(screen.getByRole('button', { name: HELP }).props.accessibilityState).toMatchObject({ expanded: true })
+    expect(screen.getAllByTestId('guide-step')).toHaveLength(3)
+  })
+
+  test('펼치면 새 ExternalId 와 TrustedAwsAccountId 가 보이고 복사된다 (계정 ID 가 먼저)', async () => {
+    await guide({ setup: QSETUP })
+    await openHelp()
+    expect(screen.getByText(SECRET)).toBeTruthy()
+    expect(screen.getByText('111122223333')).toBeTruthy()
+    const names = screen.getAllByRole('button', { name: /복사$/ }).map((b) => b.props.accessibilityLabel)
+    expect(names).toEqual(['운영 계정 업데이트용 TrustedAwsAccountId 복사', '운영 계정 업데이트용 ExternalId 복사'])
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 업데이트용 TrustedAwsAccountId 복사' }))
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith('111122223333')
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사' }))
+    expect(Clipboard.setStringAsync).toHaveBeenLastCalledWith(SECRET)
+    expect(await screen.findByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사됨' })).toBeTruthy()
+    expect(screen.getByText(/ExternalId는 지금 한 번만 보여줍니다/)).toBeTruthy()
+    expect(screen.getByText(/위의 \[연결 확인\]을 누르세요/)).toBeTruthy()
+  })
+
+  test('펼친 안내의 스택 목록 열기와 템플릿 받기는 각각 주소를 연다', async () => {
+    await guide({ setup: QSETUP })
+    await openHelp()
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 스택 목록 열기' }))
+    expect(Linking.openURL).toHaveBeenLastCalledWith(STACKS)
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 업데이트용 템플릿 받기' }))
+    expect(Linking.openURL).toHaveBeenLastCalledWith('http://localhost:8081/api/accounts/aws/template')
+  })
+
+  test('복사 실패는 값 없이 안내 안에 알린다', async () => {
+    Clipboard.setStringAsync.mockResolvedValueOnce(false)
+    await guide({ setup: QSETUP })
+    await openHelp()
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사' }))
+    expect(await screen.findByText('복사하지 못했습니다')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사됨' })).toBeNull()
+  })
+
+  test('직접 하기를 같이 펼쳐도 같은 이름의 버튼이 겹치지 않고 업데이트 안내는 한 번만 나온다', async () => {
+    await guide({ setup: QSETUP })
+    await openHelp()
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 직접 하기' }))
+    expect(screen.getAllByRole('button', { name: '운영 계정 ExternalId 복사' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '운영 계정 TrustedAwsAccountId 복사' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '운영 계정 스택 목록 열기' })).toHaveLength(1)
+    expect(screen.getAllByRole('button', { name: '운영 계정 템플릿 받기' })).toHaveLength(1)
+    expect(screen.getAllByText(/이미 deploy-wizard 스택이 있으면 \(업데이트\)/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/이미 만든 deploy-wizard 스택이 있으면 위 "이미 deploy-wizard 스택이 있으면 \(업데이트\)" 안내를 따르세요/)).toBeTruthy()
+  })
+
+  test('펼친 업데이트 안내에서도 ExternalId 와 계정 번호는 접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {
+    await guide({ setup: QSETUP })
+    await openHelp()
+    expect(screen.getByText(SECRET)).toBeTruthy()
+    const values = a11yValues()
+    expect(values.length).toBeGreaterThan(5)
+    for (const v of values) {
+      expect(v).not.toContain(SECRET)
+      expect(v).not.toContain('111122223333')
+    }
   })
 
   test('빠른 방법에서도 ExternalId 와 계정 번호는 접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {

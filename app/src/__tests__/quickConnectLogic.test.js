@@ -84,7 +84,7 @@ describe('decideConnectPoll', () => {
   })
 
   test('시간 초과 안내에 이미 있던 스택의 업데이트 길이 들어 있다', () => {
-    expect(CONNECT_TIMEOUT_TEXT).toMatch(/직접 하기.*ExternalId/)
+    expect(CONNECT_TIMEOUT_TEXT).toMatch(/업데이트.*ExternalId/)
   })
 
   test('상수: 5초, 5분', () => {
