@@ -7,6 +7,7 @@ import {
   accountNumberHint, CONNECT_WAITING_TEXT, isValidAccountNumber, normalizeAccountNumber, startConnectPolling,
 } from '../../accounts/quickConnect'
 import { accountApi } from '../../api'
+import { CONSOLE_ERRORS_TITLE } from '../../accounts/consoleErrors'
 import { GuideError, Para, Step, useGuideActions } from './GuideParts'
 
 const STACK_NAME = 'deploy-wizard'
@@ -93,6 +94,7 @@ export default function QuickConnect({ setup, onConnected }) {
         <GuideError>{actions.error}</GuideError>
         <Para>열린 화면 맨 아래에서 IAM 리소스 생성 승인을 체크하고 [스택 생성]을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</Para>
         <Para muted>이미 만든 {STACK_NAME} 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "직접 하기"의 업데이트 안내를 따르세요.</Para>
+        <Para muted>AWS 콘솔에 영어 오류가 나오면 아래 "{CONSOLE_ERRORS_TITLE}" 도움말에서 뜻과 할 일을 찾아보세요.</Para>
       </Step>
 
       <Step num={3} title="연결 확인">

@@ -4,6 +4,7 @@ import { accountsApi } from './api.js'
 import {
   CONNECT_WAITING_TEXT, accountNumberHint, isValidAccountNumber, normalizeAccountNumber, safeHttpsUrl, stackListUrl, startConnectPolling,
 } from './logic.js'
+import { CONSOLE_ERRORS, CONSOLE_ERRORS_NOTE, CONSOLE_ERRORS_TITLE } from './consoleErrors.js'
 
 const STACK_NAME = 'deploy-wizard'
 const TEMPLATE_FILE = 'deploy_wizard_role.yaml'
@@ -158,6 +159,7 @@ function QuickConnect({ setup, active, onConnected }) {
           : <p className="small muted">열 수 있는 주소가 아닙니다. 아래 "직접 하기"를 따라 주세요.</p>}
         <p className="small">열린 화면 맨 아래에서 <b>IAM 리소스 생성 승인</b>을 체크하고 <b>[스택 생성]</b>을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</p>
         <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "직접 하기"의 업데이트 안내를 따르세요.</p>
+        <p className="muted small">AWS 콘솔에 영어 오류가 나오면 아래 "{CONSOLE_ERRORS_TITLE}" 도움말에서 뜻과 할 일을 찾아보세요.</p>
       </Step>
 
       <Step num={3} title="연결 확인">
@@ -173,6 +175,25 @@ function QuickConnect({ setup, active, onConnected }) {
         </div>
       </Step>
     </section>
+  )
+}
+
+// AWS 콘솔에 영어로 나오는 오류의 뜻과 할 일 - 접힌 도움말. 빠른 방법과 직접 하기 어느 쪽에서든 보이도록 안내 맨 바깥에 둔다
+function ConsoleErrorHelp() {
+  return (
+    <details className="console-errors">
+      <summary className="small">{CONSOLE_ERRORS_TITLE}</summary>
+      <p className="muted small">{CONSOLE_ERRORS_NOTE}</p>
+      <ul className="console-error-list">
+        {CONSOLE_ERRORS.map((item) => (
+          <li key={item.id} className="console-error">
+            {item.examples.map((text) => <code key={text}>{text}</code>)}
+            <p className="small"><b>뜻</b> {item.meaning}</p>
+            <p className="small"><b>할 일</b> {item.action}</p>
+          </li>
+        ))}
+      </ul>
+    </details>
   )
 }
 
@@ -278,6 +299,7 @@ export default function AwsStackGuide({ setup, active = true, onConnected, child
       <>
         <ManualGuide setup={setup} />
         {children}
+        <ConsoleErrorHelp />
       </>
     )
   }
@@ -285,6 +307,7 @@ export default function AwsStackGuide({ setup, active = true, onConnected, child
   return (
     <>
       <QuickConnect key={setup.a_id} setup={setup} active={active} onConnected={onConnected} />
+      <ConsoleErrorHelp />
       <details className="guide-manual">
         <summary>직접 하기 (파일 업로드)</summary>
         <ManualGuide setup={setup} />
