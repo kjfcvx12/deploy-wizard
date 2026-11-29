@@ -15,6 +15,8 @@ export default defineConfig({
   },
   server: {
     port: 5173,
+    // IPv4 로 고정한다 - 기본값은 localhost(::1)라 http://127.0.0.1:5173 으로 열면 안 된다 (GitHub·Google 콜백 주소를 127.0.0.1 로 등록해 쓴다)
+    host: '127.0.0.1',
     // 개발 중에는 /api 를 FastAPI(8081)로 넘긴다
     proxy: { '/api': 'http://localhost:8081' },
     watch: { ignored: ['**/.venv/**', '**/data/**', '**/tests/**', '**/*.py'] },
