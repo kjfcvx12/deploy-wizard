@@ -8,6 +8,7 @@ import { githubCheckNotice } from '../../accounts/notices'
 import { radius, spacing, useColors, wrapAnywhere } from '../../theme'
 import { Button } from '../ui'
 import ExistingPicker from './ExistingPicker'
+import HelpButton from './HelpButton'
 
 const OPEN_ERROR = '주소를 열 수 없습니다'
 
@@ -16,6 +17,8 @@ const INSTALL_NOTICE = 'GitHub 설치 화면에서 설치를 마치고 이 앱�
 // 돌아왔는데도 블록에 설치가 없을 때 보이는 안내 - 앱 전용 (웹은 같은 창이 돌아와 콜백이 곧바로 처리된다). 서버의 콜백 주소를 폰이 열 수 없으면 설치가 저장되지 않는다
 const NOT_YET_NOTICE = '아직 설치가 확인되지 않았습니다. GitHub 설치를 마쳤는지 확인하고 다시 시도하세요. 서버의 GitHub 앱 콜백 주소를 이 폰에서 열 수 없으면 PC에서 연결해야 합니다.'
 // 이미 GitHub 가 이어진 블록에서 새 계정을 설치했을 때 덧붙이는 앱 전용 안내 (새 설치는 블록에 자동으로 이어지지 않는다)
+// 연결 전 블록의 설명 - 도움말(?) 안에만 둔다
+export const GITHUB_NONE_HELP = '이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.'
 const PICK_HINT = ' 새 계정을 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요.'
 
 // 연결 블록 안의 GitHub 상자 (웹 AccountsPage 의 GitHub AccountBox) - 설치 열기·돌아온 뒤 확인·연결 확인·해제·기존 설치 고르기
@@ -108,6 +111,7 @@ export default function GithubBox({ block, installations, busy, run, reload, set
         <View style={[styles.badge, { backgroundColor: badgeColors[0] }]}>
           <Text style={[styles.badgeText, { color: badgeColors[1] }]}>{github ? (GITHUB_STATUS_LABEL[github.status] || github.status) : '연결 안 됨'}</Text>
         </View>
+        {!github && <HelpButton topic={`${L} GitHub 연결`} title="GitHub 계정 연결" lines={[GITHUB_NONE_HELP]} style={styles.help} />}
       </View>
 
       {github ? (
@@ -117,9 +121,7 @@ export default function GithubBox({ block, installations, busy, run, reload, set
             {`${github.account_type === 'Organization' ? '조직' : '개인'} · ${github.repository_selection === 'all' ? '전체 레포' : '선택한 레포'}`}
           </Text>
         </View>
-      ) : (
-        <Text style={[styles.meta, { color: colors.muted }]}>이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.</Text>
-      )}
+      ) : null}
 
       <View style={styles.actions}>
         <Button label="계정 추가" accessibilityLabel={`${L} GitHub 계정 추가`} variant={github ? 'default' : 'primary'} onPress={add} disabled={busy} />
@@ -146,13 +148,14 @@ export default function GithubBox({ block, installations, busy, run, reload, set
 }
 
 const styles = StyleSheet.create({
-  box: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  box: { borderWidth: 1, borderRadius: radius.md, padding: 10, gap: spacing.sm },
+  head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  help: { marginLeft: 'auto' },
   name: { fontSize: 15, fontWeight: '700' },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
   badgeText: { fontSize: 12, fontWeight: '700' },
-  info: { gap: 2 },
+  info: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: spacing.sm },
   label: { fontSize: 15, fontWeight: '600' },
   meta: { fontSize: 13, lineHeight: 18 },
-  actions: { gap: spacing.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 })

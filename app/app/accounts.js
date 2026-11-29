@@ -9,13 +9,14 @@ import { clearPickedBlock, readPickedBlock, writePickedBlock } from '../src/acco
 import AddBlockForm from '../src/components/accounts/AddBlockForm'
 import AwsBox from '../src/components/accounts/AwsBox'
 import BlockCard from '../src/components/accounts/BlockCard'
+import BlockTabs from '../src/components/accounts/BlockTabs'
 import GithubBox from '../src/components/accounts/GithubBox'
 import { Button, Notice } from '../src/components/ui'
 import { confirmAction } from '../src/confirm'
 import { useOnForeground } from '../src/hooks/useOnForeground'
 import { spacing, useColors } from '../src/theme'
 
-// 계정 연결 화면 (웹 AccountsPage) - 블록 하나 = AWS 계정 하나 + GitHub 하나. 블록은 세로 카드 목록으로 보인다
+// 계정 연결 화면 (웹 AccountsPage) - 블록 하나 = AWS 계정 하나 + GitHub 하나. 블록은 탭으로 넘겨 보고, 한 번에 카드 하나가 보인다
 export default function AccountsScreen() {
   const colors = useColors()
   const insets = useSafeAreaInsets()
@@ -28,6 +29,8 @@ export default function AccountsScreen() {
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState('')
   const [pickedId, setPickedId] = useState(null)
+  // 지금 보는 탭의 블록 - 사용자가 고르거나 추가·삭제로 바뀐 것만 저장하고, 아니면 선택한 블록(없으면 첫 블록)을 보인다. 새 배포용 선택(pickedId)과는 따로다
+  const [selectedId, setSelectedId] = useState(null)
   const [pulling, setPulling] = useState(false)
   const pullingRef = useRef(false)
   // 연결된 AWS 계정마다 템플릿 상태 (a_id -> Aws_Account_Template_Status) - update_needed 면 AWS 상자가 업데이트를 권한다
@@ -40,8 +43,6 @@ export default function AccountsScreen() {
   const pickedRead = useRef(false)
   // 앱이 돌아와 목록을 받아 마칠 때마다 올라가는 번호 - GitHub 상자가 "돌아왔는데 설치가 없다"를 알아보는 데 쓴다
   const [returnTick, setReturnTick] = useState(0)
-  // 방금 만든 블록 - 카드가 처음 배치될 때 그 위치로 스크롤한다
-  const scrollTarget = useRef(null)
 
   useEffect(() => {
     alive.current = true
@@ -143,7 +144,7 @@ export default function AccountsScreen() {
     setAdding(false)
   }
 
-  // 블록 추가 - 만든 뒤 팝업을 닫고 목록을 다시 받아, 새 카드가 보이는 곳으로 스크롤한다. 실패하면 팝업 안에 메시지를 보이고 팝업과 입력을 그대로 둔다
+  // 블록 추가 - 만든 뒤 팝업을 닫고 목록을 다시 받아, 새 블록의 탭을 고른다. 실패하면 팝업 안에 메시지를 보이고 팝업과 입력을 그대로 둔다
   const addBlock = (label) => run(async () => {
     let created
     try {
@@ -155,11 +156,11 @@ export default function AccountsScreen() {
     if (!alive.current) return
     setAddError('')
     setAdding(false)
-    scrollTarget.current = created.c_id
+    setSelectedId(created.c_id)
     await reload()
   })
 
-  // 블록 삭제 - 확인 뒤에만 지운다. 안전한 선택(그대로 두기)이 먼저다
+  // 블록 삭제 - 확인 뒤에만 지운다. 안전한 선택(그대로 두기)이 먼저다. 지우면 바로 오른쪽(없으면 왼쪽) 탭을 고른다
   const askDelete = (block) => confirmAction({
     title: DELETE_TEXT.block.title,
     message: DELETE_TEXT.block.body,
@@ -168,6 +169,10 @@ export default function AccountsScreen() {
     onConfirm: () => {
       run(async () => {
         await accountApi.deleteConnection(block.c_id)
+        const list = data?.connections || []
+        const at = list.findIndex((item) => item.c_id === block.c_id)
+        const neighbor = list[at + 1] || list[at - 1]
+        setSelectedId(neighbor ? neighbor.c_id : null)
         // 저장해 둔 선택이 지운 블록이면 비운다 - 번호가 새 블록에 다시 쓰여도 낡은 선택으로 붙지 않게 (블록이 하나뿐이면 화면에만 선택됨일 수 있어 저장값을 읽어 본다)
         if ((await readPickedBlock()) === block.c_id) await clearPickedBlock()
         await reload()
@@ -181,19 +186,14 @@ export default function AccountsScreen() {
     setPickedId(block.c_id)
   }
 
-  // 새로 만든 카드가 처음 배치되면 그 위치로 스크롤한다 (한 번만)
-  const onCardLayout = (c_id, e) => {
-    if (scrollTarget.current !== c_id) return
-    scrollTarget.current = null
-    scrollRef.current?.scrollTo?.({ y: e.nativeEvent.layout.y, animated: true })
-  }
-
   // 오류·알림이 새로 뜨면 맨 위로 올려 보인다 - 아래쪽 블록의 동작 결과가 화면 밖에 남지 않게 (안내·추가 Modal 안의 오류는 화면 상태가 아니라 해당 없음)
   useEffect(() => {
     if (error || notice) scrollRef.current?.scrollTo?.({ y: 0, animated: true })
   }, [error, notice])
 
   const connections = data?.connections
+  // 보이는 블록 - 고른 탭, 없으면 선택한 블록, 그것도 없으면 첫 블록
+  const visible = connections ? (connections.find((item) => item.c_id === selectedId) || connections.find((item) => item.c_id === pickedId) || connections[0]) : null
   let body = null
   if (!connections && loadError) {
     body = (
@@ -207,44 +207,52 @@ export default function AccountsScreen() {
   } else {
     body = (
       <>
-        <Text style={[styles.intro, { color: colors.muted }]}>
-          블록 하나에 AWS 계정 하나와 GitHub 하나를 묶어 연결합니다. 한 번 연결해 두면 그 블록으로 몇 개든 배포할 수 있어 보통 블록 하나면 충분합니다. 다른 AWS 계정에도 배포할 때만 블록을 추가하세요.
-          {connections.length === 0 ? ' 아직 블록이 없습니다 — 아래 [＋ 블록 추가]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다.' : ''}
-        </Text>
+        <BlockTabs blocks={connections} selectedId={visible?.c_id} pickedId={connections.length === 1 ? null : pickedId} busy={busy} onSelect={setSelectedId} onAdd={openAdd} />
+        {connections.length === 0 && <Text style={[styles.empty, { color: colors.muted }]}>블록이 없습니다.</Text>}
         {!!loadError && <Notice>{`목록을 새로 받지 못했습니다. ${loadError}`}</Notice>}
-        <Button label="＋ 블록 추가" variant={connections.length === 0 ? 'primary' : 'default'} disabled={busy} onPress={openAdd} />
         {adding && <AddBlockForm busy={busy} error={addError} onSubmit={addBlock} onCancel={closeAdd} />}
-        {connections.map((block) => (
-          <View key={block.c_id} testID={`block-row-${block.c_id}`} onLayout={(e) => onCardLayout(block.c_id, e)}>
-            <BlockCard
-              block={block}
-              picked={connections.length === 1 || block.c_id === pickedId}
-              busy={busy}
-              onPick={pick}
-              onDelete={askDelete}
+        {connections.map((block) => {
+          const shown = block.c_id === visible?.c_id
+          // 보이지 않는 블록도 그려 둔다 (안내·GitHub 설치 복귀 같은 진행 중인 일이 탭을 넘겨도 이어지게) - 화면과 접근성에서만 뺀다
+          return (
+            <View
+              key={block.c_id}
+              testID={`block-row-${block.c_id}`}
+              style={shown ? null : styles.hidden}
+              accessibilityElementsHidden={!shown}
+              importantForAccessibility={shown ? 'auto' : 'no-hide-descendants'}
             >
-              <AwsBox
+              <BlockCard
                 block={block}
-                connections={connections}
-                awsAccounts={data.aws}
-                templateStatus={templateStatus}
+                picked={connections.length === 1 || block.c_id === pickedId}
                 busy={busy}
-                run={run}
-                reload={reload}
-                setNotice={setNotice}
-              />
-              <GithubBox
-                block={block}
-                installations={data.github}
-                busy={busy}
-                run={run}
-                reload={reload}
-                setNotice={setNotice}
-                returnTick={returnTick}
-              />
-            </BlockCard>
-          </View>
-        ))}
+                onPick={pick}
+                onDelete={askDelete}
+                showTitle={connections.length < 2}
+              >
+                <AwsBox
+                  block={block}
+                  connections={connections}
+                  awsAccounts={data.aws}
+                  templateStatus={templateStatus}
+                  busy={busy}
+                  run={run}
+                  reload={reload}
+                  setNotice={setNotice}
+                />
+                <GithubBox
+                  block={block}
+                  installations={data.github}
+                  busy={busy}
+                  run={run}
+                  reload={reload}
+                  setNotice={setNotice}
+                  returnTick={returnTick}
+                />
+              </BlockCard>
+            </View>
+          )
+        })}
       </>
     )
   }
@@ -258,7 +266,7 @@ export default function AccountsScreen() {
           ref={scrollRef}
           refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={colors.accent} colors={[colors.accent]} />}
           style={{ backgroundColor: colors.bg }}
-          contentContainerStyle={[styles.content, { paddingBottom: spacing.xl * 2 + insets.bottom }]}
+          contentContainerStyle={[styles.content, { paddingBottom: spacing.lg + insets.bottom }]}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
@@ -273,9 +281,10 @@ export default function AccountsScreen() {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  content: { padding: spacing.lg, gap: spacing.md },
+  content: { padding: spacing.lg, gap: spacing.sm },
   gap: { gap: spacing.md },
   self: { alignSelf: 'flex-start' },
-  intro: { fontSize: 14, lineHeight: 20 },
+  empty: { fontSize: 14, lineHeight: 20 },
+  hidden: { display: 'none' },
   spinner: { marginTop: spacing.xl * 2 },
 })

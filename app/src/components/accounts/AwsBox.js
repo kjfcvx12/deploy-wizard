@@ -11,9 +11,12 @@ import AwsGuide from './AwsGuide'
 import AwsUpdateGuide from './AwsUpdateGuide'
 import ExistingPicker from './ExistingPicker'
 import FormModal from './FormModal'
+import HelpButton from './HelpButton'
 
 // 블록에 이어지지 않은 새 계정을 등록했을 때 알림에 덧붙이는 앱 전용 안내 (웹은 화살표로 넘겨 본다)
 const PICK_HINT = ' — 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요'
+// 연결 전 블록의 설명 - 도움말(?) 안에만 둔다
+export const AWS_NONE_HELP = '이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.'
 
 // 연결 블록 안의 AWS 상자 (웹 AccountsPage 의 AWS AccountBox) - 연결 안내·역할 ARN·재확인·업데이트·템플릿 파일 정리·해제·기존 계정 고르기
 // run/reload/setNotice/busy 는 화면(AccountsScreen)이 주고, connections 는 해제할 때 다른 블록이 같은 계정을 쓰는지 보려고 받는다
@@ -221,6 +224,7 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
         <View style={[styles.badge, { backgroundColor: badgeColors[0] }]}>
           <Text style={[styles.badgeText, { color: badgeColors[1] }]}>{account ? (AWS_STATUS_LABEL[account.status] || account.status) : '연결 안 됨'}</Text>
         </View>
+        {!account && <HelpButton topic={`${L} AWS 연결`} title="AWS 계정 연결" lines={[AWS_NONE_HELP]} style={styles.help} />}
       </View>
 
       {account ? (
@@ -231,9 +235,7 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
           </Text>
           {!!account.role_arn && <Text selectable style={[styles.arn, wrapAnywhere, { color: colors.muted, fontFamily: monoFont }]}>{account.role_arn}</Text>}
         </View>
-      ) : (
-        <Text style={[styles.meta, { color: colors.muted }]}>이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.</Text>
-      )}
+      ) : null}
 
       {!!state && !state.update_needed && (
         <Text style={[styles.meta, { color: colors.muted }]}>
@@ -313,12 +315,13 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
 }
 
 const styles = StyleSheet.create({
-  box: { borderWidth: 1, borderRadius: radius.md, padding: spacing.md, gap: spacing.sm },
-  head: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  box: { borderWidth: 1, borderRadius: radius.md, padding: 10, gap: spacing.sm },
+  head: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  help: { marginLeft: 'auto' },
   name: { fontSize: 15, fontWeight: '700' },
   badge: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: radius.pill },
   badgeText: { fontSize: 12, fontWeight: '700' },
-  info: { gap: 2 },
+  info: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', columnGap: spacing.sm },
   label: { fontSize: 15, fontWeight: '600' },
   meta: { fontSize: 13, lineHeight: 18 },
   arn: { fontSize: 12, lineHeight: 17 },
@@ -326,5 +329,5 @@ const styles = StyleSheet.create({
   input: { minHeight: 48, paddingHorizontal: spacing.md, borderWidth: 1, borderRadius: radius.md, fontSize: 15 },
   row: { flexDirection: 'row', gap: spacing.sm },
   grow: { flex: 1 },
-  actions: { gap: spacing.sm },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
 })

@@ -1,6 +1,6 @@
 import { StrictMode, useRef, useState } from 'react'
 import { Linking, StyleSheet } from 'react-native'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { accountApi } from '../api'
 import { githubCheckNotice } from '../accounts/notices'
 import { Notice } from '../components/ui'
@@ -66,15 +66,34 @@ const show = (block, installations) => render(el(block, installations))
 const btn = (name) => screen.getByRole('button', { name })
 
 describe('GitHub 상자 - 연결 전', () => {
-  test('연결 안 됨 배지와 안내, 채운 계정 추가만 보인다', async () => {
+  test('연결 안 됨 배지와 채운 계정 추가만 보이고, 안내는 도움말(?) 안에 있다', async () => {
     await show(blockOf(null))
     expect(screen.getByText('GitHub 계정')).toBeTruthy()
     expect(screen.getByText('연결 안 됨')).toBeTruthy()
-    expect(screen.getByText('이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.')).toBeTruthy()
+    expect(screen.queryByText(/아직 GitHub 연결 전입니다/)).toBeNull()
     expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
     expect(screen.queryByText('연결 확인')).toBeNull()
     expect(screen.queryByText('연결 해제')).toBeNull()
     expect(screen.queryByText('이미 연결한 계정에서 고르기')).toBeNull()
+  })
+
+  test('도움말(?)을 누르면 연결 전 안내가 팝업에 보이고 닫기·뒤로 가기로 닫힌다 (44pt 눌림 영역)', async () => {
+    await show(blockOf(null))
+    const help = btn('도움말: 운영 계정 GitHub 연결')
+    expect(StyleSheet.flatten(help.props.style)).toMatchObject({ width: 44, height: 44 })
+    await fireEvent.press(help)
+    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.')).toBeTruthy()
+    await fireEvent.press(btn('도움말 닫기: 운영 계정 GitHub 연결'))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('도움말: 운영 계정 GitHub 연결'))
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(accountApi.getGithubInstallUrl).not.toHaveBeenCalled()
+  })
+
+  test('연결된 블록에는 연결 전 도움말(?)이 없다', async () => {
+    await show(blockOf(gh()))
+    expect(screen.queryByRole('button', { name: '도움말: 운영 계정 GitHub 연결' })).toBeNull()
   })
 
   test('계정 추가 - 블록 번호로 설치 주소를 받아 한 번 열고 안내를 띄운다', async () => {

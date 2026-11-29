@@ -77,14 +77,32 @@ const btn = (name) => screen.getByRole('button', { name })
 const treeText = () => JSON.stringify(screen.toJSON())
 
 describe('AWS 상자 - 연결 전', () => {
-  test('연결 안 됨 배지와 안내, 채운 계정 추가만 보인다', async () => {
+  test('연결 안 됨 배지와 채운 계정 추가만 보이고, 안내는 도움말(?) 안에 있다', async () => {
     await show(blockOf(null))
     expect(screen.getByText('AWS 계정')).toBeTruthy()
     expect(screen.getByText('연결 안 됨')).toBeTruthy()
-    expect(screen.getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    expect(screen.queryByText(/아직 AWS 연결 전입니다/)).toBeNull()
     expect(btn('운영 계정 AWS 계정 추가')).toBeEnabled()
     expect(screen.queryByText('연결 확인')).toBeNull()
     expect(screen.queryByText('연결 해제')).toBeNull()
+  })
+
+  test('도움말(?)을 누르면 연결 전 안내가 팝업에 보이고 닫기·뒤로 가기로 닫힌다', async () => {
+    await show(blockOf(null))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))
+    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    await fireEvent.press(btn('도움말 닫기: 운영 계정 AWS 연결'))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(accountApi.createConnectionAws).not.toHaveBeenCalled()
+  })
+
+  test('연결된 계정이 있으면 연결 전 도움말(?)은 없다', async () => {
+    await show(blockOf(aws()))
+    expect(screen.queryByRole('button', { name: '도움말: 운영 계정 AWS 연결' })).toBeNull()
   })
 
   test('계정 추가는 블록 경로로 연결을 시작하고 안내를 연 뒤 목록을 다시 받는다', async () => {
