@@ -150,6 +150,41 @@ def test_publish_stops_when_bucket_belongs_to_someone_else():
     assert s3.names() == ["head_bucket"]
 
 
+# 같은 이름 버킷이 다른 리전에 있으면(301) 아무것도 쓰지 않고 리전 안내와 함께 멈춘다
+@pytest.mark.parametrize("code", ["301", "PermanentRedirect"])
+def test_publish_stops_with_region_message_on_301(code):
+    s3=Fake_S3(head_error=code)
+
+    with pytest.raises(SystemExit) as caught:
+        publish_template.publish(Fake_Session(s3), "ap-northeast-2", True)
+
+    assert "다른 리전" in str(caught.value)
+    assert s3.names() == ["head_bucket"]
+
+
+# 쓰기 도중 실패하면(정책 단계) 트레이스백 없이 어느 단계인지와 다시 실행해도 안전하다는 안내로 멈추고, 이후 단계는 하지 않는다
+@pytest.mark.parametrize("failing", ["put_bucket_tagging", "put_public_access_block", "put_bucket_policy", "put_object"])
+def test_publish_write_failure_stops_with_step_message(failing, capsys):
+    class Failing_S3(Fake_S3):
+        pass
+
+    def boom(self, **kwargs):
+        self.calls.append((failing, kwargs))
+        raise client_error("AccessDenied", failing)
+
+    setattr(Failing_S3, failing, boom)
+    s3=Failing_S3(exists=True)
+
+    with pytest.raises(SystemExit) as caught:
+        publish_template.publish(Fake_Session(s3), "ap-northeast-2", True)
+
+    message=str(caught.value)
+    assert caught.value.code == message and caught.value.code != 0
+    assert failing in message and "AccessDenied" in message and "다시 실행해도 안전" in message
+    assert s3.names()[-1] == failing
+    assert "올렸습니다" not in capsys.readouterr().out
+
+
 # 알 수 없는 오류는 숨기지 않고 올린다 - 쓰지 않는다
 def test_publish_unknown_head_error_propagates_without_writes():
     s3=Fake_S3(head_error="InternalError")

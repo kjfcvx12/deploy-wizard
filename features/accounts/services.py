@@ -154,6 +154,7 @@ class Aws_Account_Service:
         try:
             parsed=urlparse(url)
             host=parsed.hostname
+            parsed.port  # 잘못된 포트는 읽을 때 ValueError 가 난다
         except ValueError:
             return None
 
@@ -396,7 +397,8 @@ class Aws_Account_Service:
 
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
     # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified. 실패한 역할은 저장하지 않고(같은 ARN 의 재확인이면 invalid 표시만), 확인 못 한 일시 오류는 503 으로 아무것도 안 바꾼다
-    # probe=True(계정 번호로 연결할 때): 첫 assume 이 AccessDenied 면 스택이 아직 안 만들어졌거나 번호가 틀린 것 - 아무것도 기록하지 않고 지금 행을 그대로 돌려준다 (화면이 다시 확인한다). 그 밖의 거절·관문은 그대로
+    # probe=True(계정 번호로 연결할 때): 확인된 역할이 아직 없는 행(role_arn 없음)에서 첫 assume 이 AccessDenied 면 스택이 아직 안 만들어졌거나 번호가 틀린 것 - 아무것도 기록하지 않고 지금 행을 그대로 돌려준다 (화면이 다시 확인한다)
+    # 이미 역할이 저장된 행이면 이 지름길을 쓰지 않고 역할 ARN 등록과 똑같이 처리한다 (스택 삭제를 연결됨으로 잘못 알리지 않는다). 그 밖의 거절·관문도 그대로
     @staticmethod
     async def services_aws_account_attach_role(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None, probe:bool=False):
         try:
@@ -429,7 +431,7 @@ class Aws_Account_Service:
                 })
 
             except (ClientError, ParamValidationError) as e:
-                if probe and isinstance(e, ClientError) and e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
+                if probe and account.role_arn is None and isinstance(e, ClientError) and e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
                     return account
 
                 masked=mask_text(str(e))

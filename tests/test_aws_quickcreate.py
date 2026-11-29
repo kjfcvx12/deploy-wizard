@@ -78,6 +78,8 @@ def test_quick_create_url_rejects_bad_region(template_on):
     "https://user:pw@s3.ap-northeast-2.amazonaws.com/b/k.yaml",
     "https://evil.com\\@s3.amazonaws.com/b/k.yaml",
     "https://s3.ap-northeast-2.amazonaws.com/b/k yaml",
+    "https://s3.ap-northeast-2.amazonaws.com:notaport/b/k.yaml",
+    "https://s3.ap-northeast-2.amazonaws.com:99999999/b/k.yaml",
     "ftp://s3.amazonaws.com/b/k.yaml",
     "javascript:alert(1)",
 ])
@@ -250,6 +252,59 @@ async def test_connect_pending_access_denied_returns_row_unchanged(aws, monkeypa
         aws.assume_error=None
         done=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)
         assert done.status_code == 200 and done.json()["status"] == "verified"
+
+
+# 이미 verified 인 계정은 AccessDenied 지름길을 타지 않는다 - 같은 ARN 이면 역할 ARN 등록과 똑같이 400 + invalid (거짓 연결됨 응답 없음)
+@pytest.mark.asyncio
+async def test_connect_verified_same_arn_access_denied_is_not_false_connected(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, _=await account_create(aws, headers)
+
+    first=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)
+    assert first.status_code == 200 and first.json()["status"] == "verified"
+
+    # 스택·역할이 지워져 같은 ARN 의 assume 이 거절된다
+    aws.assume_error=access_denied()
+    response=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)
+    assert response.status_code == 400
+    assert "verified" not in response.text
+
+    row=await account_row(a_id)
+    assert row["status"] == "invalid" and row["last_error"]
+
+    # PATCH role-arn 과 같은 결과다
+    other_id, _=await account_create(aws, headers)
+    aws.assume_error=None
+    assert (await aws.client.post(f"/api/accounts/aws/{other_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)).status_code == 200
+    aws.assume_error=access_denied()
+    patched=await aws.client.patch(f"/api/accounts/aws/{other_id}/role-arn", json={"role_arn": ROLE_ARN}, headers=headers)
+    assert patched.status_code == response.status_code == 400
+    assert (await account_row(other_id))["status"] == row["status"]
+
+
+# 이미 verified 인 계정에 다른 번호로 연결했다가 AccessDenied 면 400 - 잘 연결된 역할은 그대로 둔다 (PATCH 와 같다)
+@pytest.mark.asyncio
+async def test_connect_verified_different_account_access_denied_keeps_good_role(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, _=await account_create(aws, headers)
+
+    assert (await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)).status_code == 200
+    before=await account_row(a_id)
+    assert before["status"] == "verified"
+
+    aws.assume_error=access_denied()
+    response=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": "444444444444"}, headers=headers)
+    assert response.status_code == 400
+
+    after=await account_row(a_id)
+    assert after == before
+
+    patched=await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn",
+                                   json={"role_arn": f"arn:aws:iam::444444444444:role/{CFN_CROSS_ROLE_NAME}"}, headers=headers)
+    assert patched.status_code == 400 and patched.json()["detail"] == response.json()["detail"]
+    assert await account_row(a_id) == before
 
 
 # AccessDeniedException 도 같은 취급

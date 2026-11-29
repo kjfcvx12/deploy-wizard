@@ -65,6 +65,9 @@ def bucket_exists(s3, bucket:str, account_id:str) -> bool:
         if code in ("404", "NoSuchBucket", "NotFound"):
             return False
 
+        if code in ("301", "PermanentRedirect"):
+            raise SystemExit(f"버킷 {bucket} 이 이미 있지만 다른 리전에 있습니다. 설정한 리전을 그 버킷의 리전으로 맞추거나 다른 버킷 이름을 쓰세요. 올리지 않고 멈춥니다")
+
         if code in ("403", "AccessDenied", "Forbidden"):
             raise SystemExit(f"버킷 {bucket} 이 이미 있지만 이 계정의 것이 아니거나 접근할 수 없습니다. 올리지 않고 멈춥니다")
 
@@ -110,13 +113,22 @@ def publish(session, region:str, yes:bool) -> str:
     if not exists:
         bucket_create(s3, bucket, region)
 
-    s3.put_bucket_tagging(Bucket=bucket, Tagging={"TagSet": [{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]})
-
     # 정책을 붙이려면 BlockPublicPolicy·RestrictPublicBuckets 를 먼저 풀어야 한다. ACL 쪽 차단은 그대로 둔다
-    s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration={
-        "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": False, "RestrictPublicBuckets": False})
-    s3.put_bucket_policy(Bucket=bucket, Policy=bucket_policy(bucket))
-    s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/x-yaml")
+    steps=[
+        ("버킷 태그(put_bucket_tagging)", lambda: s3.put_bucket_tagging(Bucket=bucket, Tagging={"TagSet": [{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]})),
+        ("퍼블릭 액세스 차단 설정(put_public_access_block)", lambda: s3.put_public_access_block(Bucket=bucket, PublicAccessBlockConfiguration={
+            "BlockPublicAcls": True, "IgnorePublicAcls": True, "BlockPublicPolicy": False, "RestrictPublicBuckets": False})),
+        ("버킷 정책(put_bucket_policy)", lambda: s3.put_bucket_policy(Bucket=bucket, Policy=bucket_policy(bucket))),
+        ("템플릿 올리기(put_object)", lambda: s3.put_object(Bucket=bucket, Key=key, Body=body, ContentType="application/x-yaml")),
+    ]
+
+    for label, step in steps:
+        try:
+            step()
+
+        except ClientError as e:
+            code=e.response.get("Error", {}).get("Code")
+            raise SystemExit(f"'{label}' 단계에서 실패했습니다 ({code}). 앞 단계까지는 적용됐을 수 있습니다. 버킷이 이미 만들어져 태그가 붙어 있을 수 있고, 같은 명령을 다시 실행해도 안전합니다 (같은 값으로 덮어씁니다)")
 
     print("\n올렸습니다.")
     return url
