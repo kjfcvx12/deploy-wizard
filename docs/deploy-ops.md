@@ -72,6 +72,7 @@
 - [ ] FCM V1 키를 EAS 에 등록, 앱 production 빌드
 
 ## 알아 둘 것
+- GitHub 연결의 nonce 쿠키(`dw_gh_nonce`)는 `__Host-` 접두어를 못 쓰는 경로(`/api/accounts/github`)라, **같은 도메인 아래에 믿을 수 없는 하위 도메인을 두지 않고** `AUTH_COOKIE_SECURE=true`(HTTPS)로 운영한다. 그렇지 않으면 하위 도메인에서 쿠키를 심어 넣는 공격이 가능하다.
 
 - 서버 AWS 자격이 끊기면 등록·assume 이 **사용자 전체에게** 실패한다. 그래서 `AWS 계정 등록`은 이때 503 과 사용자용 문장("서버의 AWS 연결이 잠시 끊겨…")을 돌려준다 (`MESSAGE_SERVER_AWS_UNAVAILABLE`). 운영자는 서버 로그와 `check_aws.py` 로 본다.
 - 개발 PC 의 `aws login` 은 최대 12시간이다 (`docs/aws-notes.md`). 운영에서는 쓰지 않는다.

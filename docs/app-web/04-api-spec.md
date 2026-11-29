@@ -194,7 +194,7 @@
 
 | 변경 | 내용 |
 |---|---|
-| `GET /api/accounts/github/install-url` | `?return=app\|web` 추가. 앱이면 `state`에 담아 두었다가, 콜백이 `deploywizard://accounts?connected=github`로 보낸다 |
+| `GET /api/accounts/github/install-url` | `?return=app\|web` 추가. 앱이면 `state`에 담아 두었다가, 콜백이 `deploywizard://accounts?connected=github`로 보낸다 (2026-11-29: 설치는 이제 `/api/accounts/github/start` 티켓과 nonce 쿠키를 거친다 - 이 표는 앱 딥링크 복귀를 설계할 때 그 흐름에 맞춰 고친다, `docs/api-spec.md`) |
 | `GET /api/accounts/github/callback` | `state`로 돌려보낼 곳(웹 주소 또는 앱 딥링크)을 정한다. 지금은 웹 `/accounts`만 |
 | `Aws_Account_Setup.our_account_id` 등 | 변경 없음 |
 
