@@ -203,7 +203,7 @@ describe('목록 화면 - 이름과 로그아웃', () => {
     await signedInStart()
     await logoutConfirmed()
     expect(await screen.findByText(LOGOUT_FAILED)).toBeTruthy()
-    expect(screen.getByText('이 기기에서 로그아웃했습니다')).toBeTruthy()
+    expect(screen.getByText('이 기기 로그아웃 완료')).toBeTruthy()
     expect(order).toEqual(['unregister', 'logout', 'secure-clear', 'google'])
     expect(getSessionStatus()).toBe('signed_out')
     // 이동은 /me 로 한 번뿐 - 안내가 보이는 동안 로그인 화면으로 가지 않는다

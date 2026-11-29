@@ -3,7 +3,7 @@ import { Pressable, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../Text'
 import { Button } from '../ui'
 import { radius, spacing, useColors, wrapAnywhere } from '../../theme'
-import HelpButton from './HelpButton'
+import HelpButton from '../common/HelpButton'
 
 // 화면 설명 - 도움말(?)에 들어가는 글. 웹과 같은 문장을 그대로 옮겼다
 export const SCREEN_HELP = [

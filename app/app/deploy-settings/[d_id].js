@@ -3,19 +3,21 @@ import { ActivityIndicator, StyleSheet, View } from 'react-native'
 import { Text } from '../../src/components/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { deployApi } from '../../src/api'
+import HelpButton from '../../src/components/common/HelpButton'
 import FitScreen from '../../src/components/FitScreen'
 import FooterSlot from '../../src/components/FooterSlot'
 import SettingSwitch from '../../src/components/SettingSwitch'
 import { Button, Notice } from '../../src/components/ui'
 import { repoName } from '../../src/constants'
+import { DEPLOY_SETTINGS_SAVE_HELP } from '../../src/helpTopics'
 import { spacing, useColors } from '../../src/theme'
 
 const NOT_FOUND_TEXT = '배포를 찾을 수 없습니다. 이미 삭제된 배포일 수 있습니다.'
 const SAVED_TEXT = '저장했습니다'
 // 저장 안내가 떠 있는 시간(ms)
 const SAVED_MS = 3000
-// 맨 아래 자리의 기본 글
-const NOTE_TEXT = '변경은 누르는 즉시 저장됩니다. 이미 진행 중인 배포에는 영향이 없습니다.'
+// 맨 아래 자리의 기본 글은 비워 둔다 - "변경은 누르는 즉시 저장됩니다…" 는 머리 줄의 "?" 팝업에 있다
+const NOTE_TEXT = ''
 
 // 스위치 둘의 이름·설명 - 자동 복구는 재시작과 이전 버전으로 되돌리기만 한다는 점을 분명히 적는다 (업무 규칙 3)
 const SETTINGS = [
@@ -153,14 +155,18 @@ function DeploySettings({ d_id }) {
   } else {
     body = (
       <View style={[styles.stack, styles.fill]}>
-        <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>
-          {`${repoName(deploy.repo_url)} · 배포 #${d_id}`}
-        </Text>
+        <View style={styles.headRow}>
+          <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>
+            {`${repoName(deploy.repo_url)} · 배포 #${d_id}`}
+          </Text>
+          <HelpButton {...DEPLOY_SETTINGS_SAVE_HELP} />
+        </View>
         {SETTINGS.map((setting) => (
           <SettingSwitch
             key={setting.field}
             title={setting.title}
             description={setting.description}
+            helpLines={[setting.description]}
             value={values[setting.field]}
             busy={!!busy[setting.field]}
             accessibilityLabel={`${setting.title}, 배포 #${d_id}`}
@@ -188,5 +194,6 @@ const styles = StyleSheet.create({
   self: { alignSelf: 'flex-start' },
   fill: { flex: 1 },
   center: { flex: 1, justifyContent: 'center' },
-  heading: { fontSize: 17, fontWeight: '700', lineHeight: 24 },
+  headRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  heading: { flex: 1, minWidth: 0, fontSize: 17, fontWeight: '700', lineHeight: 24 },
 })

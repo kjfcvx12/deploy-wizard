@@ -165,14 +165,18 @@ describe('배포 상세 화면 - 상태별 화면', () => {
     expect(screen.getByText('npm ERR! code ELIFECYCLE')).toBeTruthy()
     expect(screen.getAllByText('다시 배포')).toHaveLength(1)
     expect(screen.getByText('만들어진 리소스 정리')).toBeTruthy()
+    // 선택하지 않으면 어떻게 되는지는 화면에 없고 ? 팝업 안에 있다
+    expect(screen.queryByText('아무것도 누르지 않으면 그대로 둡니다. 자동으로 지우지 않습니다.')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 선택하지 않을 때' }))
     expect(screen.getByText('아무것도 누르지 않으면 그대로 둡니다. 자동으로 지우지 않습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 선택하지 않을 때' }))
     expect(screen.queryByText('삭제')).toBeNull()
     expect(screen.queryByText('멈춤', { exact: true })).toBeNull()
   })
 
   test('failed: 해설이 없으면 단계 이름으로 제목을 만들고, 만든 리소스가 없으면 정리 버튼이 없다', async () => {
     await open({ ...failedDeploy, explain: null, service_arn: null, image_uri: null })
-    expect(screen.getByText('building 단계에서 실패했습니다.')).toBeTruthy()
+    expect(screen.getByText('building 단계 실패')).toBeTruthy()
     expect(screen.queryByText('만들어진 리소스 정리')).toBeNull()
   })
 
@@ -191,6 +195,12 @@ describe('배포 상세 화면 - 상태별 화면', () => {
   test('stopped: 멈춘 상태 카드와 다시 켜기, 다시 배포·멈춤은 숨긴다', async () => {
     await open({ ...base, status: 'stopped', endpoint: null })
     expect(screen.getByText('멈춘 상태입니다.')).toBeTruthy()
+    // 요금 문장은 화면에 그대로 보이고, 나머지 설명만 ? 팝업 안에 있다
+    expect(screen.getByText('이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.')).toBeTruthy()
+    expect(screen.queryByText('컨테이너와 주소는 내려갔습니다.')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 멈춘 상태' }))
+    expect(screen.getByText('컨테이너와 주소는 내려갔습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 멈춘 상태' }))
     expect(screen.getByText('다시 켜기')).toBeTruthy()
     expect(screen.queryByText('다시 배포')).toBeNull()
     expect(screen.getAllByText('멈춤')).toHaveLength(1)
@@ -646,12 +656,12 @@ describe('배포 상세 화면 - 인시던트 카드와 헬스 점', () => {
 
   test('확인 필요 인시던트는 카드 제목에 확인이 필요합니다, 복구 중이면 자동 복구 중', async () => {
     await open({ ...base, open_incident_id: 12, open_incident_status: 'needs_action', auto_recover: true })
-    expect(await screen.findByText('문제가 있습니다 · 확인이 필요합니다')).toBeTruthy()
+    expect(await screen.findByText('문제 발생 · 확인이 필요합니다')).toBeTruthy()
   })
 
   test('복구 중 인시던트는 자동 복구가 켜져 있으면 자동 복구 중, 꺼져 있으면 확인이 필요합니다', async () => {
     await open({ ...base, open_incident_id: 12, open_incident_status: 'recovering', auto_recover: true })
-    expect(await screen.findByText('문제가 있습니다 · 자동 복구 중')).toBeTruthy()
+    expect(await screen.findByText('문제 발생 · 자동 복구 중')).toBeTruthy()
   })
 
   test('open_incident_id 가 없으면 카드도, 인시던트 조회도 없다', async () => {

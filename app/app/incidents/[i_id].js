@@ -3,6 +3,7 @@ import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 
 import { Text } from '../../src/components/Text'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { deployApi, healthApi, incidentApi } from '../../src/api'
+import HelpButton from '../../src/components/common/HelpButton'
 import FitScreen from '../../src/components/FitScreen'
 import HealthBar from '../../src/components/ops/HealthBar'
 import { IncidentExplain } from '../../src/components/ops/IncidentCard'
@@ -12,6 +13,7 @@ import IncidentTimeline from '../../src/components/ops/IncidentTimeline'
 import { Button, Card, Notice } from '../../src/components/ui'
 import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
+import { INCIDENT_CHOICE_HELP } from '../../src/helpTopics'
 import { INCIDENT_ACTIVE_STATUSES } from '../../src/ops/constants'
 import { spacing, useColors, wrapAnywhere } from '../../src/theme'
 
@@ -190,7 +192,7 @@ function IncidentDetail({ i_id }) {
             ) : (
               <>
                 <Text accessibilityRole="header" style={[styles.summary, wrapAnywhere, { color: colors.text }]}>
-                  {incident.summary || incident.explain?.summary || '문제가 감지되었습니다'}
+                  {incident.summary || incident.explain?.summary || '문제 감지'}
                 </Text>
                 <IncidentExplain flat explain={incident.explain} onError={setActionError} />
               </>
@@ -212,7 +214,7 @@ function IncidentDetail({ i_id }) {
                 <Button label="멈춤" accessibilityLabel={label('멈춤')} onPress={askStop} disabled={busy} style={styles.flex} />
                 <Button label="그대로 두기" accessibilityLabel={label('그대로 두기')} onPress={leave} disabled={busy} style={styles.flex} />
               </View>
-              <Text style={[styles.meta, { color: colors.muted }]}>아무것도 누르지 않으면 그대로 둡니다. 마법사가 자동으로 지우거나 바꾸지 않습니다.</Text>
+              <HelpButton {...INCIDENT_CHOICE_HELP} style={styles.self} />
             </View>
           ) : (
             <Button label="배포 보기" accessibilityLabel={label('보기')} onPress={goDeploy} disabled={busy} />

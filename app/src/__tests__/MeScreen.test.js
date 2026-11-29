@@ -112,7 +112,11 @@ describe('내 정보 화면 - 짧은 메뉴', () => {
     await signedInStart()
     expect(await screen.findByText('김마법')).toBeTruthy()
     expect(screen.getByText('me@example.com')).toBeTruthy()
+    // MCP 안내는 화면에 없고 ? 팝업 안에 있다
+    expect(screen.queryByText(MCP_NOTE)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 개인 토큰 (MCP)' }))
     expect(screen.getByText(MCP_NOTE)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 개인 토큰 (MCP)' }))
     const json = JSON.stringify(screen.toJSON())
     expect(json).toContain('https://lh3.example.com/photo.png')
     // 사진은 장식 - 접근성 라벨이 없다
@@ -183,7 +187,7 @@ describe('내 정보 화면 - 서버 로그아웃 실패 안내 (목록 화면�
     mockCanDismiss.mockReturnValue(true)
     authApi.getConfig.mockResolvedValue(OFF)
     await render(<RootLayout />)
-    expect(await screen.findByText('이 기기에서 로그아웃했습니다')).toBeTruthy()
+    expect(await screen.findByText('이 기기 로그아웃 완료')).toBeTruthy()
     expect(screen.getByText(LOGOUT_FAILED)).toBeTruthy()
     await waitFor(() => expect(mockSetParams).toHaveBeenCalledWith({ logout: undefined }))
     // 메뉴·로그아웃 버튼은 없다

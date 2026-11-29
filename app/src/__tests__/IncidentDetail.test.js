@@ -150,7 +150,7 @@ describe('인시던트 상세 - 내용', () => {
   test('explain 이 비어 있고 요약도 없으면 기본 요약 글', async () => {
     await open({ ...base, summary: '', explain: {} })
     await pickTab('원인')
-    expect(screen.getByRole('header', { name: '문제가 감지되었습니다' })).toBeTruthy()
+    expect(screen.getByRole('header', { name: '문제 감지' })).toBeTruthy()
     expect(screen.getByText('아직 원인을 확인하지 못했습니다')).toBeTruthy()
   })
 
@@ -236,7 +236,11 @@ describe('인시던트 상세 - 한 화면 배치 (위 고정 · 가운데 상�
   test('needs_action 이면 버튼 3개가 있고 동작 뒤에는 배포 보기 한 개만 남는다', async () => {
     await open(needsAction)
     expect(screen.getAllByRole('button').filter((b) => /^배포 #3 /.test(b.props.accessibilityLabel))).toHaveLength(3)
-    expect(screen.getByText(/아무것도 누르지 않으면/)).toBeTruthy()
+    // 선택하지 않으면 어떻게 되는지는 화면에 없고 ? 팝업 안에 있다
+    expect(screen.queryByText(/아무것도 누르지 않으면/)).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 선택하지 않을 때' }))
+    expect(screen.getByText('아무것도 누르지 않으면 그대로 둡니다. 마법사가 자동으로 지우거나 바꾸지 않습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 선택하지 않을 때' }))
     await fireEvent.press(screen.getByRole('button', { name: '배포 #3 다시 배포' }))
     expect(await screen.findByText(/다시 배포를 시작했습니다/)).toBeTruthy()
     const labeled = screen.getAllByRole('button').filter((b) => /^배포 #3 /.test(b.props.accessibilityLabel))
@@ -775,7 +779,8 @@ describe('인시던트 상세 - 확인 필요일 때 사용자가 누르는 버�
     await open(needsAction)
     screen.getAllByRole('button').forEach((button) => {
       const style = typeof button.props.style === 'function' ? button.props.style({ pressed: false }) : button.props.style
-      expect(StyleSheet.flatten(style).minHeight).toBeGreaterThanOrEqual(44)
+      const flat = StyleSheet.flatten(style)
+      expect(Math.max(flat.minHeight ?? 0, flat.height ?? 0)).toBeGreaterThanOrEqual(44)
     })
   })
 })

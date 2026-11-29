@@ -10,8 +10,8 @@ import { Button, Notice } from '../ui'
 import AwsGuide from './AwsGuide'
 import AwsUpdateGuide from './AwsUpdateGuide'
 import ExistingPicker from './ExistingPicker'
-import FormModal from './FormModal'
-import HelpButton from './HelpButton'
+import FormModal from '../common/FormModal'
+import HelpButton from '../common/HelpButton'
 
 // 블록에 이어지지 않은 새 계정을 등록했을 때 알림에 덧붙이는 앱 전용 안내 (웹은 화살표로 넘겨 본다)
 const PICK_HINT = ' — 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요'

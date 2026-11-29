@@ -138,7 +138,7 @@ export default function DeleteAccountScreen() {
       <FitScreen testID="delete-account-screen">
         <Stack.Screen options={{ title: '계정 삭제' }} />
         <Card style={styles.stack}>
-          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>계정을 삭제했습니다</Text>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>계정 삭제 완료</Text>
           <Text style={[styles.body, wrapAnywhere, { color: colors.text }]}>{ended.message}</Text>
           {ended.leftovers.length > 0 && (
             <>

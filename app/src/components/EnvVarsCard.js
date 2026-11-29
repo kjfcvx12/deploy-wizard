@@ -4,7 +4,9 @@ import { Text } from './Text'
 import { envApi } from '../api'
 import { ENV_KINDS, isProgress } from '../constants'
 import { canContinue, groupEnvVars } from '../envGroups'
+import { ENV_HELP, envHelpLines } from '../helpTopics'
 import { radius, spacing, useColors } from '../theme'
+import HelpButton from './common/HelpButton'
 import EnvRow from './EnvRow'
 import { Button, Card, Notice } from './ui'
 
@@ -188,13 +190,13 @@ export default function EnvVarsCard({ deploy, onContinued, onRedeploy }) {
 
   return (
     <Card style={styles.card}>
-      <Text ref={headingRef} accessibilityRole="header" style={[styles.title, { color: colors.text }]}>환경변수</Text>
-
-      <Text style={[styles.body, { color: colors.muted }]}>
-        {rows.length === 0 && waiting
-          ? '입력할 환경변수를 찾지 못했습니다. [이어서 배포]를 눌러 계속하세요.'
-          : '코드에서 필요한 값을 찾았습니다. 값은 이 화면에서만 입력하고, 한 번 저장하면 다시 보여 드리지 않습니다.'}
-      </Text>
+      <View style={styles.titleRow}>
+        <Text ref={headingRef} accessibilityRole="header" style={[styles.title, { color: colors.text }]}>환경변수</Text>
+        <HelpButton topic={ENV_HELP.topic} title={ENV_HELP.title} lines={envHelpLines(rows.length === 0 && waiting)} />
+      </View>
+      {rows.length === 0 && waiting && (
+        <Text style={[styles.body, { color: colors.muted }]}>입력할 환경변수를 찾지 못했습니다. [이어서 배포]를 눌러 계속하세요.</Text>
+      )}
 
       <EnvGroup title="꼭 필요해 보이는 것" rows={groups.need} {...rowProps} />
       <EnvGroup title="종류를 모르는 것" rows={groups.unknown} {...rowProps} />
@@ -239,7 +241,6 @@ export default function EnvVarsCard({ deploy, onContinued, onRedeploy }) {
         <Button label="변수 직접 추가" onPress={() => { add() }} disabled={busy || newName === ''} style={styles.self} />
       </View>
 
-      <Text style={[styles.small, { color: colors.muted }]}>자동으로 찾지 못한 변수가 있을 수 있습니다. 배포 후 앱이 시작하지 못하면 알려 드립니다.</Text>
 
       {redeployHint && (
         <View style={[styles.warn, { backgroundColor: colors.warnBg }]}>
@@ -263,7 +264,8 @@ export default function EnvVarsCard({ deploy, onContinued, onRedeploy }) {
 
 const styles = StyleSheet.create({
   card: { gap: spacing.md },
-  title: { fontSize: 16, fontWeight: '700' },
+  titleRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
+  title: { flexShrink: 1, fontSize: 16, fontWeight: '700' },
   body: { fontSize: 14, lineHeight: 20 },
   small: { fontSize: 13, lineHeight: 19 },
   groupHead: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, minHeight: 44 },

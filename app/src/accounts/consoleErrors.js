@@ -1,6 +1,6 @@
 // AWS 콘솔(CloudFormation)이 영어로 보여 주는 오류와 한국어 설명 - 안내 창의 "영어 오류가 나오면" 도움말에 쓴다
 // 웹 features/accounts/ui/consoleErrors.js 와 목록이 똑같아야 한다 (tests/web/consoleErrors.test.js 가 두 파일을 비교한다)
-export const CONSOLE_ERRORS_TITLE = 'AWS 콘솔에 영어 오류가 나오면'
+export const CONSOLE_ERRORS_TITLE = 'AWS 콘솔 영어 오류'
 export const CONSOLE_ERRORS_NOTE = '아래 영어는 예시입니다. AWS 콘솔 버전에 따라 문구가 조금 다를 수 있으니 비슷한 말이면 같은 경우로 보세요.'
 
 // examples: 콘솔에 보이는 영어 문구 예시, meaning: 무슨 뜻인지, action: 해야 할 일

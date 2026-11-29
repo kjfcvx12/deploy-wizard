@@ -84,11 +84,23 @@ describe('배포 설정 - 처음 값', () => {
     expect(deployApi.getOne).toHaveBeenCalledTimes(1)
   })
 
-  test('설명 글: 자동 복구는 재시작과 이전 버전으로 되돌리기만 한다고 말한다', async () => {
+  test('설명 글은 화면에 없고 각 줄의 ? 팝업 안에 있다: 자동 복구는 재시작과 이전 버전으로 되돌리기만 한다고 말한다', async () => {
     await open()
-    expect(screen.getByText(/자동 복구는 재시작과 이전 버전으로 되돌리기만 합니다/)).toBeTruthy()
+    expect(screen.queryByText(/자동 복구는 재시작과 이전 버전으로 되돌리기만 합니다/)).toBeNull()
     expect(screen.getByText(REDEPLOY)).toBeTruthy()
     expect(screen.getByText(RECOVER)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: `도움말: ${RECOVER}` }))
+    expect(screen.getByText(/자동 복구는 재시작과 이전 버전으로 되돌리기만 합니다/)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: `도움말 닫기: ${RECOVER}` }))
+    await fireEvent.press(screen.getByRole('button', { name: `도움말: ${REDEPLOY}` }))
+    expect(screen.getByText(/새 커밋이 올라오면 마법사가 다시 배포합니다/)).toBeTruthy()
+  })
+
+  test('? 를 눌러도 설정이 바뀌거나 저장 요청이 나가지 않는다', async () => {
+    await open()
+    await fireEvent.press(screen.getByRole('button', { name: `도움말: ${RECOVER}` }))
+    expect(deployApi.patchSettings).not.toHaveBeenCalled()
+    expect(row(RECOVER).props.accessibilityState).toMatchObject({ checked: true })
   })
 
   test('각 줄은 하나의 접근성 요소: switch 역할, 이름에 설정 이름과 배포 번호, 44pt 이상', async () => {
@@ -256,13 +268,17 @@ describe('배포 설정 - 변경', () => {
 })
 
 describe('배포 설정 - 맨 아래 안내 자리', () => {
-  test('평소엔 기본 글이 보이고 맨 위에는 안내 띠가 없다', async () => {
+  test('평소엔 안내 띠가 없고, 저장 방식 글은 화면에 없이 머리 줄의 ? 팝업 안에 있다', async () => {
     await open()
-    expect(screen.getByText(NOTE_TEXT)).toBeTruthy()
+    expect(screen.queryByText(NOTE_TEXT)).toBeNull()
     expect(screen.queryByText('저장했습니다')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말: 설정 저장' }))
+    expect(screen.getByText(NOTE_TEXT)).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 설정 저장' }))
+    expect(screen.queryByText(NOTE_TEXT)).toBeNull()
   })
 
-  test('저장 성공 안내가 맨 아래 자리에서 기본 글을 대신하고 3초 뒤 기본 글로 돌아온다', async () => {
+  test('저장 성공 안내가 맨 아래 자리에 뜨고 3초 뒤 사라진다', async () => {
     await open()
     await fireEvent.press(row(RECOVER))
     await flush()
@@ -270,7 +286,7 @@ describe('배포 설정 - 맨 아래 안내 자리', () => {
     expect(screen.queryByText(NOTE_TEXT)).toBeNull()
     await act(async () => { jest.advanceTimersByTime(3100) })
     expect(screen.queryByText('저장했습니다')).toBeNull()
-    expect(screen.getByText(NOTE_TEXT)).toBeTruthy()
+    expect(screen.queryByText(NOTE_TEXT)).toBeNull()
   })
 
   test('저장 성공 안내는 화면을 움직이지 않는다 (맨 아래로도 맨 위로도 스크롤하지 않음)', async () => {

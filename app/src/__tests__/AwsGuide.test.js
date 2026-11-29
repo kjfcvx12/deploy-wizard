@@ -342,7 +342,7 @@ describe('스택 업데이트 안내', () => {
 
   test('버전과 다섯 단계가 웹과 같은 글로 보인다', async () => {
     await update()
-    expect(screen.getByText('스택 업데이트가 필요합니다 — 운영 AWS')).toBeTruthy()
+    expect(screen.getByText('스택 업데이트 — 운영 AWS')).toBeTruthy()
     expect(screen.getByText(/지금 연결된 역할은 예전 권한\(버전 0\)이라/)).toBeTruthy()
     expect(screen.getByText(/최신 템플릿\(버전 2\)으로 스택을 한 번 업데이트하면 됩니다/)).toBeTruthy()
     for (const t of [
@@ -646,10 +646,10 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
   const HELP = '운영 계정 기존 스택 업데이트 안내'
   const openHelp = () => fireEvent.press(screen.getByRole('button', { name: HELP }))
 
-  test('이미 스택이 있으면 (업데이트) 안내가 직접 하기 밖에 접힌 채로 있고 단계 수에 들어가지 않는다', async () => {
+  test('기존 스택 (업데이트) 안내가 직접 하기 밖에 접힌 채로 있고 단계 수에 들어가지 않는다', async () => {
     await guide({ setup: QSETUP })
     expect(screen.getByRole('button', { name: HELP }).props.accessibilityState).toMatchObject({ expanded: false })
-    expect(screen.getByText('▸ 이미 deploy-wizard 스택이 있으면 (업데이트)')).toBeTruthy()
+    expect(screen.getByText('▸ 기존 deploy-wizard 스택 (업데이트)')).toBeTruthy()
     expect(screen.queryByText(SECRET)).toBeNull()
     expect(screen.getAllByTestId('guide-step')).toHaveLength(3)
     await openHelp()
@@ -700,8 +700,8 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
     expect(screen.getAllByRole('button', { name: '운영 계정 업데이트용 ExternalId 복사' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '운영 계정 스택 목록 열기' })).toHaveLength(1)
     expect(screen.getAllByRole('button', { name: '운영 계정 템플릿 받기' })).toHaveLength(1)
-    expect(screen.getAllByText(/이미 deploy-wizard 스택이 있으면 \(업데이트\)/).length).toBeGreaterThan(0)
-    expect(screen.getByText(/이미 만든 deploy-wizard 스택이 있으면 위 "이미 deploy-wizard 스택이 있으면 \(업데이트\)" 안내를 따르세요/)).toBeTruthy()
+    expect(screen.getAllByText(/기존 deploy-wizard 스택 \(업데이트\)/).length).toBeGreaterThan(0)
+    expect(screen.getByText(/이미 만든 deploy-wizard 스택이 있으면 위 "기존 deploy-wizard 스택 \(업데이트\)" 안내를 따르세요/)).toBeTruthy()
   })
 
   test('펼친 업데이트 안내에서도 ExternalId 와 계정 번호는 접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {

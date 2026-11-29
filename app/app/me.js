@@ -2,15 +2,16 @@ import { useEffect, useRef, useState } from 'react'
 import { Image, Pressable, StyleSheet, View } from 'react-native'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { Text } from '../src/components/Text'
+import HelpButton from '../src/components/common/HelpButton'
 import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, logoutFailedFromParams, meViewState, safePictureUrl } from '../src/auth/logic'
 import { resetTo } from '../src/auth/resetTo'
+import { ME_HELP } from '../src/helpTopics'
 import { radius, spacing, useColors, wrapAnywhere } from '../src/theme'
 
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
-const MCP_NOTE_TEXT = 'MCP 개인 토큰은 웹의 내 정보에서 만듭니다.'
 // 이 화면의 경로 이름 - 로그아웃 실패 안내를 보이는 동안 경로 보호가 건드리지 않게 붙들어 둔다
 const SEGMENT = 'me'
 const PHOTO_SIZE = 48
@@ -99,7 +100,7 @@ export default function MeScreen() {
       <FitScreen testID="me-screen">
         <Stack.Screen options={{ title: '내 정보' }} />
         <Card style={styles.stack}>
-          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>이 기기에서 로그아웃했습니다</Text>
+          <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>이 기기 로그아웃 완료</Text>
           <Notice tone="warn">{LOGOUT_FAILED_TEXT}</Notice>
           <Button variant="primary" label={config?.auth_required ? '로그인 화면으로' : '처음으로'} onPress={leaveEnded} />
         </Card>
@@ -133,6 +134,7 @@ export default function MeScreen() {
           {!!user?.name && <Text style={[styles.name, wrapAnywhere, { color: colors.text }]}>{user.name}</Text>}
           {!!user?.email && <Text style={[styles.email, wrapAnywhere, { color: colors.muted }]}>{user.email}</Text>}
         </View>
+        <HelpButton {...ME_HELP} />
       </Card>
 
       <Card style={styles.menu}>
@@ -141,7 +143,6 @@ export default function MeScreen() {
         ))}
       </Card>
 
-      <Text style={[styles.note, { color: colors.muted }]}>{MCP_NOTE_TEXT}</Text>
     </FitScreen>
   )
 }
@@ -158,6 +159,5 @@ const styles = StyleSheet.create({
   menuLabel: { flex: 1, fontSize: 16, lineHeight: 22, fontWeight: '600' },
   menuArrow: { fontSize: 22, lineHeight: 26 },
   title: { fontSize: 18, lineHeight: 26, fontWeight: '700' },
-  note: { fontSize: 13, lineHeight: 19, paddingHorizontal: spacing.xs },
   muted: { fontSize: 14, lineHeight: 20 },
 })
