@@ -74,6 +74,8 @@ button.topbar-logout { padding: 4px 10px; font-size: 13px; }
 .page-tagline { margin: 0 0 12px; font-size: 13px; }
 .topbar-link { color: var(--text); font-size: 13px; text-decoration: none; font-weight: 600; }
 .topbar-link:hover { color: var(--accent); }
+/* 상단 바 항목 사이 세로 선 (알림 | 계정 | 이름 | 로그아웃) */
+.topbar-sep { display: inline-block; width: 1px; height: 16px; background: var(--border); flex: none; align-self: center; }
 .page { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
 
 .card {

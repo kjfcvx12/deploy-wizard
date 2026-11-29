@@ -7,6 +7,7 @@ import DeployDetailPage from '@features/deploys/ui/DeployDetailPage.jsx'
 import DeploySettingsPage from '@features/deploys/ui/DeploySettingsPage.jsx'
 import IncidentDetailPage from '@features/incidents/ui/IncidentDetailPage.jsx'
 import BellLink from '@features/notifications/ui/BellLink.jsx'
+import TopbarSep from './TopbarSep.jsx'
 import NotificationsPage from '@features/notifications/ui/NotificationsPage.jsx'
 import NotificationSettingsPage from '@features/notifications/ui/NotificationSettingsPage.jsx'
 import AccountsPage from '@features/accounts/ui/AccountsPage.jsx'
@@ -31,7 +32,8 @@ function Shell({ children }) {
         </Link>
         <nav className="row">
           {navVisible && <BellLink />}
-          {navVisible && <Link to="/accounts" className="topbar-link">계정 연결</Link>}
+          {navVisible && <TopbarSep />}
+          {navVisible && <Link to="/accounts" className="topbar-link">계정</Link>}
           <AuthNavLink />
         </nav>
       </header>

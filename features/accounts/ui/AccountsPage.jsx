@@ -410,7 +410,7 @@ export default function AccountsPage() {
       {notice && <div className="notice ok" style={{ marginBottom: 16 }}>{notice}</div>}
 
       <div className="row spread" style={{ marginBottom: 12 }}>
-        <h1 className="page-title">계정 연결</h1>
+        <h1 className="page-title">계정</h1>
         {connections?.length === 0 && <button className="primary" onClick={openAddDialog} disabled={busy}>＋ 블록 추가</button>}
       </div>
 

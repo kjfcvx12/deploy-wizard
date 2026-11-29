@@ -6,7 +6,7 @@ React 19 + Vite + react-router. 화면 코드는 각 기능의 `ui/`에 있고, 
 |------|------|------|
 | `/` | 새 배포 + 내 배포 목록 | `features/deploys/ui/DeployListPage.jsx` |
 | `/deploys/:d_id` | 배포 상세 | `features/deploys/ui/DeployDetailPage.jsx` |
-| `/accounts` | 계정 연결 (M6, AWS 절반만) | `features/accounts/ui/AccountsPage.jsx` |
+| `/accounts` | 계정 (M6, 이전 이름 "계정 연결". AWS 절반만) | `features/accounts/ui/AccountsPage.jsx` |
 | `/incidents/:i_id` | 인시던트 상세 (S-13, 계획 E) | `features/incidents/ui/IncidentDetailPage.jsx` |
 | `/deploys/:d_id/settings` | 배포 설정 (S-14, 계획 E) | `features/deploys/ui/DeploySettingsPage.jsx` |
 | `/notifications` | 알림 목록 (S-12, 계획 E) | `features/notifications/ui/NotificationsPage.jsx` |
@@ -16,7 +16,7 @@ React 19 + Vite + react-router. 화면 코드는 각 기능의 `ui/`에 있고, 
 | `/me/tokens` | 개인 토큰 (MCP) | `features/auth/ui/MeTokensPage.jsx` (`TokensCard.jsx`) |
 | `/me/delete` | 계정 삭제 + 삭제 결과 화면 | `features/auth/ui/MeDeletePage.jsx` (`DeleteAccountCard.jsx`) |
 
-운영 화면 네 개(아래 "4. 운영 화면")는 계획 E 에서 더했다. 상단 바에는 `알림`(안 읽은 수 알약) 링크가 `계정 연결` 앞에 붙는다 (`features/notifications/ui/BellLink.jsx`).
+운영 화면 네 개(아래 "4. 운영 화면")는 계획 E 에서 더했다. 상단 바에는 `알림`(안 읽은 수 알약) · `계정` · 이름 · `로그아웃` 이 세로 구분선(`.topbar-sep`, `shared/ui/TopbarSep.jsx`, 화면 읽기 프로그램에는 숨김)으로 나뉜다 (2026-11-29, 이전 이름 `계정 연결`). 앱은 화면 제목과 보조 줄 칩을 `계정`으로 바꿨다 (`features/notifications/ui/BellLink.jsx`).
 
 ## 1. 목록 (`/`)
 
