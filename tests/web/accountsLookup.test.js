@@ -51,6 +51,13 @@ test('notice: names the label and status, explains the ExternalId break, never c
   assert.doesNotMatch(existingAccountNotice({ ...EXISTING, status: 'weird' }), /\(/)
 })
 
+test('notice: suppressed when the found account is the one being connected right now', () => {
+  assert.equal(existingAccountNotice(EXISTING, 4), '')
+  assert.match(existingAccountNotice(EXISTING, 5), /이미 '운영 계정' 으로 연결/)
+  assert.match(existingAccountNotice(EXISTING, undefined), /이미 '운영 계정' 으로 연결/)
+  assert.match(existingAccountNotice(EXISTING, null), /이미 '운영 계정' 으로 연결/)
+})
+
 test('notice: nothing to show without an existing account', () => {
   for (const bad of [null, undefined, {}, { label: 5 }, 'x']) assert.equal(existingAccountNotice(bad), '')
 })

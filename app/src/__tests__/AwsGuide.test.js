@@ -739,6 +739,15 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
       expect(number().props.editable).not.toBe(false)
     })
 
+    test('찾은 계정이 지금 연결 중인 계정(setup.a_id)이면 안내하지 않는다', async () => {
+      accountApi.lookupAws.mockResolvedValue({ existing: { ...EXISTING, a_id: 7 } })
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+      expect(notice()).toBeNull()
+    })
+
     test('연결이 없으면 안내가 없다', async () => {
       await guide({ setup: QSETUP })
       await fireEvent.changeText(number(), '123456789012')

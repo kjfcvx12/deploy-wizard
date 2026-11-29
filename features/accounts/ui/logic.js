@@ -44,8 +44,10 @@ export function accountNumberHint(raw) {
 export const LOOKUP_DEBOUNCE_MS = 400
 
 // 이미 연결한 계정이 있을 때 보일 안내 글 - existing: 서버가 돌려준 { a_id, label, status }, 없으면 빈 글. 입력한 번호는 글에 넣지 않는다
-export function existingAccountNotice(existing) {
+// currentAId: 지금 이 안내가 다루는 계정(setup.a_id) - 조회 결과가 바로 그 계정이면 새로 만드는 것과 무관하니 안내하지 않는다
+export function existingAccountNotice(existing, currentAId) {
   if (!existing || typeof existing.label !== 'string') return ''
+  if (currentAId !== undefined && currentAId !== null && existing.a_id === currentAId) return ''
   const state = Object.hasOwn(AWS_STATUS_LABEL, existing.status) ? ` (${AWS_STATUS_LABEL[existing.status]})` : ''
   return `이 AWS 계정은 이미 '${existing.label}' 으로 연결되어 있습니다${state}. 새로 만들면 AWS 의 역할이 새 ExternalId 로 바뀌어 기존 연결이 끊어집니다. 기존 연결을 쓰려면 이 창을 닫고 계정 화면에서 [선택]하세요. 그래도 새로 연결하려면 계속하세요.`
 }

@@ -25,6 +25,13 @@ describe('existingAccountNotice', () => {
     expect(existingAccountNotice({ ...EXISTING, status: 'weird' })).not.toContain('(')
   })
 
+  test('찾은 계정이 지금 연결 중인 바로 그 계정이면 안내하지 않는다', () => {
+    expect(existingAccountNotice(EXISTING, 4)).toBe('')
+    expect(existingAccountNotice(EXISTING, 5)).toContain("'운영 계정' 으로 연결")
+    expect(existingAccountNotice(EXISTING, undefined)).toContain("'운영 계정' 으로 연결")
+    expect(existingAccountNotice(EXISTING, null)).toContain("'운영 계정' 으로 연결")
+  })
+
   test('없거나 모양이 틀리면 빈 글', () => {
     for (const bad of [null, undefined, {}, { label: 5 }, 'x']) expect(existingAccountNotice(bad)).toBe('')
   })

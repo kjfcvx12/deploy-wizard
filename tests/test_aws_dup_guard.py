@@ -121,6 +121,31 @@ async def test_lookup_bad_number_is_422_and_unauthenticated_is_401(aws, monkeypa
     assert (await lookup(aws, USER_ACCOUNT, {"Authorization": "Bearer nope"})).status_code == 401
 
 
+# 한 행이 해독되지 않아도(평문 잔재·손상된 암호문) 조회는 500 이 아니라 그 행만 건너뛴다 - 오류 문구·값은 응답에 없다
+@pytest.mark.asyncio
+async def test_lookup_skips_undecryptable_rows_without_500(aws, monkeypatch):
+    from sqlalchemy import text
+
+    u_id=await user_on(monkeypatch)
+    good=await row_insert(u_id, "정상 행", "verified", number=USER_ACCOUNT, role_number=USER_ACCOUNT)
+    plain=await row_insert(u_id, "평문 잔재", "verified", number=OTHER_ACCOUNT, role_number=OTHER_ACCOUNT)
+    broken=await row_insert(u_id, "손상 행", "verified", number=USER_ACCOUNT, role_number=USER_ACCOUNT)
+
+    async with AsyncSessionLocal() as db:
+        await db.execute(text("UPDATE aws_accounts SET aws_account_id=:v WHERE a_id=:a"), {"v": "secret-plain-value", "a": plain})
+        await db.execute(text("UPDATE aws_accounts SET role_arn=:v WHERE a_id=:a"), {"v": "gAAAAAnot-a-real-token", "a": broken})
+        await db.commit()
+
+    response=await lookup(aws, USER_ACCOUNT, auth_header(u_id))
+    assert response.status_code == 200, response.text
+    assert response.json()["existing"] == {"a_id": good, "label": "정상 행", "status": "verified"}
+    assert "secret-plain-value" not in response.text and "해독" not in response.text and "Secret" not in response.text
+
+    # 번호를 가진 행이 해독 불가뿐이면 그냥 없음
+    nothing=await lookup(aws, OTHER_ACCOUNT, auth_header(u_id))
+    assert nothing.status_code == 200 and nothing.json() == {"existing": None}
+
+
 # 번호는 로그로 나가지 않는다
 @pytest.mark.asyncio
 async def test_lookup_does_not_log_the_number(aws, monkeypatch, caplog):
@@ -290,6 +315,99 @@ async def test_connect_limit_login_off_counts_as_one_user(aws):
         assert (await connect(aws, a_id, number)).status_code == 200
 
     assert (await connect(aws, a_id, USER_ACCOUNT)).status_code == 429
+
+
+# --- 역할 ARN 등록(PATCH)도 같은 제한 ---
+
+
+async def patch_role(aws:Fake_Aws, a_id:int, number:str, headers:dict|None=None):
+    return await aws.client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": f"arn:aws:iam::{number}:role/{CFN_CROSS_ROLE_NAME}"}, headers=headers or {})
+
+
+# PATCH 로 서로 다른 번호 11번째는 429 - STS 를 부르지 않고, 문구에 번호·ExternalId 는 없다
+@pytest.mark.asyncio
+async def test_patch_role_arn_eleventh_distinct_number_is_429_without_sts_call(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, body=await account_create(aws, headers)
+    aws.assume_error=access_denied()
+    tried=numbers(11)
+
+    for number in tried[:10]:
+        assert (await patch_role(aws, a_id, number, headers)).status_code == 400
+
+    assert len(aws.assumed) == 10
+    response=await patch_role(aws, a_id, tried[10], headers)
+    assert response.status_code == 429
+    assert len(aws.assumed) == 10
+    assert "분 뒤" in response.json()["detail"]
+    assert tried[10] not in response.text and body["external_id"] not in response.text
+    assert int(response.headers["retry-after"]) > 0
+
+
+# 같은 번호를 PATCH 로 되풀이해도 한 번으로 센다
+@pytest.mark.asyncio
+async def test_patch_role_arn_same_number_repeated_is_fine(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, _=await account_create(aws, headers)
+    aws.assume_error=access_denied()
+
+    for _ in range(25):
+        assert (await patch_role(aws, a_id, USER_ACCOUNT, headers)).status_code == 400
+
+    for number in numbers(9):
+        assert (await patch_role(aws, a_id, number, headers)).status_code == 400
+
+    assert (await patch_role(aws, a_id, numbers(10)[9], headers)).status_code == 429
+    assert (await patch_role(aws, a_id, USER_ACCOUNT, headers)).status_code == 400
+
+
+# connect 와 PATCH 는 사용자별 같은 기록을 쓴다 - 한쪽으로 채우면 다른 쪽의 새 번호도 막히고, 이미 받아들인 번호는 어느 쪽이든 계속 된다
+@pytest.mark.asyncio
+async def test_patch_and_connect_share_one_counter(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, _=await account_create(aws, headers)
+    aws.assume_error=access_denied()
+    tried=numbers(12)
+
+    for number in tried[:5]:
+        assert (await connect(aws, a_id, number, headers)).status_code == 200
+
+    for number in tried[5:10]:
+        assert (await patch_role(aws, a_id, number, headers)).status_code == 400
+
+    assert (await connect(aws, a_id, tried[10], headers)).status_code == 429
+    assert (await patch_role(aws, a_id, tried[11], headers)).status_code == 429
+    assert (await connect(aws, a_id, tried[7], headers)).status_code == 200
+    assert (await patch_role(aws, a_id, tried[2], headers)).status_code == 400
+
+
+# 남의 a_id 는 제한 전에 404 - 기록도 쓰지 않는다. ARN 모양이 아니면(번호를 못 꺼냄) 제한을 거치지 않고 예전 그대로
+@pytest.mark.asyncio
+async def test_patch_role_arn_ownership_404_first_and_malformed_arn_skips_limiter(aws, monkeypatch):
+    async with AsyncSessionLocal() as db:
+        owner=await make_user(db, "owner@example.com")
+        other=await make_user(db, "other@example.com")
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    a_id, _=await account_create(aws, auth_header(owner))
+    mine, _=await account_create(aws, auth_header(other))
+    aws.assume_error=access_denied()
+    aws.assumed.clear()
+
+    for number in numbers(15):
+        assert (await patch_role(aws, a_id, number, auth_header(other))).status_code == 404
+
+    assert (await patch_role(aws, 99999, USER_ACCOUNT, auth_header(other))).status_code == 404
+    assert aws.assumed == [] and AWS_CONNECT_LIMITER.users == {}
+
+    for bad in ("not-an-arn", "arn:aws:iam::12345:role/x", "arn:aws:iam::123456789012:user/x", "arn:aws:iam::12345678901a:role/x", "arn:aws:iam::123456789012:role/"):
+        for _ in range(3):
+            response=await aws.client.patch(f"/api/accounts/aws/{mine}/role-arn", json={"role_arn": bad}, headers=auth_header(other))
+            assert response.status_code != 429, bad
+
+    assert AWS_CONNECT_LIMITER.users == {}
 
 
 # --- 제한기 단위: 메모리 상한 ---

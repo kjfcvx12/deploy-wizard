@@ -79,7 +79,7 @@ async def router_aws_account_get_by_id(a_id:int, db:AsyncSession=Depends(get_db)
 # PATCH 역할 ARN 등록 + 검증
 @router.patch('/aws/{a_id}/role-arn', response_model=Aws_Account_Read)
 async def router_aws_account_attach_role(a_id:int, payload:Aws_Account_Role_Attach, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
-    return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, payload.role_arn, user.u_id)
+    return await Aws_Account_Service.services_aws_account_role_register(db, a_id, payload.role_arn, user.u_id)
 
 
 # POST 계정 번호로 연결 확인 - 퀵 생성 뒤 번호로 역할 ARN 을 만들어 검증. 스택이 아직 없으면 200 으로 pending 그대로

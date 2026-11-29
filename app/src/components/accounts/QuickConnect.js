@@ -24,7 +24,7 @@ export default function QuickConnect({ setup, onConnected }) {
   const lookupRef = useRef(null)
   const connectedRef = useRef(onConnected)
   const label = setup.label
-  const existingText = existingAccountNotice(existing)
+  const existingText = existingAccountNotice(existing, setup.a_id)
   const waiting = state.phase === 'waiting'
   const valid = isValidAccountNumber(number)
   const hint = accountNumberHint(number)

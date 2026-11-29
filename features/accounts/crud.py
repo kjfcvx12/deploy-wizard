@@ -2,7 +2,7 @@ from datetime import datetime
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
-from sqlalchemy import update, delete
+from sqlalchemy import update, delete, type_coerce, Text
 
 from shared.ownership import owner_where
 
@@ -18,12 +18,16 @@ class Aws_Account_Crud:
         return result.scalars().all()
 
 
-    # 한 사용자의 AWS 계정 전부 (최신순) - owner_where 와 달리 u_id 가 None 이어도 거르지 않고 주인 없는 행만 (끔 모드의 행). 번호 조회가 남의 행을 읽지 않게 한다
+    # 한 사용자의 AWS 계정 번호 후보 (최신순) - owner_where 와 달리 u_id 가 None 이어도 거르지 않고 주인 없는 행만 (끔 모드의 행). 번호 조회가 남의 행을 읽지 않게 한다
+    # 암호 열(role_arn, aws_account_id)은 풀지 않은 원문(type_coerce)으로 읽는다 - 한 행이 해독되지 않아도 나머지 행을 읽을 수 있게, 풀기는 서비스가 행마다 한다
     @staticmethod
-    async def crud_aws_account_get_by_owner(db:AsyncSession, u_id:int|None) -> list[Aws_Account]:
+    async def crud_aws_account_get_lookup_rows(db:AsyncSession, u_id:int|None) -> list:
         owner=Aws_Account.u_id.is_(None) if u_id is None else Aws_Account.u_id == u_id
-        result=await db.execute(select(Aws_Account).where(owner).order_by(Aws_Account.a_id.desc()))
-        return result.scalars().all()
+        result=await db.execute(select(Aws_Account.a_id, Aws_Account.label, Aws_Account.status,
+                                       type_coerce(Aws_Account.role_arn, Text).label("role_arn_raw"),
+                                       type_coerce(Aws_Account.aws_account_id, Text).label("aws_account_id_raw"))
+                                .where(owner).order_by(Aws_Account.a_id.desc()))
+        return result.all()
 
 
     # AWS 계정 a_id 찾기 - u_id 를 주면 그 사용자 것일 때만

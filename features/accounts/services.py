@@ -489,15 +489,22 @@ class Aws_Account_Service:
                                 detail=f"AWS 계정 확인 실패 :{e}")
 
 
-    # 한 행이 가리키는 AWS 계정 번호들 - 확인된 번호(aws_account_id)와 저장된 역할 ARN 에서 꺼낸 번호. 둘 다 없으면(pending) 빈 집합
+    # 한 행이 가리키는 AWS 계정 번호들 - 풀지 않은 원문(암호문)의 확인된 번호(aws_account_id)와 저장된 역할 ARN 에서 꺼낸 번호. 둘 다 없으면(pending) 빈 집합
+    # 해독이 안 되는 값(키가 바뀜·손상·암호화 전 평문)이 하나라도 있으면 None - 그 행은 건너뛴다. 오류 문구는 어디에도 싣지 않는다
     @staticmethod
-    def services_aws_account_known_numbers(account) -> set[str]:
+    def services_aws_account_known_numbers(aws_account_id_raw:str|None, role_arn_raw:str|None) -> set[str]|None:
+        try:
+            aws_account_id=decrypt_secret(aws_account_id_raw) if aws_account_id_raw else None
+            role_arn=decrypt_secret(role_arn_raw) if role_arn_raw else None
+        except Exception:
+            return None
+
         numbers=set()
 
-        if account.aws_account_id and ACCOUNT_ID_PATTERN.fullmatch(account.aws_account_id):
-            numbers.add(account.aws_account_id)
+        if aws_account_id and ACCOUNT_ID_PATTERN.fullmatch(aws_account_id):
+            numbers.add(aws_account_id)
 
-        matched=ROLE_ARN_ACCOUNT_PATTERN.fullmatch(account.role_arn or "")
+        matched=ROLE_ARN_ACCOUNT_PATTERN.fullmatch(role_arn or "")
 
         if matched:
             numbers.add(matched.group(1))
@@ -510,8 +517,8 @@ class Aws_Account_Service:
     @staticmethod
     async def services_aws_account_lookup(db:AsyncSession, aws_account_id:str, u_id:int|None=None) -> Aws_Account_Lookup_Read:
         try:
-            accounts=await Aws_Account_Crud.crud_aws_account_get_by_owner(db, u_id)
-            found=[a for a in accounts if aws_account_id in Aws_Account_Service.services_aws_account_known_numbers(a)]
+            accounts=await Aws_Account_Crud.crud_aws_account_get_lookup_rows(db, u_id)
+            found=[a for a in accounts if aws_account_id in (Aws_Account_Service.services_aws_account_known_numbers(a.aws_account_id_raw, a.role_arn_raw) or ())]
 
             if not found:
                 return Aws_Account_Lookup_Read(existing=None)
@@ -528,6 +535,29 @@ class Aws_Account_Service:
                                 detail=f"AWS 계정 조회 실패 :{e}")
 
 
+    # 시도 제한 검사 - 소유 404 다음, AWS 를 부르기 전에. 서로 다른 번호 10개/시간을 넘기면 429 (connect 와 역할 ARN 등록이 같은 사용자별 기록을 쓴다)
+    @staticmethod
+    async def services_aws_account_connect_limit(db:AsyncSession, a_id:int, aws_account_id:str, u_id:int|None=None) -> None:
+        await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
+        retry_after=AWS_CONNECT_LIMITER.limiter_attempt_allow(u_id, aws_account_id)
+
+        if retry_after:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                                detail=MESSAGE_CONNECT_LIMIT.format(minutes=max(1, -(-retry_after // 60))),
+                                headers={"Retry-After": str(retry_after)})
+
+
+    # 역할 ARN 등록 (PATCH) - ARN 에서 계정 번호를 꺼낼 수 있으면 connect 와 같은 시도 제한을 먼저 건다 (소유 404 → 429 → AWS). 꺼낼 수 없는 모양이면 제한 없이 예전 그대로
+    @staticmethod
+    async def services_aws_account_role_register(db:AsyncSession, a_id:int, role_arn:str, u_id:int|None=None):
+        matched=ROLE_ARN_ACCOUNT_PATTERN.fullmatch(role_arn)
+
+        if matched:
+            await Aws_Account_Service.services_aws_account_connect_limit(db, a_id, matched.group(1), u_id)
+
+        return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id)
+
+
     # 계정 번호로 연결 - 번호로 위임 역할 ARN 을 만들어 역할 ARN 등록과 같은 검증(소유 404, 관문, 503)을 한다. 스택이 아직 없을 때의 AccessDenied 는 기록 없이 pending 그대로 (화면이 5초마다 다시 부른다)
     # 소유 404 다음, AWS 를 부르기 전에 시도 제한을 본다 - 사용자마다 서로 다른 번호 10개/시간 (같은 번호 반복은 세지 않는다). 넘으면 429
     @staticmethod
@@ -536,13 +566,7 @@ class Aws_Account_Service:
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail='AWS 계정 번호는 12자리 숫자입니다')
 
-        await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
-        retry_after=AWS_CONNECT_LIMITER.limiter_attempt_allow(u_id, aws_account_id)
-
-        if retry_after:
-            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS,
-                                detail=MESSAGE_CONNECT_LIMIT.format(minutes=max(1, -(-retry_after // 60))),
-                                headers={"Retry-After": str(retry_after)})
+        await Aws_Account_Service.services_aws_account_connect_limit(db, a_id, aws_account_id, u_id)
 
         role_arn=f"arn:aws:iam::{aws_account_id}:role/{CFN_CROSS_ROLE_NAME}"
         return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id, probe=True)

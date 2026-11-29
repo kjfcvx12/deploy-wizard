@@ -121,7 +121,7 @@ function QuickConnect({ setup, active, onConnected }) {
   const lookupRef = useRef(null)
   const connectedRef = useRef(onConnected)
   const url = safeHttpsUrl(setup.quick_create_url)
-  const existingText = existingAccountNotice(existing)
+  const existingText = existingAccountNotice(existing, setup.a_id)
   const waiting = state.phase === 'waiting'
   const hint = accountNumberHint(number)
 
