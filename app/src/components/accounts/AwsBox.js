@@ -10,6 +10,7 @@ import { Button, Notice } from '../ui'
 import AwsGuide from './AwsGuide'
 import AwsUpdateGuide from './AwsUpdateGuide'
 import ExistingPicker from './ExistingPicker'
+import FormModal from './FormModal'
 
 // 블록에 이어지지 않은 새 계정을 등록했을 때 알림에 덧붙이는 앱 전용 안내 (웹은 화살표로 넘겨 본다)
 const PICK_HINT = ' — 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요'
@@ -20,11 +21,12 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
   const colors = useColors()
   const account = block.aws
   const state = account ? templateStatus?.[account.a_id] : null
-  // 안내(ExternalId 가 든 setup 은 여기 상태에만 있고 안내를 닫으면 비운다), 안내 안의 오류, 새 계정 이름 폼, 업데이트 안내, 고르기 창
+  // 안내(ExternalId 가 든 setup 은 여기 상태에만 있고 안내를 닫으면 비운다), 안내 안의 오류, 새 계정 이름 팝업(과 그 안의 오류), 업데이트 안내, 고르기 창
   const [guide, setGuide] = useState(null)
   const [guideError, setGuideError] = useState('')
   const [naming, setNaming] = useState(false)
   const [newLabel, setNewLabel] = useState('')
+  const [nameError, setNameError] = useState('')
   const [update, setUpdate] = useState(null)
   const [updateError, setUpdateError] = useState('')
   const [picking, setPicking] = useState(false)
@@ -46,18 +48,37 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
     await reload()
   })
 
-  // 계정 추가 - 블록에 계정이 없으면 블록 이름으로 바로 시작하고, 있으면 새 계정의 이름부터 묻는다
+  // 계정 추가 - 블록에 계정이 없으면 블록 이름으로 바로 시작하고, 있으면 새 계정의 이름을 묻는 팝업을 연다
   const add = () => {
     if (!account) connect(() => accountApi.createConnectionAws(block.c_id), true)
-    else { setNewLabel(''); setNaming(true) }
+    else { setNewLabel(''); setNameError(''); setNaming(true) }
   }
 
-  // 이름 폼의 다음 - 공백을 지운 이름으로 새 계정을 만든다 (블록에는 잇지 않는다)
+  // 이름 팝업 닫기 - 지난 실패 메시지도 비운다
+  const closeNaming = () => {
+    setNameError('')
+    setNaming(false)
+  }
+
+  // 이름 팝업의 다음 - 공백을 지운 이름으로 새 계정을 만든다 (블록에는 잇지 않는다). 만들어지면 팝업을 닫고 안내를 열고, 실패하면 팝업 안에 메시지를 보인다
   const submitName = () => {
     const name = newLabel.trim()
     if (busy || !name) return
-    setNaming(false)
-    connect(() => accountApi.createAws(name), false)
+    setNameError('')
+    run(async () => {
+      let created
+      try {
+        created = await accountApi.createAws(name)
+      } catch (e) {
+        if (alive.current) setNameError(e.message)
+        return
+      }
+      if (!alive.current) return
+      setNaming(false)
+      setGuideError('')
+      setGuide({ setup: created, resume: false, linked: false })
+      await reload()
+    })
   }
 
   // 대기 중인 연결 이어서 하기 - ExternalId 없이 RoleArn 만 받는다
@@ -228,13 +249,13 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
       )}
 
       {naming && (
-        <View style={styles.form}>
-          <Text accessibilityRole="header" style={[styles.label, { color: colors.text }]}>AWS 계정 추가</Text>
+        <FormModal title="AWS 계정 추가" closeLabel={`${L} AWS 계정 추가 닫기`} onClose={closeNaming} closeDisabled={busy}>
           <Text style={[styles.meta, { color: colors.muted }]}>
             새로 연결할 AWS 계정을 구분할 이름을 정하세요. [다음]을 누르면 안내 창이 뜹니다. 연결을 마친 뒤 [이미 연결한 계정에서 고르기]로 이 블록에 이을 수 있습니다.
           </Text>
+          {!!nameError && <Notice>{nameError}</Notice>}
           <TextInput
-            style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
+            style={[styles.input, { color: colors.text, backgroundColor: colors.bg, borderColor: colors.border }]}
             placeholder="예: 운영 계정"
             placeholderTextColor={colors.muted}
             value={newLabel}
@@ -245,10 +266,10 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
             accessibilityLabel={`${L} 새 AWS 계정 이름`}
           />
           <View style={styles.row}>
-            <Button label="취소" accessibilityLabel={`${L} AWS 계정 추가 취소`} onPress={() => setNaming(false)} disabled={busy} style={styles.grow} />
+            <Button label="취소" accessibilityLabel={`${L} AWS 계정 추가 취소`} onPress={closeNaming} disabled={busy} style={styles.grow} />
             <Button label="다음" accessibilityLabel={`${L} AWS 계정 추가 다음`} variant="primary" onPress={submitName} disabled={busy || !newLabel.trim()} style={styles.grow} />
           </View>
-        </View>
+        </FormModal>
       )}
 
       <View style={styles.actions}>
@@ -302,7 +323,6 @@ const styles = StyleSheet.create({
   meta: { fontSize: 13, lineHeight: 18 },
   arn: { fontSize: 12, lineHeight: 17 },
   strong: { fontWeight: '700' },
-  form: { gap: spacing.sm },
   input: { minHeight: 48, paddingHorizontal: spacing.md, borderWidth: 1, borderRadius: radius.md, fontSize: 15 },
   row: { flexDirection: 'row', gap: spacing.sm },
   grow: { flex: 1 },

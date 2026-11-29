@@ -26,6 +26,7 @@ export default function AccountsScreen() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [adding, setAdding] = useState(false)
+  const [addError, setAddError] = useState('')
   const [pickedId, setPickedId] = useState(null)
   const [pulling, setPulling] = useState(false)
   const pullingRef = useRef(false)
@@ -132,10 +133,27 @@ export default function AccountsScreen() {
     }
   }
 
-  // 블록 추가 - 만든 뒤 폼을 닫고 목록을 다시 받아, 새 카드가 보이는 곳으로 스크롤한다
+  // 추가 팝업 열기·닫기 - 열 때와 닫을 때 지난 실패 메시지를 비운다
+  const openAdd = () => {
+    setAddError('')
+    setAdding(true)
+  }
+  const closeAdd = () => {
+    setAddError('')
+    setAdding(false)
+  }
+
+  // 블록 추가 - 만든 뒤 팝업을 닫고 목록을 다시 받아, 새 카드가 보이는 곳으로 스크롤한다. 실패하면 팝업 안에 메시지를 보이고 팝업과 입력을 그대로 둔다
   const addBlock = (label) => run(async () => {
-    const created = await accountApi.createConnection(label)
+    let created
+    try {
+      created = await accountApi.createConnection(label)
+    } catch (e) {
+      if (alive.current) setAddError(e.message)
+      return
+    }
     if (!alive.current) return
+    setAddError('')
     setAdding(false)
     scrollTarget.current = created.c_id
     await reload()
@@ -170,7 +188,7 @@ export default function AccountsScreen() {
     scrollRef.current?.scrollTo?.({ y: e.nativeEvent.layout.y, animated: true })
   }
 
-  // 오류·알림이 새로 뜨면 맨 위로 올려 보인다 - 아래쪽 블록의 동작 결과가 화면 밖에 남지 않게 (안내 Modal 안의 오류는 화면 상태가 아니라 해당 없음)
+  // 오류·알림이 새로 뜨면 맨 위로 올려 보인다 - 아래쪽 블록의 동작 결과가 화면 밖에 남지 않게 (안내·추가 Modal 안의 오류는 화면 상태가 아니라 해당 없음)
   useEffect(() => {
     if (error || notice) scrollRef.current?.scrollTo?.({ y: 0, animated: true })
   }, [error, notice])
@@ -194,9 +212,8 @@ export default function AccountsScreen() {
           {connections.length === 0 ? ' 아직 블록이 없습니다 — 아래 [＋ 블록 추가]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다.' : ''}
         </Text>
         {!!loadError && <Notice>{`목록을 새로 받지 못했습니다. ${loadError}`}</Notice>}
-        {adding
-          ? <AddBlockForm busy={busy} onSubmit={addBlock} onCancel={() => setAdding(false)} />
-          : <Button label="＋ 블록 추가" variant={connections.length === 0 ? 'primary' : 'default'} disabled={busy} onPress={() => setAdding(true)} />}
+        <Button label="＋ 블록 추가" variant={connections.length === 0 ? 'primary' : 'default'} disabled={busy} onPress={openAdd} />
+        {adding && <AddBlockForm busy={busy} error={addError} onSubmit={addBlock} onCancel={closeAdd} />}
         {connections.map((block) => (
           <View key={block.c_id} testID={`block-row-${block.c_id}`} onLayout={(e) => onCardLayout(block.c_id, e)}>
             <BlockCard

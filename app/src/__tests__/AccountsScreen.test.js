@@ -1,7 +1,7 @@
 import { StrictMode } from 'react'
 import { AppState, Linking, Platform, ScrollView, StyleSheet } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
-import { render, screen, fireEvent, act, waitFor } from '@testing-library/react-native'
+import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { accountApi } from '../api'
 import { confirmAction } from '../confirm'
 import { DELETE_TEXT } from '../accounts/constants'
@@ -285,8 +285,24 @@ describe('계정 연결 화면 - 블록 추가', () => {
     await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '운영 계정')
     await fireEvent.press(screen.getByText('추가'))
     expect(await screen.findByText('이미 같은 이름의 블록이 있습니다')).toBeTruthy()
+    expect(screen.getAllByText('이미 같은 이름의 블록이 있습니다')).toHaveLength(1)
+    expect(within(screen.getByTestId('form-modal')).getByText('이미 같은 이름의 블록이 있습니다')).toBeTruthy()
     expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('운영 계정')
     expect(screen.getByRole('button', { name: '추가' })).toBeEnabled()
+  })
+
+  test('실패 메시지는 닫았다 다시 열면 사라진다', async () => {
+    accountApi.createConnection.mockRejectedValue(new Error('이미 같은 이름의 블록이 있습니다'))
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    await openForm()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '운영 계정')
+    await fireEvent.press(screen.getByText('추가'))
+    await screen.findByText('이미 같은 이름의 블록이 있습니다')
+    await fireEvent.press(screen.getByText('취소'))
+    await openForm()
+    expect(screen.queryByText('이미 같은 이름의 블록이 있습니다')).toBeNull()
+    expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
   })
 
   test('취소하면 폼이 닫히고 아무것도 보내지 않는다', async () => {
@@ -295,7 +311,68 @@ describe('계정 연결 화면 - 블록 추가', () => {
     await openForm()
     await fireEvent.press(screen.getByText('취소'))
     expect(screen.queryByPlaceholderText('예: 운영 계정')).toBeNull()
+    expect(screen.queryByTestId('form-modal')).toBeNull()
     expect(accountApi.createConnection).not.toHaveBeenCalled()
+  })
+
+  test('［＋ 블록 추가］는 화면 안이 아니라 팝업(Modal)을 연다 - 열기 전에는 없고, 이름 칸은 자동으로 포커스된다', async () => {
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(screen.queryByPlaceholderText('예: 운영 계정')).toBeNull()
+    await openForm()
+    const modal = screen.getByTestId('form-modal')
+    expect(within(modal).getByText('연결 블록 추가')).toBeTruthy()
+    expect(within(modal).getByLabelText('블록 이름').props.autoFocus).toBe(true)
+    expect(within(modal).getByText('추가')).toBeTruthy()
+    expect(within(modal).getByText('취소')).toBeTruthy()
+    expect(screen.getByText('＋ 블록 추가')).toBeTruthy()
+  })
+
+  test('닫기(오른쪽 위)와 뒤로 가기(onRequestClose)도 아무것도 보내지 않고 닫는다', async () => {
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    await openForm()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '쓰다 만 이름')
+    await fireEvent.press(screen.getByRole('button', { name: '블록 추가 닫기' }))
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    await openForm()
+    expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.queryByTestId('form-modal')).toBeNull()
+    expect(accountApi.createConnection).not.toHaveBeenCalled()
+  })
+
+  test('키보드의 완료 키도 같은 규칙으로 한 번만 보낸다', async () => {
+    accountApi.createConnection.mockResolvedValue(block(3, '새 블록'))
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    await openForm()
+    await fireEvent(screen.getByPlaceholderText('예: 운영 계정'), 'submitEditing')
+    expect(accountApi.createConnection).not.toHaveBeenCalled()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), ' 새 블록 ')
+    await fireEvent(screen.getByPlaceholderText('예: 운영 계정'), 'submitEditing')
+    expect(accountApi.createConnection).toHaveBeenCalledTimes(1)
+    expect(accountApi.createConnection).toHaveBeenCalledWith('새 블록')
+  })
+
+  test('요청이 가는 동안은 추가·취소·닫기·뒤로 가기가 모두 막힌다', async () => {
+    let finish
+    accountApi.createConnection.mockReturnValue(new Promise((resolve) => { finish = resolve }))
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    await openForm()
+    await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '새 블록')
+    await fireEvent.press(screen.getByText('추가'))
+    expect(screen.getByRole('button', { name: '추가' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '취소' })).toBeDisabled()
+    expect(screen.getByRole('button', { name: '블록 추가 닫기' })).toBeDisabled()
+    await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
+    expect(screen.getByTestId('form-modal')).toBeTruthy()
+    await fireEvent.press(screen.getByText('추가'))
+    expect(accountApi.createConnection).toHaveBeenCalledTimes(1)
+    await act(async () => { finish(block(3, '새 블록')) })
+    await waitFor(() => expect(screen.queryByTestId('form-modal')).toBeNull())
   })
 
   test('작업 중에 추가를 두 번 눌러도 요청은 한 번이다', async () => {
@@ -771,6 +848,44 @@ describe('계정 연결 화면 - 키보드와 안전 영역', () => {
     const scroll = screen.getByTestId('accounts-scroll')
     expect(scroll.props.keyboardShouldPersistTaps).toBe('handled')
     expect(scroll.props.keyboardDismissMode).toBe('on-drag')
+  })
+
+  const METRICS = { frame: { x: 0, y: 0, width: 390, height: 844 }, insets: { top: 24, left: 0, right: 0, bottom: 34 } }
+  const lastKav = () => mockKavProps[mockKavProps.length - 1]
+
+  // 추가 팝업을 열고 그 KeyboardAvoidingView 속성을 돌려준다
+  const openAddModal = async (ui) => {
+    await render(ui)
+    await fireEvent.press(await screen.findByText('＋ 블록 추가'))
+    return lastKav()
+  }
+  const inProvider = (ui) => <SafeAreaProvider initialMetrics={METRICS}>{ui}</SafeAreaProvider>
+
+  test('추가 팝업: 안드로이드는 KeyboardAvoidingView(height) 로 감싼다 (기기에서는 확인하지 못했다)', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android')
+    const kav = await openAddModal(<AccountsScreen />)
+    expect(kav.behavior).toBe('height')
+    expect(screen.getByTestId('form-scroll').props.keyboardShouldPersistTaps).toBe('handled')
+  })
+
+  test('추가 팝업: iOS 는 padding, 웹은 없음', async () => {
+    jest.replaceProperty(Platform, 'OS', 'ios')
+    expect((await openAddModal(<AccountsScreen />)).behavior).toBe('padding')
+  })
+
+  test('추가 팝업: 안드로이드는 위·아래 여백(16)에 안전 영역을 더한다', async () => {
+    jest.replaceProperty(Platform, 'OS', 'android')
+    const kav = await openAddModal(inProvider(<AccountsScreen />))
+    expect(StyleSheet.flatten(kav.style).paddingTop).toBe(16 + 24)
+    expect(StyleSheet.flatten(kav.style).paddingBottom).toBe(16 + 34)
+  })
+
+  test('추가 팝업: 웹은 안전 영역을 더하지 않는다', async () => {
+    jest.replaceProperty(Platform, 'OS', 'web')
+    const kav = await openAddModal(inProvider(<AccountsScreen />))
+    expect(kav.behavior).toBeUndefined()
+    expect(StyleSheet.flatten(kav.style).paddingTop).toBe(16)
+    expect(StyleSheet.flatten(kav.style).paddingBottom).toBe(16)
   })
 
   test('스크롤 아래 여백에 하단 안전 영역을 더한다', async () => {
