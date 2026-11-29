@@ -50,6 +50,14 @@ export function safeHttpsUrl(value) {
   }
 }
 
+// 설치 시작 주소(서버가 준 값)로 이동해도 되는가 - 우리 서버의 /api/accounts/github/start?t=... 상대 주소(D7: 이 브라우저가 서버에서 nonce 쿠키를 받아야 한다)이거나 https. 아니면 null
+export const GITHUB_START_PATH = '/api/accounts/github/start'
+export function githubInstallTarget(value) {
+  if (typeof value !== 'string' || value === '') return null
+  if (value.startsWith(GITHUB_START_PATH + '?t=') && !/[\s\\]/.test(value)) return value
+  return safeHttpsUrl(value)
+}
+
 // 연결 확인 한 번의 결과로 다음 행동을 정한다 - account: 서버가 돌려준 행, error: 던져진 오류(status 가 있다), elapsedMs: 시작한 뒤 흐른 시간
 // action: done(연결됨) | continue(5초 뒤 다시) | stop(고쳐야 할 오류) | timeout(제한 시간 지남)
 export function decideConnectPoll({ account = null, error = null, elapsedMs = 0 } = {}) {

@@ -37,7 +37,7 @@
 |---|---|
 | `AUTH_ENABLED` | `true` |
 | `AUTH_COOKIE_SECURE` | **`true`** (기본 `false`. HTTPS 에서만 쿠키가 가도록. `features/auth/router.py`) |
-| `AUTH_ALLOWED_EMAILS` | 허용할 이메일. D7 구현 전에는 소유자 한 명만 |
+| `AUTH_ALLOWED_EMAILS` | 허용할 이메일. 다른 사용자를 넣기 전에 P4(실제 GitHub 확인)를 끝낸다 (D7 은 구현했으나 실제 GitHub 로 확인 안 됨) |
 | `AWS_PROFILE` | **비운다** (인스턴스 프로파일 사용) |
 | `AWS_REGION`, `ECS_EXECUTION_ROLE_ARN`, `ECS_INFRASTRUCTURE_ROLE_ARN` | 서버 계정의 값 (소유자 개발 배포를 쓸 때만 의미가 있다) |
 | `CORS_ORIGINS` | 화면을 같은 주소로 서빙하면 비워도 된다 |
@@ -60,7 +60,7 @@
 
 ## 열기 전 필수 (체크리스트)
 
-- [ ] **D7(쿠키 nonce) 구현.** 끝나기 전에는 허용 목록에 다른 사용자를 넣지 않는다
+- [x] **D7(쿠키 nonce) 구현.** 완료(브랜치 `feat/github-d7-nonce`) - 단 **실제 GitHub 로 확인 안 됨 (P4)**. 설치를 시작하는 화면의 호스트와 GitHub App 의 Setup URL·Callback URL 호스트를 같게 맞춘다 (쿠키가 호스트에 묶인다)
 - [ ] `AUTH_COOKIE_SECURE=true` 와 HTTPS 확인 (HTTP 로 들어오면 로그인 쿠키가 가지 않는다)
 - [ ] `AWS_PROFILE` 비움 + 인스턴스 프로파일 연결 + `python scripts/check_aws.py` 로 자격 확인
 - [ ] 사용자 등록 흐름 실제 확인 (실제 AWS 미검증): AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
@@ -72,6 +72,7 @@
 - [ ] FCM V1 키를 EAS 에 등록, 앱 production 빌드
 
 ## 알아 둘 것
+- GitHub 연결의 nonce 쿠키(`dw_gh_nonce`)는 `__Host-` 접두어를 못 쓰는 경로(`/api/accounts/github`)라, **같은 도메인 아래에 믿을 수 없는 하위 도메인을 두지 않고** `AUTH_COOKIE_SECURE=true`(HTTPS)로 운영한다. 그렇지 않으면 하위 도메인에서 쿠키를 심어 넣는 공격이 가능하다.
 
 - 서버 AWS 자격이 끊기면 등록·assume 이 **사용자 전체에게** 실패한다. 그래서 `AWS 계정 등록`은 이때 503 과 사용자용 문장("서버의 AWS 연결이 잠시 끊겨…")을 돌려준다 (`MESSAGE_SERVER_AWS_UNAVAILABLE`). 운영자는 서버 로그와 `check_aws.py` 로 본다.
 - 개발 PC 의 `aws login` 은 최대 12시간이다 (`docs/aws-notes.md`). 운영에서는 쓰지 않는다.

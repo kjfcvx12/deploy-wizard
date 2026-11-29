@@ -1,8 +1,8 @@
 import logging
 
-# GitHub 설치 콜백 두 주소 - 돌아온 요청의 쿼리에 code·state(서명 토큰)가 실려 있어 접근 로그에는 남기지 않는다 (보안 관문 계획 Task 3 리뷰 m1)
+# GitHub 설치 시작·콜백 세 주소 - 시작 요청의 쿼리에는 티켓(t), 돌아온 요청의 쿼리에는 code·state(서명 토큰)가 실려 있어 접근 로그에는 남기지 않는다 (보안 관문 계획 Task 3 리뷰 m1, D7)
 # shared 는 features 를 불러오지 않으므로 주소를 여기에 적는다 (features/accounts/router.py 와 같은 값)
-QUIET_QUERY_PATHS=("/api/accounts/github/callback", "/api/accounts/github/oauth-callback")
+QUIET_QUERY_PATHS=("/api/accounts/github/start", "/api/accounts/github/callback", "/api/accounts/github/oauth-callback")
 
 
 # uvicorn 접근 로그 필터 - 위 주소의 쿼리만 지우고 줄은 그대로 남긴다 (args = 클라이언트, 메서드, 경로, HTTP 버전, 상태)

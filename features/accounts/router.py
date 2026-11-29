@@ -1,23 +1,49 @@
 from pathlib import Path
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Request, Response, status
 from fastapi.responses import FileResponse, RedirectResponse
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.database import get_db
+from shared.settings import settings
 
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Role_Attach, Aws_Account_Connect, Aws_Account_Read,
                                       Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
-from features.accounts.services import Aws_Account_Service, Github_Service, Connection_Service
+from features.accounts.services import (Aws_Account_Service, Github_Service, Connection_Service,
+                                        GH_NONCE_COOKIE, GH_NONCE_COOKIE_PATH, GH_NONCE_COOKIE_SECONDS, GH_CALLBACK_ERROR)
 
 
 router=APIRouter(prefix='/api/accounts', tags=['Accounts'])
 
 TEMPLATE_PATH=Path(__file__).parent / "cloudformation" / "deploy_wizard_role.yaml"
+
+# 설치 시작·콜백 응답 머리 - 주소의 티켓·state·code 가 캐시에 남거나 다음 페이지의 Referer 로 새지 않게 한다
+GITHUB_FLOW_HEADERS={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"}
+
+
+# nonce 쿠키 굽기 - 자바스크립트가 읽지 못하고(httponly) 콜백 경로에만 실린다. SameSite=Lax: GitHub 가 돌려보내는 교차 사이트 최상위 GET 에도 실려야 한다
+def router_github_nonce_cookie_set(response:Response, nonce:str) -> None:
+    response.set_cookie(GH_NONCE_COOKIE, nonce, max_age=GH_NONCE_COOKIE_SECONDS, path=GH_NONCE_COOKIE_PATH,
+                        secure=settings.auth_cookie_secure, httponly=True, samesite="lax")
+
+
+# nonce 쿠키 지우기 - 굽을 때와 같은 경로·속성으로
+def router_github_nonce_cookie_clear(response:Response) -> None:
+    response.delete_cookie(GH_NONCE_COOKIE, path=GH_NONCE_COOKIE_PATH, secure=settings.auth_cookie_secure, httponly=True, samesite="lax")
+
+
+# 콜백 응답 만들기 - 흐름이 GitHub authorize 로 이어지는 중간 레그가 아니면(저장했든 거절했든 끝난 것) nonce 쿠키를 지운다
+def router_github_flow_redirect(location:str) -> RedirectResponse:
+    response=RedirectResponse(url=location, headers=GITHUB_FLOW_HEADERS)
+
+    if not Github_Service.services_github_flow_continues(location):
+        router_github_nonce_cookie_clear(response)
+
+    return response
 
 
 # POST AWS 계정 등록 시작 - external_id 발급
@@ -86,23 +112,39 @@ async def router_aws_account_server_allowed(db:AsyncSession=Depends(get_db), use
     return {"allowed": await Aws_Account_Service.services_aws_account_server_allowed(db, user.u_id)}
 
 
-# GET GitHub App 설치 화면 주소 - state 에 서명한 (사용자, 블록)이 실린다. c_id 를 주면 설치가 끝난 뒤 그 블록에 이어진다 (남의 블록 404)
+# GET GitHub App 설치 시작 주소 - 우리 서버의 /start 상대 주소(5분짜리 티켓 포함)를 돌려준다. 클라이언트는 설치를 할 브라우저로 이 주소를 열기만 한다. c_id 를 주면 설치가 끝난 뒤 그 블록에 이어진다 (남의 블록 404)
 @router.get('/github/install-url', response_model=dict)
 async def router_github_install_url(c_id:int|None=None, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
     return {"url": await Github_Service.services_github_install_url_owned(db, c_id, user.u_id)}
 
 
-# GET GitHub App 설치 콜백 (공개) - 서명된 state 를 확인해 설치를 그 사용자에게 저장하고(그 블록에 잇고) 화면으로 돌려보낸다
+# GET GitHub App 설치 시작 (공개, 브라우저가 연다) - 티켓을 확인해 이 브라우저에 nonce 쿠키를 굽고 GitHub 설치 화면으로 보낸다. 티켓이 틀리면 github_error 화면으로
+@router.get('/github/start', include_in_schema=False)
+async def router_github_start(t:str|None=None, db:AsyncSession=Depends(get_db)):
+    started=await Github_Service.services_github_start(db, t)
+
+    if started is None:
+        return RedirectResponse(url=GH_CALLBACK_ERROR, status_code=status.HTTP_302_FOUND, headers=GITHUB_FLOW_HEADERS)
+
+    location, nonce=started
+    response=RedirectResponse(url=location, status_code=status.HTTP_302_FOUND, headers=GITHUB_FLOW_HEADERS)
+    router_github_nonce_cookie_set(response, nonce)
+    return response
+
+
+# GET GitHub App 설치 콜백 (공개) - 서명된 state 와 nonce 쿠키를 확인해 설치를 그 사용자에게 저장하고(그 블록에 잇고) 화면으로 돌려보낸다
 @router.get('/github/callback', include_in_schema=False)
-async def router_github_callback(installation_id:int|None=None, setup_action:str|None=None, state:str|None=None,
+async def router_github_callback(request:Request, installation_id:int|None=None, setup_action:str|None=None, state:str|None=None,
                                  db:AsyncSession=Depends(get_db)):
-    return RedirectResponse(url=await Github_Service.services_github_callback(db, installation_id, state, setup_action))
+    location=await Github_Service.services_github_callback(db, installation_id, state, setup_action, request.cookies.get(GH_NONCE_COOKIE))
+    return router_github_flow_redirect(location)
 
 
-# GET GitHub 사용자 인증 콜백 (공개) - 켬 모드에서 Setup URL 레그가 보낸 authorize 가 돌아오는 곳. code 와 서명된 gh_claim state 로 설치 접근을 확인해 저장하고 화면으로 돌려보낸다
+# GET GitHub 사용자 인증 콜백 (공개) - 켬 모드에서 Setup URL 레그가 보낸 authorize 가 돌아오는 곳. code 와 서명된 gh_claim state·nonce 쿠키로 설치 접근을 확인해 저장하고 화면으로 돌려보낸다
 @router.get('/github/oauth-callback', include_in_schema=False)
-async def router_github_oauth_callback(code:str|None=None, state:str|None=None, db:AsyncSession=Depends(get_db)):
-    return RedirectResponse(url=await Github_Service.services_github_oauth_callback(db, code, state))
+async def router_github_oauth_callback(request:Request, code:str|None=None, state:str|None=None, db:AsyncSession=Depends(get_db)):
+    location=await Github_Service.services_github_oauth_callback(db, code, state, request.cookies.get(GH_NONCE_COOKIE))
+    return router_github_flow_redirect(location)
 
 
 # GET 전 연결 블록 조회 - 블록마다 AWS 계정과 GitHub 설치를 함께

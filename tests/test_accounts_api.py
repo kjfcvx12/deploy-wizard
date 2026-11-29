@@ -423,11 +423,18 @@ def test_github_app_jwt_is_signed_correctly(monkeypatch, tmp_path):
 async def test_github_install_url(client, monkeypatch):
     monkeypatch.setattr(accounts_module.settings, "github_app_slug", "deploy-wizard-test")
 
-    # 주소에는 언제나 서명된 state 가 붙는다 (로그인 계획 Task 6 - 숫자 블록 번호가 아니다)
+    # 주소는 우리 서버의 /start 상대 주소이고 5분짜리 티켓이 붙는다 (D7) - GitHub 주소와 state 는 브라우저가 /start 를 연 뒤에 생긴다
     response=await client.get("/api/accounts/github/install-url")
     url=response.json()["url"]
-    assert url.startswith("https://github.com/apps/deploy-wizard-test/installations/new?state=")
-    assert pyjwt.decode(url.split("state=", 1)[1], options={"verify_signature": False})["typ"] == "gh_state"
+    assert url.startswith("/api/accounts/github/start?t=")
+    ticket=pyjwt.decode(url.split("t=", 1)[1], options={"verify_signature": False})
+    assert ticket["typ"] == "gh_ticket" and ticket["exp"] - ticket["iat"] == 300
+
+    # /start 가 GitHub 설치 화면으로 보낸다 - 언제나 서명된 state 가 붙는다 (로그인 계획 Task 6 - 숫자 블록 번호가 아니다)
+    started=await client.get(url, follow_redirects=False)
+    assert started.status_code == 302
+    assert started.headers["location"].startswith("https://github.com/apps/deploy-wizard-test/installations/new?state=")
+    assert pyjwt.decode(started.headers["location"].split("state=", 1)[1], options={"verify_signature": False})["typ"] == "gh_state"
 
     # 운영자가 앱을 아직 등록하지 않았으면 깨진 주소(/apps//installations/new) 대신 한국어 안내
     monkeypatch.setattr(accounts_module.settings, "github_app_slug", None)
@@ -476,9 +483,9 @@ async def test_connection_block_flow(client, monkeypatch):
     assert (await client.post(f"/api/accounts/connections/{c_id}/aws")).status_code == 409
     assert (await client.post("/api/accounts/connections/999/aws")).status_code == 404
 
-    # GitHub - 설치 주소에 블록 번호를 서명한 state 로 싣고, 콜백이 그 블록에 잇는다
+    # GitHub - 설치 주소(/start)가 블록 번호를 서명한 state 로 싣고, 같은 브라우저(쿠키)의 콜백이 그 블록에 잇는다
     url=(await client.get("/api/accounts/github/install-url", params={"c_id": c_id})).json()["url"]
-    state=url.split("state=", 1)[1]
+    state=(await client.get(url, follow_redirects=False)).headers["location"].split("state=", 1)[1]
     assert pyjwt.decode(state, options={"verify_signature": False})["c"] == c_id
     await client.get("/api/accounts/github/callback", params={"installation_id": 555, "state": state}, follow_redirects=False)
 

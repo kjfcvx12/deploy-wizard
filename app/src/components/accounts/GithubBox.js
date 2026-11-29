@@ -47,14 +47,14 @@ export default function GithubBox({ block, installations, busy, run, reload, set
     })
   }
 
-  // 계정 추가 - 설치 주소를 받아 https 일 때만 브라우저로 연다. 연결 전 블록이면 돌아와 설치가 생기기를 기다린다 (연 뒤가 아니라 열기 전에 기다림을 켠다 - openURL 이 끝나기 전에 돌아와도 알아보게)
+  // 계정 추가 - 서버가 준 설치 시작 주소(우리 서버의 /api/accounts/github/start?t=..., 상대 주소)를 API 주소에 붙여 브라우저로 연다 (D7: 그 브라우저가 서버가 구운 nonce 쿠키를 가져야 설치가 저장된다). 연결 전 블록이면 돌아와 설치가 생기기를 기다린다 (연 뒤가 아니라 열기 전에 기다림을 켠다 - openURL 이 끝나기 전에 돌아와도 알아보게)
   const add = () => {
     run(async () => {
       const linked = !!github
       const { url } = await accountApi.getGithubInstallUrl(linked ? null : block.c_id)
       if (!alive.current) return
       if (!linked) awaiting.current = true
-      if (!(await openLink(url))) {
+      if (!(await openLink(url, { api: true }))) {
         awaiting.current = false
         throw new Error(OPEN_ERROR)
       }
