@@ -9,7 +9,7 @@ from shared.database import get_db
 
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
-from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Role_Attach, Aws_Account_Read,
+from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Role_Attach, Aws_Account_Connect, Aws_Account_Read,
                                       Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
 from features.accounts.services import Aws_Account_Service, Github_Service, Connection_Service
@@ -48,6 +48,12 @@ async def router_aws_account_get_by_id(a_id:int, db:AsyncSession=Depends(get_db)
 @router.patch('/aws/{a_id}/role-arn', response_model=Aws_Account_Read)
 async def router_aws_account_attach_role(a_id:int, payload:Aws_Account_Role_Attach, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
     return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, payload.role_arn, user.u_id)
+
+
+# POST 계정 번호로 연결 확인 - 퀵 생성 뒤 번호로 역할 ARN 을 만들어 검증. 스택이 아직 없으면 200 으로 pending 그대로
+@router.post('/aws/{a_id}/connect', response_model=Aws_Account_Read)
+async def router_aws_account_connect(a_id:int, payload:Aws_Account_Connect, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
+    return await Aws_Account_Service.services_aws_account_connect(db, a_id, payload.aws_account_id, user.u_id)
 
 
 # POST 다시 확인 - 저장된 role_arn 으로 재검증

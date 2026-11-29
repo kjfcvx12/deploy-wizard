@@ -57,6 +57,7 @@ copy .env.example .env            # AWS_REGION 확인
 aws login                         # 브라우저 콘솔 로그인 (AWS CLI 2.32.0+). 액세스 키 불필요, 12시간마다 다시
 python scripts/check_aws.py       # 붙는지 확인 (읽기 전용)
 python scripts/setup_roles.py     # IAM 역할 두 개 생성 → 출력된 두 줄을 .env 에
+python scripts/publish_template.py  # (선택) 퀵 생성 링크용 템플릿을 S3 에 공개 - 계획만 출력. --yes 가 실제 실행, 출력된 AWS_TEMPLATE_URL 을 .env 에
 
 # 3. 서버 + 화면
 uvicorn main:app --port=8081 --reload

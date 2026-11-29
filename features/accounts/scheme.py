@@ -16,6 +16,8 @@ class Aws_Account_Setup(BaseModel):
     our_account_id: str
     template_download_url: str
     stack_create_url: str
+    # CloudFormation 퀵 생성 링크 - 템플릿 주소(AWS_TEMPLATE_URL)가 없으면 null. ExternalId 가 들어 있어 이 응답에서만 보여준다
+    quick_create_url: str | None = None
 
 
 # 사용자 계정의 스택이 최신 템플릿인지 - update_needed 면 화면이 "스택 업데이트 필요"를 띄운다
@@ -32,6 +34,11 @@ class Aws_Account_Template_Status(BaseModel):
 
 class Aws_Account_Role_Attach(BaseModel):
     role_arn: Annotated[str, Field(max_length=255)]
+
+
+# 계정 번호 입력 - 12자리 숫자만. 역할 ARN 은 서버가 이 번호와 고정 역할 이름으로 만든다
+class Aws_Account_Connect(BaseModel):
+    aws_account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
 
 
 class Aws_Account_Read(BaseModel):
