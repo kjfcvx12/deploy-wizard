@@ -155,7 +155,7 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     await render(<DeployList />)
     await screen.findByText('acme/api')
     // 헤더를 켜지 않아도 계정 연결은 본문 보조 줄에서 눌린다
-    await fireEvent.press(screen.getByText('계정 연결'))
+    await fireEvent.press(screen.getByText('계정'))
     expect(mockPush).toHaveBeenCalledWith('/accounts')
     mockHeader.show = true
     await render(<DeployList />)
@@ -239,7 +239,7 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     await screen.findByText('acme/api')
     expect(screen.queryByRole('button', { name: '내 정보' })).toBeNull()
     expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
-    expect(screen.getAllByRole('button', { name: /계정 연결|알림 설정/ })).toHaveLength(2)
+    expect(screen.getAllByRole('button', { name: /^계정$|알림 설정/ })).toHaveLength(2)
   })
 
   test('로그인 확인 중(unknown)에는 칩이 없다', async () => {
@@ -257,7 +257,7 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     deployApi.getAll.mockResolvedValue(deploys)
     await render(<DeployList />)
     await screen.findByText('acme/api')
-    expect(screen.getAllByText('계정 연결')).toHaveLength(1)
+    expect(screen.getAllByText('계정')).toHaveLength(1)
     expect(screen.getAllByText('＋ 새 배포')).toHaveLength(1)
     expect(screen.getAllByTestId('quick-links')).toHaveLength(1)
   })
@@ -267,7 +267,7 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     deployApi.getAll.mockResolvedValue(deploys)
     await render(<DeployList />)
     await screen.findByText('acme/api')
-    for (const name of ['계정 연결', '＋ 새 배포', '알림']) {
+    for (const name of ['계정', '＋ 새 배포', '알림']) {
       const style = StyleSheet.flatten(screen.getByRole('button', { name }).props.style)
       expect(style.minHeight).toBeGreaterThanOrEqual(44)
       expect(style.minWidth).toBeGreaterThanOrEqual(44)

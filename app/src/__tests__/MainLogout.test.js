@@ -336,7 +336,7 @@ describe('목록 화면 - 끔 모드', () => {
   test('로그인하지 않았고 로그인을 쓰지 않는 서버이면 이름 줄도 로그아웃도 없다', async () => {
     authApi.getConfig.mockResolvedValue({ ...OFF, login_available: false })
     await render(<RootLayout />)
-    expect(await screen.findByRole('button', { name: '계정 연결' })).toBeTruthy()
+    expect(await screen.findByRole('button', { name: '계정' })).toBeTruthy()
     expect(screen.queryByRole('button', { name: /로그아웃/ })).toBeNull()
     expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
   })

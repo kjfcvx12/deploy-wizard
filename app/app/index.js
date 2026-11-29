@@ -117,7 +117,7 @@ export default function DeployListScreen() {
   const goNotificationSettings = () => router.push('/notification-settings')
 
   // 보조 줄 - 로그인하지 않았고 서버가 로그인을 열어 두었을 때만 로그인이 더해진다 (로그인했으면 위의 이름 줄이 내 정보로 가고, 로그인을 쓰지 않는 서버의 화면은 그대로)
-  const quickLinks = [{ label: '계정 연결', onPress: goAccounts }, { label: '알림 설정', onPress: goNotificationSettings }]
+  const quickLinks = [{ label: '계정', onPress: goAccounts }, { label: '알림 설정', onPress: goNotificationSettings }]
   if (status === 'signed_out' && !loggingOut && config?.login_available) quickLinks.push({ label: '로그인', onPress: () => router.push('/login') })
 
   // 다른 화면에서 돌아오면 목록과 안 읽은 알림 수를 다시 받는다 (계정 연결·새 배포·상세·알림 화면에서 바뀐 것이 낡게 남지 않게). 처음 열 때는 usePolling 이 이미 받는다

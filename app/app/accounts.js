@@ -234,7 +234,7 @@ export default function AccountsScreen() {
 
   return (
     <>
-      <Stack.Screen options={{ title: '계정 연결' }} />
+      <Stack.Screen options={{ title: '계정' }} />
       <KeyboardAvoidingView testID="keyboard-avoiding" behavior={Platform.OS === 'android' ? 'height' : undefined} style={styles.flex}>
         <ScrollView
           testID="accounts-scroll"

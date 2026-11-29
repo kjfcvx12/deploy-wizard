@@ -486,10 +486,10 @@ describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
     spy.mockRestore()
   })
 
-  test('쓸 수 있는 블록이 없으면 안내와 [계정 연결 열기] 버튼이 나오고, 누르면 /accounts 로 간다', async () => {
+  test('쓸 수 있는 블록이 없으면 안내와 [계정 열기] 버튼이 나오고, 누르면 /accounts 로 간다', async () => {
     await render(<NewDeploy />)
     expect(await screen.findByText(HINT)).toBeTruthy()
-    const button = screen.getByRole('button', { name: '계정 연결 열기' })
+    const button = screen.getByRole('button', { name: '계정 열기' })
     expect(StyleSheet.flatten(button.props.style).minHeight).toBeGreaterThanOrEqual(44)
     await fireEvent.press(button)
     expect(mockPush).toHaveBeenCalledWith('/accounts')
@@ -507,7 +507,7 @@ describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
     accountApi.getConnections.mockReturnValue(new Promise((r) => { resolve = r }))
     await render(<NewDeploy />)
     expect(screen.queryByText(HINT)).toBeNull()
-    expect(screen.queryByText('계정 연결 열기')).toBeNull()
+    expect(screen.queryByText('계정 열기')).toBeNull()
     await act(async () => { resolve([]) })
     expect(screen.getByText(HINT)).toBeTruthy()
   })
@@ -517,7 +517,7 @@ describe('새 배포 화면 - 기본으로 고른 연결 블록 (C2 5)', () => {
     await render(<NewDeploy />)
     await waitFor(() => expect(accountApi.getConnections).toHaveBeenCalled())
     expect(screen.queryByText(HINT)).toBeNull()
-    expect(screen.queryByText('계정 연결 열기')).toBeNull()
+    expect(screen.queryByText('계정 열기')).toBeNull()
   })
 
   test('쓸 수 있는 블록이 있으면 안내는 없다', async () => {

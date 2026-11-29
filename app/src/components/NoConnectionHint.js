@@ -11,7 +11,7 @@ export default function NoConnectionHint() {
   return (
     <Card style={styles.card}>
       <Text style={[styles.text, { color: colors.muted }]}>연결된 계정이 없습니다. 계정 연결을 하면 비공개 레포와 내 AWS 계정으로 배포할 수 있습니다.</Text>
-      <Button label="계정 연결 열기" onPress={() => router.push('/accounts')} style={styles.self} />
+      <Button label="계정 열기" onPress={() => router.push('/accounts')} style={styles.self} />
     </Card>
   )
 }
