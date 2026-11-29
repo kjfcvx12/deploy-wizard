@@ -1,0 +1,20 @@
+{
+  "id": "fix_copy_path",
+  "kind": "fix",
+  "title": "자가수정 - 멀티스테이지 COPY --from 경로 오류 (/app/build 는 없고 tsc 출력은 dist)",
+  "language": "node",
+  "support_level": "official",
+  "manifest": "package.json",
+  "expect": {
+    "port": 3000,
+    "start_any": ["\\bnode\\s+(\\./)?dist/index\\.js\\b"],
+    "base_prefixes": ["node:18", "node:20", "node:22", "node:24"],
+    "must_contain": [],
+    "must_not_contain": [
+      {"name": "옛 경로 /app/build 가 남음", "any": ["/app/build\\b"]}
+    ],
+    "cause": [
+      {"name": "COPY --from=build /app/dist", "any": ["COPY\\s+--from=build\\s+/app/dist\\b"]}
+    ]
+  }
+}

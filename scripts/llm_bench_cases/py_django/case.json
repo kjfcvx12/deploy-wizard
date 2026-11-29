@@ -1,0 +1,19 @@
+{
+  "id": "py_django",
+  "kind": "fill",
+  "title": "Python / Django (manage.py 만 전달됨, 설정 모듈 config.settings, gunicorn 이 requirements 에 있음)",
+  "language": "python",
+  "support_level": "official",
+  "expect": {
+    "port": null,
+    "start_any": ["\\bgunicorn\\b.*\\bconfig\\.wsgi(:application)?\\b"],
+    "start_all": [
+      {"name": "0.0.0.0 바인딩", "any": ["0\\.0\\.0\\.0"]}
+    ],
+    "base_prefixes": ["python:3.10", "python:3.11", "python:3.12", "python:3.13"],
+    "must_contain": [
+      {"name": "requirements 로 설치", "any": ["pip install.*requirements\\.txt"]}
+    ],
+    "must_not_contain": []
+  }
+}

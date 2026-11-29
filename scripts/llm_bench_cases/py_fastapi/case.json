@@ -1,0 +1,20 @@
+{
+  "id": "py_fastapi",
+  "kind": "fill",
+  "title": "Python / FastAPI (uvicorn, main:app, 코드의 포트 8000)",
+  "language": "python",
+  "support_level": "official",
+  "expect": {
+    "port": 8000,
+    "start_any": ["\\buvicorn\\b.*\\bmain:app\\b", "\\bpython3? main\\.py\\b", "\\bgunicorn\\b.*\\bmain:app\\b"],
+    "start_all": [
+      {"name": "0.0.0.0 바인딩", "any": ["0\\.0\\.0\\.0", "\\bpython3? main\\.py\\b"]}
+    ],
+    "base_prefixes": ["python:3.10", "python:3.11", "python:3.12", "python:3.13"],
+    "must_contain": [
+      {"name": "requirements 로 설치", "any": ["pip install.*requirements\\.txt"]}
+    ],
+    "must_not_contain": [],
+    "health_paths": ["/health"]
+  }
+}

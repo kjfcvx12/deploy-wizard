@@ -1,0 +1,61 @@
+#8 [4/6] COPY . .
+#8 DONE 0.1s
+
+#9 [5/6] RUN pip install --no-cache-dir -r requirements.txt
+#9 1.532 Collecting fastapi==0.115.0 (from -r requirements.txt (line 1))
+#9 1.790   Downloading fastapi-0.115.0-py3-none-any.whl (94 kB)
+#9 2.411 Collecting uvicorn==0.30.6 (from -r requirements.txt (line 2))
+#9 2.558   Downloading uvicorn-0.30.6-py3-none-any.whl (62 kB)
+#9 3.102 Collecting psycopg2==2.9.9 (from -r requirements.txt (line 3))
+#9 3.340   Downloading psycopg2-2.9.9.tar.gz (384 kB)
+#9 3.601      ---------------------------------------- 384.9/384.9 kB 11.2 MB/s eta 0:00:00
+#9 3.790   Installing build dependencies: started
+#9 5.880   Installing build dependencies: finished with status 'done'
+#9 5.882   Getting requirements to build wheel: started
+#9 6.021   Getting requirements to build wheel: finished with status 'done'
+#9 6.024   Preparing metadata (pyproject.toml): started
+#9 6.190   Preparing metadata (pyproject.toml): finished with status 'error'
+#9 6.201   error: subprocess-exited-with-error
+#9 6.201
+#9 6.201   x Preparing metadata (pyproject.toml) did not run successfully.
+#9 6.201   | exit code: 1
+#9 6.201   `-> [34 lines of output]
+#9 6.201       running dist_info
+#9 6.201       creating /tmp/pip-modern-metadata-vq8d1c0z/psycopg2.egg-info
+#9 6.201       writing /tmp/pip-modern-metadata-vq8d1c0z/psycopg2.egg-info/PKG-INFO
+#9 6.201       writing manifest file '/tmp/pip-modern-metadata-vq8d1c0z/psycopg2.egg-info/SOURCES.txt'
+#9 6.201
+#9 6.201       Error: pg_config executable not found.
+#9 6.201
+#9 6.201       pg_config is required to build psycopg2 from source.  Please add the directory
+#9 6.201       containing pg_config to the $PATH or specify the full executable path with the
+#9 6.201       option:
+#9 6.201
+#9 6.201           python setup.py build_ext --pg-config /path/to/pg_config build ...
+#9 6.201
+#9 6.201       If you prefer to avoid building psycopg2, please install the PyPI 'psycopg2-binary'
+#9 6.201       package instead.
+#9 6.201
+#9 6.201       For further information please check the 'doc/src/install.rst' file (also at
+#9 6.201       <https://www.psycopg.org/docs/install.html>).
+#9 6.201
+#9 6.201       [end of output]
+#9 6.201
+#9 6.201   note: This error originates from a subprocess, and is likely not a problem with pip.
+#9 6.202 error: metadata-generation-failed
+#9 6.202
+#9 6.202 x Encountered error while generating package metadata.
+#9 6.202 `-> See above for output.
+#9 ERROR: process "/bin/sh -c pip install --no-cache-dir -r requirements.txt" did not complete successfully: exit code: 1
+------
+ > [5/6] RUN pip install --no-cache-dir -r requirements.txt:
+------
+Dockerfile:10
+--------------------
+   8 |
+   9 |     COPY . .
+  10 | >>> RUN pip install --no-cache-dir -r requirements.txt
+  11 |
+  12 |     RUN useradd --system --create-home --uid 10001 app \
+--------------------
+ERROR: failed to solve: process "/bin/sh -c pip install --no-cache-dir -r requirements.txt" did not complete successfully: exit code: 1

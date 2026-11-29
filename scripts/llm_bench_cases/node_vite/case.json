@@ -1,0 +1,20 @@
+{
+  "id": "node_vite",
+  "kind": "fill",
+  "title": "Node.js / Vite + React 정적 빌드 (서버 코드 없음, 포트 자유)",
+  "language": "node",
+  "support_level": "official",
+  "expect": {
+    "port": null,
+    "start_any": ["\\bserve\\b.*\\bdist\\b", "\\bhttp-server\\b.*\\bdist\\b"],
+    "base_prefixes": ["node:18", "node:20", "node:22", "node:24"],
+    "must_contain": [
+      {"name": "빌드 단계", "any": ["npm run build", "vite build"]},
+      {"name": "devDependencies 설치 (vite 는 devDependency, 템플릿이 NODE_ENV=production)", "any": ["--include=dev", "--production=false", "NODE_ENV=development"]}
+    ],
+    "must_not_contain": [
+      {"name": "vite preview 는 Vite 6 에서 로드밸런서 도메인 Host 를 막을 가능성이 크다 (preview.allowedHosts)", "any": ["vite preview"]}
+    ],
+    "health_paths": ["/"]
+  }
+}
