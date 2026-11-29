@@ -32,6 +32,7 @@ describe('accountApi (features/accounts/ui/api.js 와 1:1)', () => {
     ['attachRole', [5, 'arn:aws:iam::123456789012:role/dw'], '/aws/5/role-arn', 'PATCH', { role_arn: 'arn:aws:iam::123456789012:role/dw' }],
     ['reverifyAws', [5], '/aws/5/reverify', 'POST', undefined],
     ['connectAws', [5, '123456789012'], '/aws/5/connect', 'POST', { aws_account_id: '123456789012' }],
+    ['lookupAws', ['123456789012'], '/aws/lookup', 'POST', { aws_account_id: '123456789012' }],
     ['getTemplateStatus', [5], '/aws/5/template-status', 'GET', undefined],
     ['deleteTemplateFiles', [5], '/aws/5/template-files', 'DELETE', undefined],
     ['deleteAws', [5], '/aws/5', 'DELETE', undefined],

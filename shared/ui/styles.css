@@ -217,6 +217,7 @@ button.account-arrow { padding: 6px 12px; font-size: 18px; line-height: 1; }
 .quick-title { margin: 10px 0 4px; font-size: 16px; }
 .quick-connect .guide-step:first-of-type { border-top: 0; }
 .quick-hint { color: var(--warn); margin: 6px 0 0; }
+.quick-existing { overflow-wrap: anywhere; }
 .quick-status { color: var(--muted); margin: 8px 0 0; }
 a.button-link {
   display: inline-block; font-weight: 600; text-decoration: none; padding: 9px 16px;

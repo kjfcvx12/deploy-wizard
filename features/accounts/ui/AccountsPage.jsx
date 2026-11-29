@@ -5,10 +5,10 @@ import { accountsApi } from './api.js'
 import AwsStackGuide from './AwsStackGuide.jsx'
 import AwsStackUpdateGuide from './AwsStackUpdateGuide.jsx'
 import { ACCOUNTS_CHANNEL, openGuideWindow } from './guideWindow.js'
+import { AWS_STATUS_LABEL } from './constants.js'
 import { githubCallbackResult, githubInstallTarget } from './logic.js'
 import { readPickedBlock, writePickedBlock } from './pickedBlock.js'
 
-const AWS_STATUS_LABEL = { pending: '역할 등록 대기', verified: '연결됨', invalid: '확인 실패' }
 const GITHUB_STATUS_LABEL = { active: '연결됨', suspended: '일시 중지', revoked: '끊김' }
 
 const DELETE_TEXT = {

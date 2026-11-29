@@ -58,6 +58,19 @@ def pytest_sessionfinish(session, exitstatus):
             pass
 
 
+# AWS 계정 번호 연결 시도 제한 - 프로세스 전역 기록이라 앞선 시험의 시도가 다음 시험의 제한에 섞이지 않게 매 시험마다 비운다 (시계도 기본으로 되돌린다)
+@pytest.fixture(autouse=True)
+def aws_connect_limiter_isolated():
+    import time
+    from features.accounts.limiter import AWS_CONNECT_LIMITER
+
+    AWS_CONNECT_LIMITER.limiter_reset()
+    AWS_CONNECT_LIMITER.clock=time.monotonic
+    yield
+    AWS_CONNECT_LIMITER.limiter_reset()
+    AWS_CONNECT_LIMITER.clock=time.monotonic
+
+
 # 알림 - 실제 .env 의 메일·푸시 설정이 시험에 새어 들어가 진짜 발송이 일어나지 않게 매 시험마다 비워 둔다
 @pytest.fixture(autouse=True)
 def notification_settings_isolated(monkeypatch):

@@ -18,6 +18,14 @@ class Aws_Account_Crud:
         return result.scalars().all()
 
 
+    # 한 사용자의 AWS 계정 전부 (최신순) - owner_where 와 달리 u_id 가 None 이어도 거르지 않고 주인 없는 행만 (끔 모드의 행). 번호 조회가 남의 행을 읽지 않게 한다
+    @staticmethod
+    async def crud_aws_account_get_by_owner(db:AsyncSession, u_id:int|None) -> list[Aws_Account]:
+        owner=Aws_Account.u_id.is_(None) if u_id is None else Aws_Account.u_id == u_id
+        result=await db.execute(select(Aws_Account).where(owner).order_by(Aws_Account.a_id.desc()))
+        return result.scalars().all()
+
+
     # AWS 계정 a_id 찾기 - u_id 를 주면 그 사용자 것일 때만
     @staticmethod
     async def crud_aws_account_get_by_id(db:AsyncSession, a_id:int, u_id:int|None=None) -> Aws_Account | None:

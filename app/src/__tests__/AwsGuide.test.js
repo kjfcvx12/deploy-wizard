@@ -22,7 +22,7 @@ jest.mock('react-native/Libraries/Components/Keyboard/KeyboardAvoidingView', () 
   }
 })
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
-jest.mock('../api', () => ({ BASE_URL: 'http://localhost:8081', accountApi: { connectAws: jest.fn() } }))
+jest.mock('../api', () => ({ BASE_URL: 'http://localhost:8081', accountApi: { connectAws: jest.fn(), lookupAws: jest.fn() } }))
 
 const SECRET = 'EXT-9f3a7c1d-SECRET-VALUE'
 const CONSOLE = 'https://ap-northeast-2.console.aws.amazon.com/cloudformation/home?region=ap-northeast-2#/stacks/create'
@@ -40,6 +40,7 @@ beforeEach(() => {
   mockKavProps.length = 0
   Clipboard.setStringAsync.mockReset().mockResolvedValue(true)
   accountApi.connectAws.mockReset()
+  accountApi.lookupAws.mockReset().mockResolvedValue({ existing: null })
   jest.spyOn(Linking, 'openURL').mockReset().mockResolvedValue(true)
   jest.spyOn(console, 'error')
   jest.spyOn(console, 'warn')
@@ -713,6 +714,125 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
       expect(v).not.toContain(SECRET)
       expect(v).not.toContain('111122223333')
     }
+  })
+
+  describe('같은 계정 번호로 이미 연결한 내 계정 안내', () => {
+    const notice = () => screen.queryByTestId('existing-account-notice')
+    const EXISTING = { a_id: 3, label: '내 운영 계정', status: 'verified' }
+
+    test('12자리가 되고 400ms 뒤 번호를 한 번 묻고, 있으면 막지 않는 안내를 보인다', async () => {
+      accountApi.lookupAws.mockResolvedValue({ existing: EXISTING })
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '1234-5678-9012')
+      await tick(399)
+      expect(accountApi.lookupAws).not.toHaveBeenCalled()
+      expect(notice()).toBeNull()
+      await tick(1)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+      expect(accountApi.lookupAws).toHaveBeenCalledWith('123456789012')
+      expect(notice()).toBeTruthy()
+      expect(screen.getByText(/이 AWS 계정은 이미 '내 운영 계정' 으로 연결되어 있습니다 \(연결됨\)\./)).toBeTruthy()
+      expect(screen.getByText(/새 ExternalId 로 바뀌어 기존 연결이 끊어집니다/)).toBeTruthy()
+      expect(screen.getByText(/이 창을 닫고 계정 화면에서 \[선택\]하세요/)).toBeTruthy()
+      // 막지 않는다 - 그래도 연결할 수 있다
+      expect(check()).toBeEnabled()
+      expect(number().props.editable).not.toBe(false)
+    })
+
+    test('연결이 없으면 안내가 없다', async () => {
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+      expect(notice()).toBeNull()
+    })
+
+    test('12자리가 아니면 묻지 않는다', async () => {
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '1234-5678')
+      await tick(2000)
+      expect(accountApi.lookupAws).not.toHaveBeenCalled()
+    })
+
+    test('번호를 고치면 안내가 바로 사라지고, 늦게 온 이전 응답은 버려진다', async () => {
+      let resolveOld
+      accountApi.lookupAws.mockReturnValueOnce(new Promise((r) => { resolveOld = r })).mockResolvedValue({ existing: null })
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '111111111111')
+      await tick(400)
+      await fireEvent.changeText(number(), '222222222222')
+      await tick(400)
+      await act(async () => { resolveOld({ existing: EXISTING }) })
+      expect(notice()).toBeNull()
+    })
+
+    test('안내가 떠 있다가 번호가 모자라지면 사라진다', async () => {
+      accountApi.lookupAws.mockResolvedValue({ existing: EXISTING })
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(notice()).toBeTruthy()
+      await fireEvent.changeText(number(), '12345678901')
+      expect(notice()).toBeNull()
+    })
+
+    test('조회가 실패해도 안내도 오류도 보이지 않는다', async () => {
+      accountApi.lookupAws.mockRejectedValue(Object.assign(new Error('서버 오류'), { status: 500 }))
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+      expect(notice()).toBeNull()
+      expect(screen.queryByText('서버 오류')).toBeNull()
+    })
+
+    test('안내가 닫히면(언마운트) 예약도 늦게 온 응답도 버린다', async () => {
+      let resolveLate
+      accountApi.lookupAws.mockReturnValueOnce(new Promise((r) => { resolveLate = r }))
+      const view = await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      await view.unmount()
+      await act(async () => { resolveLate({ existing: EXISTING }) })
+      await tick(60000)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+
+      accountApi.lookupAws.mockClear()
+      const again = await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await again.unmount()
+      await tick(60000)
+      expect(accountApi.lookupAws).not.toHaveBeenCalled()
+    })
+
+    test('안내가 떠 있어도 연결 확인은 그대로 동작한다', async () => {
+      accountApi.lookupAws.mockResolvedValue({ existing: EXISTING })
+      accountApi.connectAws.mockResolvedValue(pending())
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(notice()).toBeTruthy()
+      await press(check())
+      expect(accountApi.connectAws).toHaveBeenCalledWith(7, '123456789012')
+      // 확인하는 동안 번호는 그대로라 다시 묻지 않는다
+      await tick(5000)
+      expect(accountApi.lookupAws).toHaveBeenCalledTimes(1)
+    })
+
+    test('안내가 떠도 계정 번호는 안내 글·접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {
+      accountApi.lookupAws.mockResolvedValue({ existing: EXISTING })
+      await guide({ setup: QSETUP })
+      await fireEvent.changeText(number(), '123456789012')
+      await tick(400)
+      expect(notice()).toBeTruthy()
+      expect(within(notice()).queryByText(/123456789012/)).toBeNull()
+      const values = a11yValues()
+      expect(values.length).toBeGreaterThan(5)
+      for (const v of values) {
+        expect(v).not.toContain(SECRET)
+        expect(v).not.toContain('123456789012')
+      }
+    })
   })
 
   test('빠른 방법에서도 ExternalId 와 계정 번호는 접근성 이름·힌트·id 어디에도 실리지 않는다', async () => {

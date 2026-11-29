@@ -1,5 +1,5 @@
 // 퀵 생성 "빠른 방법"의 논리 - 웹 features/accounts/ui/logic.js 의 연결 확인 부분과 같은 규칙 (5초마다 5분까지)
-import { isHttps } from './constants'
+import { AWS_STATUS_LABEL, isHttps } from './constants'
 
 export const CONNECT_POLL_INTERVAL_MS = 5000
 export const CONNECT_POLL_TIMEOUT_MS = 5 * 60 * 1000
@@ -22,6 +22,58 @@ export function accountNumberHint(raw) {
   if (value === '' || /^\d{12}$/.test(value)) return ''
   if (/\D/.test(value)) return '계정 번호는 숫자 12자리입니다 (공백·하이픈은 알아서 뺍니다)'
   return `숫자 12자리여야 합니다 (지금 ${value.length}자리)`
+}
+
+// 번호 조회 (이미 연결한 내 계정 알림) - 번호가 12자리가 되고 이만큼 가만히 있으면 한 번 묻는다
+export const LOOKUP_DEBOUNCE_MS = 400
+
+// 이미 연결한 계정이 있을 때 보일 안내 글 - existing: 서버가 돌려준 { a_id, label, status }, 없으면 빈 글. 입력한 번호는 글에 넣지 않는다
+export function existingAccountNotice(existing) {
+  if (!existing || typeof existing.label !== 'string') return ''
+  const state = Object.prototype.hasOwnProperty.call(AWS_STATUS_LABEL, existing.status) ? ` (${AWS_STATUS_LABEL[existing.status]})` : ''
+  return `이 AWS 계정은 이미 '${existing.label}' 으로 연결되어 있습니다${state}. 새로 만들면 AWS 의 역할이 새 ExternalId 로 바뀌어 기존 연결이 끊어집니다. 기존 연결을 쓰려면 이 창을 닫고 계정 화면에서 [선택]하세요. 그래도 새로 연결하려면 계속하세요.`
+}
+
+// 번호 조회 관리자 - schedule(입력값): 입력이 바뀔 때마다 부른다. 12자리가 되면 delayMs 뒤 lookup(번호) 를 한 번 부르고 결과를 onResult(existing|null) 로 알린다
+// 입력이 바뀌면 이전 안내는 곧바로 지우고(onResult(null)), 늦게 온 이전 응답은 버린다. 같은 번호(공백·하이픈만 다른 것 포함)로 다시 불러도 다시 묻지 않는다. 조회 오류는 조용히 안내 없음으로 본다
+// cancel(): 예약과 진행 중인 응답을 버린다 (안내 창이 닫히거나 화면이 사라질 때)
+export function createAccountLookup({ lookup, onResult, setTimer = setTimeout, clearTimer = clearTimeout, delayMs = LOOKUP_DEBOUNCE_MS }) {
+  let seq = 0
+  let timer = null
+  let key = null
+
+  const drop = () => {
+    seq += 1
+    if (timer !== null) clearTimer(timer)
+    timer = null
+  }
+
+  return {
+    schedule(raw) {
+      const number = isValidAccountNumber(raw) ? normalizeAccountNumber(raw) : null
+      if (number === key) return
+      drop()
+      key = number
+      onResult(null)
+      if (number === null) return
+      const mine = seq
+      timer = setTimer(async () => {
+        timer = null
+        let existing = null
+        try {
+          const result = await lookup(number)
+          existing = result && result.existing ? result.existing : null
+        } catch {
+          existing = null
+        }
+        if (mine === seq) onResult(existing)
+      }, delayMs)
+    },
+    cancel() {
+      drop()
+      key = null
+    },
+  }
 }
 
 // 빠른 방법을 보일 수 있는가 - 서버가 https 퀵 생성 주소를 줬을 때만 (아니면 예전 안내 그대로)
