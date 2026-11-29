@@ -21,7 +21,7 @@ export default function IncidentCard({ d_id, i_id, refreshKey }) {
   return (
     <Link to={`/incidents/${i_id}`} className="card incident-card" aria-label={`배포 #${d_id} 문제 상세 보기: ${summary}`}>
       <div className="row spread incident-card-head">
-        <strong className="incident-card-title">문제가 있습니다</strong>
+        <strong className="incident-card-title">문제 발생</strong>
         {incident && <IncidentBadge status={incident.status} />}
       </div>
       <p className="body-text">{summary}</p>

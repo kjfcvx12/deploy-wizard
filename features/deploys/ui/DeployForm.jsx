@@ -5,7 +5,10 @@ import AccountPicker from '@features/accounts/ui/AccountPicker.jsx'
 import AdvicePanel from '@features/advice/ui/AdvicePanel.jsx'
 import { adviceApi } from '@features/advice/ui/api.js'
 
+import HelpButton from '@shared/ui/HelpButton.jsx'
+
 import { deployApi } from './api.js'
+import { HELP_TOPICS, repoInputHelpLines } from './helpTopics.js'
 
 // 비용 패널 선택의 처음 상태 - 옵션 없음, 올바름, 금액 모르는 상태
 const INITIAL_COST_STATE = { valid: true, hourly: null, options: {} }
@@ -101,7 +104,10 @@ export default function DeployForm() {
   return (
     <>
     <form className="card" onSubmit={submit}>
-      <h2>새 배포</h2>
+      <div className="title-row">
+        <h2>새 배포</h2>
+        <HelpButton topics={HELP_TOPICS} topicKey="repoInput" lines={repoInputHelpLines(Boolean(githubInstallationId), repositories.length)} />
+      </div>
       <AccountPicker
         awsAccountId={awsAccountId} onAwsAccountChange={(value) => { setAwsAccountId(value); invalidate() }}
         githubInstallationId={githubInstallationId} onGithubInstallationChange={(value) => { setGithubInstallationId(value); invalidate() }}
@@ -136,10 +142,6 @@ export default function DeployForm() {
         <button type="submit" className="primary" disabled={busy || analyzing || !repoUrl.trim()}>{analyzing ? '분석 중...' : '분석'}</button>
       </div>
 
-      <p className="muted small" style={{ margin: '10px 0 0' }}>
-        브랜치를 고르지 않으면 레포의 기본 브랜치를 분석합니다.
-        {githubInstallationId ? ` GitHub 연결을 골랐으니 private 레포도 됩니다${repositories.length > 0 ? ` — 입력창을 누르면 이 계정의 레포 ${repositories.length}개가 목록으로 나옵니다` : ''}.` : ' 지금은 public 레포만 됩니다 — private 레포는 위에서 GitHub 연결을 고르세요.'}
-      </p>
       {error && !advice && <div className="notice err">{error}</div>}
     </form>
     <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} onDeploy={deploy} onReset={invalidate} />

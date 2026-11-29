@@ -55,7 +55,7 @@ function GithubGuide() {
         <p className="muted small">이미 설치한 적이 있으면 버튼이 [Save]로 보입니다. GitHub가 비밀번호를 다시 물을 수 있습니다.</p>
       </Step>
 
-      <Step num={4} title="자동으로 돌아옵니다">
+      <Step num={4} title="자동 복귀">
         <p className="small">설치가 끝나면 원래 창이 배포 마법사의 연결 화면으로 돌아와 연결이 잘 됐는지 확인한 결과를 보여줍니다.</p>
       </Step>
     </div>

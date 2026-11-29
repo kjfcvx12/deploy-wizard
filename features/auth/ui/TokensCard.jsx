@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
+import HelpButton from '@shared/ui/HelpButton.jsx'
 import { formatTime } from '@shared/ui/time.js'
 
 import { authApi } from './api.js'
 import { useAuth } from './AuthProvider.jsx'
 import { copyText, mcpEnvLine, shouldCloseIssuedPanel, tokenExpiryText, validateTokenForm } from './authLogic.js'
+import { HELP_TOPICS } from './helpTopics.js'
 
 const TITLE = '개인 토큰 (MCP)'
-const DESCRIPTION = 'Claude Code 같은 MCP 클라이언트가 이 계정으로 마법사를 쓰게 하는 토큰입니다. 원문은 만들 때 한 번만 보입니다.'
 const COPY_FALLBACK_TEXT = '직접 선택해 복사해 주세요'
 const REVOKE_WARNING = '이 토큰을 쓰는 MCP 연결이 바로 끊깁니다.'
 const CLOSE_WARNING = '이 창을 닫으면 다시 볼 수 없습니다.'
@@ -152,8 +153,10 @@ export default function TokensCard() {
   const defaultDays = config?.pat_default_days
   return (
     <section className="card token-card">
-      <h2>{TITLE}</h2>
-      <p className="token-desc">{DESCRIPTION}</p>
+      <div className="title-row">
+        <h2>{TITLE}</h2>
+        <HelpButton topics={HELP_TOPICS} topicKey="tokens" />
+      </div>
 
       {listError && (
         <div className="notice err" role="alert">
@@ -183,14 +186,16 @@ export default function TokensCard() {
 
       {issued && (
         <div className="token-issued" ref={panel} tabIndex={-1} role="region" aria-label="새 개인 토큰">
-          <div className="token-issued-title">{issued.name} 토큰을 만들었습니다</div>
+          <div className="token-issued-title">{issued.name} 토큰 발급</div>
           <div className="token-copy">
             <code className="token-raw">{issued.token}</code>
             <button onClick={() => copy('token', issued.token)}>복사</button>
           </div>
           {copied.token === 'ok' && <div className="token-copy-note ok-text">복사했습니다</div>}
           {copied.token === 'fail' && <div className="token-copy-note err-text">{COPY_FALLBACK_TEXT}</div>}
-          <div className="token-guide muted">MCP 등록에는 아래 한 줄을 환경변수로 넣으세요.</div>
+          <div className="token-guide muted label-row">
+            <HelpButton topics={HELP_TOPICS} topicKey="mcpRegister" label="MCP 등록" />
+          </div>
           <div className="token-copy">
             <code className="token-raw">{mcpEnvLine(issued.token)}</code>
             <button onClick={() => copy('env', mcpEnvLine(issued.token))}>복사</button>

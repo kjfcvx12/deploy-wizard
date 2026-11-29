@@ -4,6 +4,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 import ExplainCard from '@features/explains/ui/ExplainCard.jsx'
 import EnvVarsCard from '@features/envvars/ui/EnvVarsCard.jsx'
 import IncidentCard from '@features/incidents/ui/IncidentCard.jsx'
+import HelpButton from '@shared/ui/HelpButton.jsx'
 import { isValidId } from '@shared/ui/isValidId.js'
 import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
 import { describeDeployPlan } from '@features/pricing/ui/costLogic.js'
@@ -11,6 +12,7 @@ import { pricingApi } from '@features/pricing/ui/api.js'
 
 import { deployApi } from './api.js'
 import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard } from './constants.js'
+import { HELP_TOPICS } from './helpTopics.js'
 import StatusBadge from './StatusBadge.jsx'
 import StopDialog from './StopDialog.jsx'
 import StepProgress from './StepProgress.jsx'
@@ -273,10 +275,10 @@ function DeployDetail({ d_id }) {
         <section className="card">
           <div className="row spread">
             <div>
-              <strong>멈춘 상태입니다.</strong>
-              <p className="muted small" style={{ margin: '6px 0 0' }}>
-                컨테이너와 주소는 내려갔습니다. 이미지만 남겨 두었고(소액의 저장 요금), [다시 켜기]를 누르면 빌드 없이 같은 버전이 다시 뜹니다.
-              </p>
+              <div className="row">
+                <strong>멈춘 상태입니다.</strong>
+                <HelpButton topics={HELP_TOPICS} topicKey="stopped" />
+              </div>
             </div>
             <button className="primary" onClick={start} disabled={busy}>다시 켜기</button>
           </div>

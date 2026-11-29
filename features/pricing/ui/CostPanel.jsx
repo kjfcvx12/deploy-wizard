@@ -1,10 +1,13 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import HelpButton from '@shared/ui/HelpButton.jsx'
+
 import { pricingApi } from './api.js'
 import { BILLING_NOTICE, CREATED_RESOURCES, ESTIMATE_DEBOUNCE_MS, PRICE_FAIL_TEXT, SCALING_DEFAULTS } from './constants.js'
 import {
   buildDeployOptions, buildEstimateBody, describeEstimate, estimateFromCost, parsePlannedHours, validateScaling,
 } from './costLogic.js'
+import { HELP_TOPICS, scalingHelpLines } from './helpTopics.js'
 import { createLatest } from './latest.js'
 import { rejectText } from './rejectText.js'
 
@@ -182,7 +185,10 @@ export default function CostPanel({ cost, onChange, disabled }) {
         )}
 
         <div className="cost-field">
-          <label htmlFor={`${uid}-hours`}>사용 계획 (시간)</label>
+          <div className="label-row">
+            <label htmlFor={`${uid}-hours`}>사용 계획 (시간)</label>
+            <HelpButton topics={HELP_TOPICS} topicKey="plannedHours" />
+          </div>
           {options && (
             <div className="cost-quick" role="group" aria-label="사용 계획 빠른 선택">
               {options.plans.map((plan) => {
@@ -204,7 +210,6 @@ export default function CostPanel({ cost, onChange, disabled }) {
             onChange={(e) => setPlannedText(e.target.value)}
           />
           <p id={`${uid}-hours-err`} className="cost-err small" role="status" aria-live="polite">{planned.error || ''}</p>
-          <p className="muted small cost-hint">정한 시간을 넘기면 알림만 보냅니다. 자동으로 끄지 않습니다.</p>
         </div>
 
         {canScale && (
@@ -236,7 +241,10 @@ export default function CostPanel({ cost, onChange, disabled }) {
                     <input id={`${uid}-target`} type="text" inputMode="numeric" autoComplete="off" value={scaling.target} disabled={disabled} {...scalingA11y} onChange={setScalingField('target')} />
                   </div>
                 </div>
-                <p className="muted small cost-hint">작업 개수는 1~{cap}개까지. 목표값: {targetHint}. 늘어난 만큼 요금도 늘어납니다.</p>
+                <div className="muted small cost-hint label-row">
+                  <span>늘어난 만큼 요금도 늘어납니다.</span>
+                  <HelpButton topics={HELP_TOPICS} topicKey="scaling" lines={scalingHelpLines(cap, targetHint)} />
+                </div>
                 <p id={`${uid}-scaling-err`} className="cost-err small" role="status" aria-live="polite">{scalingProblem || ''}</p>
               </>
             )}

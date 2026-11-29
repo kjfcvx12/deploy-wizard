@@ -24,7 +24,7 @@ export default function MeDeletePage() {
     <MeGuard path="/me/delete" ended={deleted !== null}>
       {deleted ? (
         <section className="card me-result">
-          <h1 className="page-title">계정을 삭제했습니다</h1>
+          <h1 className="page-title">계정 삭제 완료</h1>
           <p>{deleted.message}</p>
           {deleted.leftovers.length > 0 && (
             <>

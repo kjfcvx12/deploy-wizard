@@ -3,28 +3,29 @@ import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
 
 import { isValidId } from '@shared/ui/isValidId.js'
 import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
+import HelpButton from '@shared/ui/HelpButton.jsx'
 import SettingSwitch from '@shared/ui/SettingSwitch.jsx'
 import { parsePlannedHours } from '@features/pricing/ui/costLogic.js'
 
 import { deployApi } from './api.js'
 import { DEPLOY_NOT_FOUND_TEXT, repoName } from './constants.js'
+import { HELP_TOPICS } from './helpTopics.js'
 
 const SAVED_TEXT = '저장했습니다'
-const PLANNED_HINT = '넘기면 알림만 보냅니다. 자동으로 끄지 않습니다. 비워 두면 예정 시간 없이 계속 쓰는 것으로 봅니다.'
 // 저장 안내가 떠 있는 시간(ms)
 const SAVED_MS = 3000
 
-// 스위치 둘의 이름·설명 - 자동 복구는 재시작과 이전 버전으로 되돌리기만 한다는 점을 분명히 적는다 (업무 규칙 3)
+// 스위치 둘의 이름과 도움말 주제 - 설명 글은 helpTopics.js (자동 복구는 재시작과 이전 버전으로 되돌리기만 한다는 점을 분명히 적는다, 업무 규칙 3)
 const SETTINGS = [
   {
     field: 'auto_redeploy',
     title: '새 커밋이 오면 자동 재배포',
-    description: '이 레포의 배포 브랜치에 새 커밋이 올라오면 마법사가 다시 배포합니다. 끄면 "새 커밋 있음" 표시만 남고, 직접 [다시 배포]를 눌러야 합니다.',
+    helpKey: 'autoRedeploy',
   },
   {
     field: 'auto_recover',
     title: '문제가 생기면 자동 복구',
-    description: '실행 중인 서비스가 응답하지 않으면 마법사가 복구를 시도하고 무엇을 했는지 알려 드립니다. 자동 복구는 재시작과 이전 버전으로 되돌리기만 합니다. 삭제나 사양 변경은 직접 확인한 뒤에만 합니다.',
+    helpKey: 'autoRecover',
   },
 ]
 
@@ -207,14 +208,17 @@ function DeploySettings({ d_id }) {
     <>
       <p className="small back-link"><Link to={`/deploys/${d_id}`}>← 배포로</Link></p>
 
-      <h1 className="settings-heading">{`${repoName(deploy.repo_url)} · 배포 #${d_id}`}</h1>
+      <div className="title-row" style={{ marginBottom: 16 }}>
+        <h1 className="settings-heading">{`${repoName(deploy.repo_url)} · 배포 #${d_id}`}</h1>
+        <HelpButton topics={HELP_TOPICS} topicKey="settingsSave" />
+      </div>
 
       <div className="settings-list">
         {SETTINGS.map((setting) => (
           <SettingSwitch
             key={setting.field}
             title={setting.title}
-            description={setting.description}
+            help={<HelpButton topics={HELP_TOPICS} topicKey={setting.helpKey} />}
             checked={values[setting.field]}
             busy={!!busy[setting.field]}
             label={`${setting.title}, 배포 #${d_id}`}
@@ -224,7 +228,10 @@ function DeploySettings({ d_id }) {
       </div>
 
       <form className="plan-edit" onSubmit={savePlanned} noValidate>
-        <label htmlFor={hoursId}>예정 사용 시간(시간)</label>
+        <div className="label-row">
+          <label htmlFor={hoursId}>예정 사용 시간(시간)</label>
+          <HelpButton topics={HELP_TOPICS} topicKey="plannedHours" />
+        </div>
         <div className="row">
           <input
             id={hoursId}
@@ -234,20 +241,17 @@ function DeploySettings({ d_id }) {
             value={hoursText}
             disabled={!!busy.planned_hours}
             aria-invalid={hoursInvalid && message?.tone === 'err' ? true : undefined}
-            aria-describedby={hoursInvalid && message?.tone === 'err' ? `${hoursId}-hint ${hoursId}-notice` : `${hoursId}-hint`}
+            aria-describedby={hoursInvalid && message?.tone === 'err' ? `${hoursId}-notice` : undefined}
             onChange={(e) => { setHoursText(e.target.value); setHoursInvalid(false) }}
           />
           <button type="submit" disabled={!!busy.planned_hours}>저장</button>
         </div>
-        <p className="muted small plan-hint" id={`${hoursId}-hint`}>{PLANNED_HINT}</p>
       </form>
 
       {/* 읽어 주는 영역은 항상 떠 있게 두고 안에 안내만 넣고 뺀다 - 비어 있다가 채워질 때 스크린 리더가 읽는다 */}
       <div role="status" aria-live="polite" aria-atomic="true">
         {!!message && <div ref={noticeRef} id={`${hoursId}-notice`} className={`notice ${message.tone}`} style={{ marginTop: 0, marginBottom: 12 }}>{message.text}</div>}
       </div>
-
-      <p className="muted small">스위치는 누르는 즉시 저장되고, 예정 사용 시간은 [저장]을 눌러야 반영됩니다. 이미 진행 중인 배포에는 영향이 없습니다.</p>
     </>
   )
 }

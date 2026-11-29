@@ -1,8 +1,10 @@
 import { useEffect, useRef } from 'react'
 
 import CostPanel from '@features/pricing/ui/CostPanel.jsx'
+import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { confidenceLabel, needLabel, tierLabel } from './constants.js'
+import { HELP_TOPICS } from './helpTopics.js'
 
 // 확신도에 따른 배지 모양 - 낮음은 주황(실험 지원 배지와 같은 모양), 높음은 초록
 const confidenceClass = (confidence) => (confidence === 'low' ? 'badge exp' : confidence === 'high' ? 'badge ok' : 'badge')
@@ -38,7 +40,10 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
 
   return (
     <section className="card advice">
-      <h2 ref={headingRef} tabIndex={-1}>분석 결과</h2>
+      <div className="title-row">
+        <h2 ref={headingRef} tabIndex={-1}>분석 결과</h2>
+        <HelpButton topics={HELP_TOPICS} topicKey="analysis" />
+      </div>
 
       <div className="row">
         <code>{advice.language}</code>
@@ -56,7 +61,7 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
 
       {reasons.length > 0 && (
         <div className="advice-block">
-          <h3>왜 이렇게 추천했나</h3>
+          <h3>추천 이유</h3>
           <ul>{reasons.map((reason, i) => <li key={i}>{reason}</li>)}</ul>
         </div>
       )}
@@ -83,7 +88,6 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
         </button>
         <button type="button" onClick={onReset} disabled={busy}>다른 레포로</button>
       </div>
-      <p className="muted small advice-foot">분석은 읽기만 합니다. 배포를 누르기 전에는 AWS에 아무것도 만들지 않습니다.</p>
     </section>
   )
 }
