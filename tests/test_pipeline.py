@@ -244,6 +244,19 @@ async def test_pipeline_resume_from_restarts_when_missing_step(client):
         assert await Deploy_Pipeline.pipeline_resume_from(d_id, deploy) == "cloning"
 
 
+# 클론에서 실패한 배포는 예전 커밋·이미지가 남아 있어도 클론부터 다시 한다 - 아니면 새 커밋 대신 옛 이미지로 "배포 완료"가 된다
+@pytest.mark.asyncio
+async def test_pipeline_resume_from_cloning_failure_reclones(client):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    await stub_progress(d_id, status="failed", error_step="cloning", commit_sha="a" * 40, language="node", support_level="official",
+                        app_dir=".", dockerfile="FROM node:18\n", dockerfile_source="template_rule", port=3000, health_check_path="/",
+                        image_uri="111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:aaaaaaa", repository_name="deploy-wizard/r-1")
+
+    async with pipeline_module.AsyncSessionLocal() as db:
+        deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+        assert await Deploy_Pipeline.pipeline_resume_from(d_id, deploy) == "cloning"
+
+
 # 배포의 사양·증설이 Express 생성에 그대로 넘어가고, 처음 running 이 되면(running_since 가 비어 있을 때) running_since 가 채워지며 알림 기록은 비워진다
 @pytest.mark.asyncio
 async def test_pipeline_passes_spec_and_sets_running_since(client, monkeypatch):

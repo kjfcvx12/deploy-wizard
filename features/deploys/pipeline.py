@@ -179,6 +179,9 @@ class Deploy_Pipeline:
             return 'cloning'
         if not deploy.commit_sha:
             return 'cloning'
+        # 클론에서 실패했으면 새 커밋을 받지 못한 것 - 남은 예전 커밋·이미지로 이어 가면 옛 버전이 다시 배포된다 (2026-12-06 실제 확인)
+        if deploy.error_step == 'cloning':
+            return 'cloning'
         if deploy.error_step == 'analyzing':
             return 'analyzing'
         if not (deploy.language and deploy.support_level):
