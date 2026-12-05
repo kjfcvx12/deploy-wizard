@@ -1,3 +1,5 @@
+from datetime import datetime
+
 from pydantic import BaseModel
 
 
@@ -12,6 +14,8 @@ class Express_Status(BaseModel):
     deployment_status: str | None = None
     deployment_reason: str | None = None
     lifecycle_stage: str | None = None
+    # 최신 배포가 생긴 시각 (AWS createdAt, 시간대 있음) - 갱신 뒤 대기가 옛 배포를 거르는 데 쓴다
+    deployment_created_at: datetime | None = None
     endpoint: str | None = None
 
 

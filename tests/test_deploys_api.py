@@ -118,6 +118,26 @@ async def test_deploy_conflict_while_running(client):
     assert (await client.delete(f"/api/deploys/{d_id}")).status_code == 409
 
 
+# 이전 작업이 아직 정리 중이라 파이프라인이 시작되지 않으면 409 이고 상태는 원래대로 - queued 로 굳지 않는다
+@pytest.mark.asyncio
+async def test_redeploy_and_start_revert_when_pipeline_busy(client, monkeypatch):
+    from features.deploys.crud import Deploy_Crud
+
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_start", staticmethod(lambda *a, **kw: False))
+
+    for prev_status, path in (("running", "redeploy"), ("stopped", "start")):
+        async with pipeline_module.AsyncSessionLocal() as db:
+            await Deploy_Crud.crud_deploy_update(db, d_id, {"status": prev_status})
+            await db.commit()
+
+        response=await client.post(f"/api/deploys/{d_id}/{path}")
+
+        assert response.status_code == 409
+        assert "이전 작업을 정리하는 중" in response.json()["detail"]
+        assert (await client.get(f"/api/deploys/{d_id}")).json()["status"] == prev_status
+
+
 # 실패한 파이프라인 -> failed + 한국어 해설 + 로그. AWS 리소스가 없으면 삭제는 DB만 정리한다
 @pytest.mark.asyncio
 async def test_pipeline_failure_is_explained(client, monkeypatch):

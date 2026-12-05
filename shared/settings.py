@@ -121,6 +121,10 @@ class Settings(BaseSettings):
     recovery_verify_seconds:int=Field(300, alias="RECOVERY_VERIFY_SECONDS")
     # 검증 창 안에서 이만큼 연속으로 정상이면 해결로 본다
     recovery_verify_ok_count:int=Field(3, alias="RECOVERY_VERIFY_OK_COUNT")
+    # Express Mode 배포 경보가 켜져 있으면 꺼지길 이 시간까지 기다렸다 복구 배포를 보낸다 (켜진 채 보내면 AWS 가 취소한다)
+    recovery_alarm_wait_seconds:int=Field(600, alias="RECOVERY_ALARM_WAIT_SECONDS")
+    # 배포 경보 상태를 다시 읽는 간격
+    recovery_alarm_poll_seconds:int=Field(30, alias="RECOVERY_ALARM_POLL_SECONDS")
     # 새 배포 직후 이 시간 안의 문제는 나쁜 릴리스를 의심한다
     new_release_window_seconds:int=Field(900, alias="NEW_RELEASE_WINDOW_SECONDS")
 

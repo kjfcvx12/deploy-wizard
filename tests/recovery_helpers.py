@@ -11,7 +11,7 @@ from features.incidents.models import Incident, Recovery_Action
 from features.accounts.services import Aws_Account_Service
 from features.notifications.services import Notification_Service
 
-# 자동 복구 시험 공통 도구 - 실제 AWS·네트워크는 부르지 않고 updater/waiter/sleeper/checker 를 가짜로 끼운다
+# 자동 복구 시험 공통 도구 - 실제 AWS·네트워크는 부르지 않고 updater/waiter/sleeper/checker/alarm_reader 를 가짜로 끼운다
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
@@ -61,6 +61,8 @@ class Fakes:
         self.waits=[]
         self.sleeps=[]
         self.checked=[]
+        self.since=[]
+        self.alarm_reads=[]
         self.fail_update=fail_update
         # 이 이미지로 갱신한 뒤에만 정상으로 답한다 (None 이면 ok_sequence 를 쓴다)
         self.healthy_images=healthy_images
@@ -71,8 +73,14 @@ class Fakes:
         if self.fail_update is not None:
             raise self.fail_update
 
-    def waiter(self, session, service_arn, on_progress=None):
+    def waiter(self, session, service_arn, on_progress=None, since=None):
         self.waits.append(service_arn)
+        self.since.append(since)
+
+    # 배포 경보 상태 - 기본은 모름(None), 예전처럼 바로 갱신한다
+    def alarm_reader(self, session, service_arn):
+        self.alarm_reads.append(service_arn)
+        return None
 
     async def sleeper(self, seconds):
         self.sleeps.append(seconds)
@@ -88,7 +96,7 @@ class Fakes:
         return (ok, 200 if ok else 503, 5, None if ok else "HTTP 503")
 
     def kwargs(self):
-        return dict(updater=self.updater, waiter=self.waiter, sleeper=self.sleeper, checker=self.checker)
+        return dict(updater=self.updater, waiter=self.waiter, sleeper=self.sleeper, checker=self.checker, alarm_reader=self.alarm_reader)
 
 
 # 떠 있는 배포 + (선택) 이전·현재 릴리스. previous_healthy=None 이면 이전 릴리스 없음

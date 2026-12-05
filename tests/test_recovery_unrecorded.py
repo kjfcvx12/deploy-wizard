@@ -50,7 +50,7 @@ async def test_rollback_wait_timeout_blocks_later_automatic_actions(db, notified
     fakes=Fakes(healthy_images=(PREV_IMAGE,))
     kwargs=fakes.kwargs()
 
-    def timing_out_waiter(session, service_arn, on_progress=None):
+    def timing_out_waiter(session, service_arn, on_progress=None, since=None):
         raise TimeoutError("배포 대기 시간 초과")
 
     kwargs["waiter"]=timing_out_waiter

@@ -32,7 +32,7 @@ Resources:
         # 이 템플릿의 버전 - 권한을 바꿀 때마다 올린다 (features/accounts/services.py 의 TEMPLATE_VERSION 과 같아야 한다)
         # 배포 마법사가 이 값을 읽어 낮으면 "스택 업데이트 필요"를 띄운다
         - Key: template-version
-          Value: '2'
+          Value: '5'
       Policies:
         - PolicyName: DeployWizardPermissions
           PolicyDocument:
@@ -64,6 +64,21 @@ Resources:
                   - ecs:TagResource
                 Resource: "*"
 
+              # Express Mode 는 호출한 쪽 권한으로 아래 동작을 함께 한다 (Service Authorization Reference 의 CreateExpressGatewayService·UpdateExpressGatewayService 행)
+              # 계정에 default 클러스터가 없으면 만든다 - 없으면 AccessDenied (2026-12-06 실제 확인, v3)
+              - Sid: EcsDefaultCluster
+                Effect: Allow
+                Action: ecs:CreateCluster
+                Resource: !Sub arn:aws:ecs:*:${AWS::AccountId}:cluster/default
+              # 작업 정의 등록·게이트웨이 생성과 클러스터 연결 - 없으면 AccessDenied (RegisterTaskDefinition 은 2026-12-06 실제 확인, v4)
+              - Sid: EcsExpressDependencies
+                Effect: Allow
+                Action:
+                  - ecs:RegisterTaskDefinition
+                  - ecs:CreateGateway
+                  - ecs:AssociateGatewayWithCluster
+                Resource: "*"
+
               # ECR - CreateRepository 만 태그 조건 가능. GetAuthorizationToken 은 계정 전역이라 조건 불가 (ECR 문서 기준)
               - Sid: EcrCreate
                 Effect: Allow
@@ -89,6 +104,21 @@ Resources:
                   - ecr:TagResource
                   # 배포 삭제 때 이미지 저장소까지 지운다 - 없으면 이미지가 남아 저장 요금이 계속 나간다
                   - ecr:DeleteRepository
+                Resource: "*"
+
+              # 읽기 전용 - 자동 복구가 Express 배포 경보(RollbackAlarm)가 꺼지기를 기다릴 때 쓴다 (v5)
+              # 경보 이름은 describe_services 의 배포 설정에서 읽는다. 경보·서비스 설정은 바꾸지 못한다
+              - Sid: RecoveryRead
+                Effect: Allow
+                Action:
+                  - cloudwatch:DescribeAlarms
+                  - ecs:DescribeServices
+                Resource: "*"
+
+              # 작업 종료·정리 스크립트가 우리 태그가 붙은 리소스를 찾는다 - 읽기 전용, 계정 전역이라 리소스 조건 불가 (v3)
+              - Sid: TagRead
+                Effect: Allow
+                Action: tag:GetResources
                 Resource: "*"
 
               # CloudWatch Logs - 읽기 전용 (문제 이력·해설용)

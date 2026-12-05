@@ -54,7 +54,10 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 템플릿의 권한을 바꿀 때마다 올린다. 템플릿의 template-version 태그 값과 같아야 한다 (테스트가 확인)
 # 사용자 계정의 스택은 사용자만 바꿀 수 있다 - 낮은 버전이면 화면이 "스택 업데이트 필요"를 띄운다
 # 2: 역할 이름 접두어, S3 템플릿 파일 정리, ecr:DeleteRepository, 버전 태그 (2026-10-06)
-TEMPLATE_VERSION=2
+# 3: ecs:CreateCluster(cluster/default 만), tag:GetResources (2026-12-06)
+# 4: ecs:RegisterTaskDefinition, ecs:CreateGateway, ecs:AssociateGatewayWithCluster - Express Mode 가 호출한 쪽 권한으로 부르는 동작 (2026-12-06)
+# 5: cloudwatch:DescribeAlarms, ecs:DescribeServices (읽기 전용) - 자동 복구의 배포 경보 대기, 연결된 계정의 INACTIVE 서비스 거르기 (2026-12-06)
+TEMPLATE_VERSION=5
 TEMPLATE_VERSION_TAG="template-version"
 
 # GitHub 설치 state (로그인 계획 Task 6) - 공개 콜백이 믿을 수 있게 (사용자, 블록)을 서명한 짧은 JWT. 액세스 토큰과 종류(typ)로 구분한다
@@ -1055,7 +1058,8 @@ class Github_Service:
     @staticmethod
     def services_github_app_jwt() -> str:
         now=int(time.time())
-        payload={"iat": now - 60, "exp": now + 600, "iss": settings.github_app_id}
+        # exp 는 GitHub 시계 기준 10분을 넘으면 401 ("exp is too far in the future") - 딱 600초면 내 시계가 조금만 빨라도 거부된다 (2026-12-06 실제 확인, 2초 차이). 9분으로 여유를 둔다
+        payload={"iat": now - 60, "exp": now + 540, "iss": settings.github_app_id}
         return jwt.encode(payload, settings.github_app_private_key, algorithm="RS256")
 
 
@@ -1120,7 +1124,8 @@ class Github_Service:
                 return response.json()["token"]
 
         except httpx.HTTPStatusError as e:
-            raise ValueError("GitHub 연결이 끊어졌습니다. 다시 설치해 주세요.") from e
+            # 응답 코드를 붙인다 - 401(앱 키·시계), 403(정지·권한), 404(설치 없음)를 구분해야 원인을 찾는다 (2026-12-06)
+            raise ValueError(f"GitHub 연결이 끊어졌습니다. 다시 설치해 주세요. (GitHub 응답 {e.response.status_code})") from e
 
 
     # 배포에 저장된 g_id(우리 번호)로 설치 토큰 받기 - GitHub API 는 GitHub 의 installation_id 를 받으므로 반드시 여기서 바꿔 준다

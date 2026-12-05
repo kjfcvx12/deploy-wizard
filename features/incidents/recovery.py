@@ -1,6 +1,6 @@
 import asyncio
 import logging
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException
@@ -15,11 +15,12 @@ from features.incidents.scheme import INCIDENT_ACTIVE_STATUSES
 from features.incidents.services import Incident_Service
 from features.incidents.recovery_state import (Recovery_State, DETAIL_MAX, RESUME_DETAIL, RESUME_SKIP_DETAIL, BOOKKEEPING_DETAIL, UNRECORDED_DETAIL,
                                                BOOKKEEPING_TRIES, BOOKKEEPING_RETRY_SECONDS)
-from features.express.services import Express_Service
+from features.express.services import Express_Service, Express_Error
 from features.envvars.services import Env_Service
 
 # 자동 복구 (D1) - CLAUDE.md Hard rule 3: 자동으로 하는 것은 재시작(같은 이미지로 갱신)과 직전 정상 이미지로 되돌리기 둘뿐이다.
-# 삭제·사양 변경·크기 조절은 하지 않는다. 호출하는 AWS API 는 update_express_gateway_service 하나 (docs/aws-notes.md "운영 복구")
+# 삭제·사양 변경·크기 조절은 하지 않는다. 쓰는 AWS API 는 update_express_gateway_service 하나 (docs/aws-notes.md "운영 복구")
+# 그 밖에는 읽기만 한다 - 배포 경보 상태(describe_services/describe_alarms)와 이번 배포 완료 대기(describe_express_gateway_service 등)
 # deploys / health 서비스는 이 파일을 거꾸로 import 하는 쪽과 순환하므로 쓰는 함수 안에서 불러온다
 # 기록 반영 재시도·포기·서버 재개는 recovery_state.py 에 있고, 아래 Recovery_Service 가 같은 이름으로 다시 내보낸다
 
@@ -33,6 +34,11 @@ DAILY_WINDOW_HOURS=24
 
 NOT_RECOVERED_REASON="자동 복구를 했지만 정상으로 돌아오지 않았습니다"
 NO_TARGET_REASON="되돌릴 이전 정상 버전이 없습니다 (정상으로 확인된 적이 있고 이미지가 남아 있는 직전 버전이 필요합니다)"
+# Express Mode 배포 경보(오류율)가 켜져 있으면 AWS 가 복구 배포를 취소한다 (2026-12-06 실제 확인, docs/worklog/2026-12-06.md "M9")
+ALARM_BLOCKED_DETAIL="Express Mode 배포 경보(오류율)가 꺼지지 않아 복구 배포를 보내지 않았습니다. 사용자 요청이 계속 오류를 받고 있을 수 있습니다. 고친 버전을 배포하거나 AWS 콘솔에서 서비스를 직접 확인하세요"
+ALARM_ROLLED_BACK_DETAIL="AWS 가 Express Mode 배포 경보 때문에 이번 복구 배포를 취소했습니다. 서비스는 복구 전 이미지 그대로입니다"
+# 경보가 아닌 이유(회로 차단기 - 새 작업이 뜨지 못함 등)로 AWS 가 취소한 경우. 뒤에 AWS 가 준 사유를 붙인다
+AWS_ROLLED_BACK_DETAIL="AWS 가 이번 복구 배포를 취소하고 이전 배포로 돌아갔습니다. 서비스는 복구 전 이미지 그대로입니다"
 
 
 class Recovery_Service:
@@ -94,16 +100,16 @@ class Recovery_Service:
 
 
     # 자동 복구 시작 - 배포별 잠금 안에서 규칙 표대로 실행한다. 어떤 오류도 needs_action 으로 끝낸다 (recovering 에 멈추지 않는다)
-    # updater/waiter/sleeper/checker 는 시험용 - 각각 AWS 갱신, 갱신 완료 대기, 기다림, 헬스 점검을 대신한다
+    # updater/waiter/sleeper/checker/alarm_reader 는 시험용 - 각각 AWS 갱신, 갱신 완료 대기, 기다림, 헬스 점검, 배포 경보 상태 읽기를 대신한다
     @staticmethod
-    async def services_recovery_start(db:AsyncSession, i_id:int, updater=None, waiter=None, sleeper=None, checker=None) -> None:
+    async def services_recovery_start(db:AsyncSession, i_id:int, updater=None, waiter=None, sleeper=None, checker=None, alarm_reader=None) -> None:
         try:
             incident=await Recovery_Service.services_recovery_get_active(db, i_id)
             if incident is None:
                 return
 
             async with keyed_lock(RECOVERY_LOCKS, (id(asyncio.get_running_loop()), incident.d_id)):
-                await Recovery_Service.services_recovery_run(db, i_id, updater, waiter, sleeper, checker)
+                await Recovery_Service.services_recovery_run(db, i_id, updater, waiter, sleeper, checker, alarm_reader)
 
         except Exception as e:
             logger.warning("자동 복구 실패 i_id=%s : %s", i_id, mask_text(str(e))[:200])
@@ -122,7 +128,7 @@ class Recovery_Service:
 
     # 규칙 표 실행 - bad_release 는 되돌리기만, 그 밖에는 재시작 -> (안 되면) 되돌리기. 대상이 없으면 되돌리기는 하지 않는다
     @staticmethod
-    async def services_recovery_run(db:AsyncSession, i_id:int, updater, waiter, sleeper, checker) -> None:
+    async def services_recovery_run(db:AsyncSession, i_id:int, updater, waiter, sleeper, checker, alarm_reader=None) -> None:
         from features.deploys.services import Deploy_Service
 
         incident=await Recovery_Service.services_recovery_get_active(db, i_id)
@@ -149,20 +155,24 @@ class Recovery_Service:
                     reason=NO_TARGET_REASON
                     break
 
-            outcome, why=await Recovery_Service.services_recovery_act(db, incident, action, release, updater, waiter, sleeper, checker)
+            outcome, why=await Recovery_Service.services_recovery_act(db, incident, action, release, updater, waiter, sleeper, checker, alarm_reader)
             if outcome in ('ok', 'closed'):
                 return
             if outcome == 'halt':
                 reason=why
                 break
+            # 마지막으로 실패한 동작의 이유를 남긴다 - AWS 가 취소했으면 그 사유, 아니면 "정상으로 돌아오지 않음"
+            reason=why or NOT_RECOVERED_REASON
 
         await Recovery_Service.services_recovery_give_up(db, i_id, reason)
 
 
-    # 동작 하나 - recovering 으로 바꾸고 시도를 기록한 뒤 갱신 -> 완료 대기 -> 대기 -> 검증. 'ok'|'failed'|'closed'(그 사이 인시던트가 닫힘)를 돌려준다
+    # 동작 하나 - recovering 으로 바꾸고 시도를 기록한 뒤 경보 대기 -> 갱신 -> 이번 배포 완료 대기 -> 대기 -> 검증. 'ok'|'failed'|'halt'|'closed'(그 사이 인시던트가 닫힘)를 돌려준다
     @staticmethod
-    async def services_recovery_act(db:AsyncSession, incident:Incident, action:str, release, updater, waiter, sleeper, checker) -> tuple[str, str | None]:
+    async def services_recovery_act(db:AsyncSession, incident:Incident, action:str, release, updater, waiter, sleeper, checker,
+                                    alarm_reader=None) -> tuple[str, str | None]:
         from features.deploys.services import Deploy_Service
+        from features.health.services import Health_Service
 
         i_id, d_id=incident.i_id, incident.d_id
         rel_id, rel_image=(release.d_r_id, release.image_uri) if release else (None, None)
@@ -178,6 +188,7 @@ class Recovery_Service:
         result, detail, halt='failed', None, None
         update_attempted=False
         update_rejected=False
+        rolled_back=False
 
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id)
@@ -199,23 +210,47 @@ class Recovery_Service:
             await db.commit()
 
             if halt is None:
-                update=updater or Express_Service.services_express_update
-                update_attempted=True
+                # 경보 대기·갱신·완료 대기 동안 헬스체크를 멈춘다 - 복구 중의 실패로 새 인시던트를 열지 않게. 어떻게 끝나도 다시 켠다
+                Health_Service.services_health_pause(d_id)
                 try:
-                    await asyncio.to_thread(update, session, service_arn, image_uri, port, path, environment=environment)
-                except Exception as e:
-                    # AWS 가 깨끗이 거절했거나 보내기 전에 막힌 경우만 아무것도 적용되지 않은 것으로 본다
-                    update_rejected=Recovery_State.services_recovery_update_rejected(e)
-                    raise
+                    halt=await Recovery_Service.services_recovery_wait_alarm(session, service_arn, alarm_reader, sleeper)
 
-                wait=waiter or Express_Service.services_express_wait
-                await asyncio.to_thread(wait, session, service_arn)
+                    # 경보를 기다리는 사이(최대 RECOVERY_ALARM_WAIT_SECONDS) 배포가 멈췄거나 자동 복구가 꺼졌을 수 있다 - 보내기 직전에 다시 확인
+                    if halt is None:
+                        halt=await Recovery_Service.services_recovery_check_final(db, i_id, d_id)
+                        await db.commit()
 
-                if await Recovery_Service.services_recovery_verify(db, d_id, sleeper, checker):
+                    if halt is None:
+                        # 갱신 직전 시각 - 대기가 직전 배포(이미 SUCCESSFUL)를 이번 배포로 보지 않게 그 뒤에 생긴 배포만 본다
+                        since=datetime.now(timezone.utc)
+                        update=updater or Express_Service.services_express_update
+                        update_attempted=True
+                        try:
+                            await asyncio.to_thread(update, session, service_arn, image_uri, port, path, environment=environment)
+                        except Exception as e:
+                            # AWS 가 깨끗이 거절했거나 보내기 전에 막힌 경우만 아무것도 적용되지 않은 것으로 본다
+                            update_rejected=Recovery_State.services_recovery_update_rejected(e)
+                            raise
+
+                        wait=waiter or Express_Service.services_express_wait
+                        try:
+                            await asyncio.to_thread(wait, session, service_arn, since=since)
+                        except Express_Error as e:
+                            # ROLLBACK_FAILED 는 서비스가 어느 이미지인지 알 수 없어 예전처럼 다룬다 (되돌리기면 표식을 남긴다)
+                            if "ROLLBACK_SUCCESSFUL" not in str(e):
+                                raise
+                            # AWS 가 이번 배포를 취소했다 - 서비스는 복구 전 이미지 그대로라 기록(deploys.image_uri)이 맞다. 표식을 남기지 않는다
+                            rolled_back=True
+                            update_rejected=True
+                            detail=Recovery_Service.services_recovery_rolled_back_detail(e)
+                finally:
+                    Health_Service.services_health_resume(d_id)
+
+                if halt is None and not rolled_back and await Recovery_Service.services_recovery_verify(db, d_id, sleeper, checker):
                     if action == 'rollback':
                         halt=await Recovery_Service.services_recovery_apply_rollback(d_id, rel_id, start_image, sleeper)
                     result='ok' if halt is None else 'failed'
-                else:
+                elif halt is None and not rolled_back:
                     detail="복구 뒤 정상으로 확인되지 않았습니다"
 
             detail=halt or detail
@@ -234,8 +269,9 @@ class Recovery_Service:
 
         if halt is not None:
             return 'halt', halt
+        # AWS 가 취소한 경우는 그 사유를 넘긴다 - 'halt' 가 아니라 'failed' 라 재시작이 취소돼도 되돌리기는 이어서 한다
         if result != 'ok':
-            return 'failed', None
+            return 'failed', detail if rolled_back else None
 
         now=Incident_Service.services_incident_now()
         if not await Incident_Crud.crud_incident_transition(db, i_id, ('recovering',), 'resolved', {"resolved_at": now}):
@@ -246,6 +282,37 @@ class Recovery_Service:
         await db.refresh(incident)
         await Incident_Service.services_incident_notify(db, incident, 'incident_recovered')
         return 'ok', None
+
+
+    # AWS 가 복구 배포를 취소했을 때(ROLLBACK_SUCCESSFUL) 남길 글 - 사유에 경보가 있으면 경보 문구, 아니면 AWS 사유를 붙인 일반 문구
+    @staticmethod
+    def services_recovery_rolled_back_detail(e:Exception) -> str:
+        text=str(e)
+        if "alarm" in text.lower():
+            return ALARM_ROLLED_BACK_DETAIL
+
+        # Express_Error 는 "배포 실패 (상태) :사유" 형태 - 사유만 떼어 붙인다
+        reason=text.split(" :", 1)[1].strip() if " :" in text else text.strip()
+        return mask_text(f"{AWS_ROLLED_BACK_DETAIL} (사유: {reason or '사유 없음'})")[:DETAIL_MAX]
+
+
+    # 배포 경보가 켜져 있으면 꺼지길 기다린다 - 켜진 채 보내면 AWS 가 이번 배포를 취소한다 (2026-12-06 실제 확인)
+    # 기다린 시간은 잠든 횟수로 센다. 끝까지 켜져 있으면 멈출 이유를, 꺼졌거나 모르면(템플릿 v4 계정 등) None
+    @staticmethod
+    async def services_recovery_wait_alarm(session, service_arn:str, alarm_reader=None, sleeper=None) -> str | None:
+        read=alarm_reader or Express_Service.services_express_rollback_alarm_state
+        sleep=sleeper or asyncio.sleep
+        # 간격이 0 이하로 설정돼도 끝나도록 최소 1초로 센다
+        poll=max(settings.recovery_alarm_poll_seconds, 1)
+        waited=0
+
+        state=await asyncio.to_thread(read, session, service_arn)
+        while state == "ALARM" and waited < settings.recovery_alarm_wait_seconds:
+            await sleep(poll)
+            waited+=poll
+            state=await asyncio.to_thread(read, session, service_arn)
+
+        return ALARM_BLOCKED_DETAIL if state == "ALARM" else None
 
 
     # AWS 를 부르기 직전 확인 - 배포가 running 이고 자동 복구가 켜져 있고 인시던트가 아직 처리 중인지. 안 되면 이유, 되면 None (시도 횟수는 이미 기록했으니 세지 않는다)
