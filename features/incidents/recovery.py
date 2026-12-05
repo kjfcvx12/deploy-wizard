@@ -37,6 +37,8 @@ NO_TARGET_REASON="되돌릴 이전 정상 버전이 없습니다 (정상으로 �
 # Express Mode 배포 경보(오류율)가 켜져 있으면 AWS 가 복구 배포를 취소한다 (2026-12-06 실제 확인, docs/worklog/2026-12-06.md "M9")
 ALARM_BLOCKED_DETAIL="Express Mode 배포 경보(오류율)가 꺼지지 않아 복구 배포를 보내지 않았습니다. 사용자 요청이 계속 오류를 받고 있을 수 있습니다. 고친 버전을 배포하거나 AWS 콘솔에서 서비스를 직접 확인하세요"
 ALARM_ROLLED_BACK_DETAIL="AWS 가 Express Mode 배포 경보 때문에 이번 복구 배포를 취소했습니다. 서비스는 복구 전 이미지 그대로입니다"
+# 경보가 아닌 이유(회로 차단기 - 새 작업이 뜨지 못함 등)로 AWS 가 취소한 경우. 뒤에 AWS 가 준 사유를 붙인다
+AWS_ROLLED_BACK_DETAIL="AWS 가 이번 복구 배포를 취소하고 이전 배포로 돌아갔습니다. 서비스는 복구 전 이미지 그대로입니다"
 
 
 class Recovery_Service:
@@ -159,6 +161,8 @@ class Recovery_Service:
             if outcome == 'halt':
                 reason=why
                 break
+            # 마지막으로 실패한 동작의 이유를 남긴다 - AWS 가 취소했으면 그 사유, 아니면 "정상으로 돌아오지 않음"
+            reason=why or NOT_RECOVERED_REASON
 
         await Recovery_Service.services_recovery_give_up(db, i_id, reason)
 
@@ -184,6 +188,7 @@ class Recovery_Service:
         result, detail, halt='failed', None, None
         update_attempted=False
         update_rejected=False
+        rolled_back=False
 
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id)
@@ -205,8 +210,6 @@ class Recovery_Service:
             await db.commit()
 
             if halt is None:
-                rolled_back=False
-
                 # 경보 대기·갱신·완료 대기 동안 헬스체크를 멈춘다 - 복구 중의 실패로 새 인시던트를 열지 않게. 어떻게 끝나도 다시 켠다
                 Health_Service.services_health_pause(d_id)
                 try:
@@ -236,10 +239,10 @@ class Recovery_Service:
                             # ROLLBACK_FAILED 는 서비스가 어느 이미지인지 알 수 없어 예전처럼 다룬다 (되돌리기면 표식을 남긴다)
                             if "ROLLBACK_SUCCESSFUL" not in str(e):
                                 raise
-                            # AWS 가 배포 경보로 이번 배포를 취소했다 - 서비스는 복구 전 이미지 그대로라 기록(deploys.image_uri)이 맞다. 표식을 남기지 않는다
+                            # AWS 가 이번 배포를 취소했다 - 서비스는 복구 전 이미지 그대로라 기록(deploys.image_uri)이 맞다. 표식을 남기지 않는다
                             rolled_back=True
                             update_rejected=True
-                            detail=ALARM_ROLLED_BACK_DETAIL
+                            detail=Recovery_Service.services_recovery_rolled_back_detail(e)
                 finally:
                     Health_Service.services_health_resume(d_id)
 
@@ -266,8 +269,9 @@ class Recovery_Service:
 
         if halt is not None:
             return 'halt', halt
+        # AWS 가 취소한 경우는 그 사유를 넘긴다 - 'halt' 가 아니라 'failed' 라 재시작이 취소돼도 되돌리기는 이어서 한다
         if result != 'ok':
-            return 'failed', None
+            return 'failed', detail if rolled_back else None
 
         now=Incident_Service.services_incident_now()
         if not await Incident_Crud.crud_incident_transition(db, i_id, ('recovering',), 'resolved', {"resolved_at": now}):
@@ -278,6 +282,18 @@ class Recovery_Service:
         await db.refresh(incident)
         await Incident_Service.services_incident_notify(db, incident, 'incident_recovered')
         return 'ok', None
+
+
+    # AWS 가 복구 배포를 취소했을 때(ROLLBACK_SUCCESSFUL) 남길 글 - 사유에 경보가 있으면 경보 문구, 아니면 AWS 사유를 붙인 일반 문구
+    @staticmethod
+    def services_recovery_rolled_back_detail(e:Exception) -> str:
+        text=str(e)
+        if "alarm" in text.lower():
+            return ALARM_ROLLED_BACK_DETAIL
+
+        # Express_Error 는 "배포 실패 (상태) :사유" 형태 - 사유만 떼어 붙인다
+        reason=text.split(" :", 1)[1].strip() if " :" in text else text.strip()
+        return mask_text(f"{AWS_ROLLED_BACK_DETAIL} (사유: {reason or '사유 없음'})")[:DETAIL_MAX]
 
 
     # 배포 경보가 켜져 있으면 꺼지길 기다린다 - 켜진 채 보내면 AWS 가 이번 배포를 취소한다 (2026-12-06 실제 확인)

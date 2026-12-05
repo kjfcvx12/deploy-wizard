@@ -224,3 +224,106 @@ async def test_recovery_rechecks_after_alarm_wait(db, notified, monkeypatch):
     assert fakes.updates == []
     assert (await fresh_incident(i_id)).status == 'needs_action'
     assert d_id not in Health_Service.paused_d_ids
+
+
+# 회로 차단기 같은 다른 이유로 AWS 가 취소하면 경보 탓으로 적지 않는다 - 사유(마스킹)를 붙이고, 이미지는 그대로라 표식도 남기지 않는다
+@pytest.mark.asyncio
+async def test_recovery_aws_rollback_other_reason_not_blamed_on_alarm(db, notified):
+    from features.incidents.recovery import AWS_ROLLED_BACK_DETAIL, UNRECORDED_DETAIL, BOOKKEEPING_DETAIL
+    from recovery_helpers import TOKEN
+
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id, kind='bad_release')
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+
+    def breaker_waiter(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        raise Express_Error(f"배포 실패 (ROLLBACK_SUCCESSFUL) :ECS deployment circuit breaker: tasks failed to start. {TOKEN}")
+
+    kwargs["waiter"]=breaker_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    rows=await action_rows(i_id)
+    assert [(row.action, row.result) for row in rows] == [('rollback', 'failed')]
+    detail=rows[0].detail
+    assert detail != ALARM_ROLLED_BACK_DETAIL
+    assert detail.startswith(AWS_ROLLED_BACK_DETAIL)
+    assert "circuit breaker" in detail
+    assert TOKEN not in detail
+    assert not detail.startswith((BOOKKEEPING_DETAIL, UNRECORDED_DETAIL))
+    assert len(detail) <= 500
+    assert (await fresh_incident(i_id)).status == 'needs_action'
+
+
+# 재시작을 AWS 가 취소해도 계획대로 되돌리기를 이어서 한다
+@pytest.mark.asyncio
+async def test_recovery_cancelled_restart_still_tries_rollback(db, notified):
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id)
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+
+    def first_cancelled_waiter(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        if len(fakes.waits) == 1:
+            raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=first_cancelled_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    assert [update[2] for update in fakes.updates] == [CUR_IMAGE, PREV_IMAGE]
+    rows=await action_rows(i_id)
+    assert [(row.action, row.result) for row in rows] == [('restart', 'failed'), ('rollback', 'ok')]
+    assert rows[0].detail == ALARM_ROLLED_BACK_DETAIL
+    assert (await fresh_incident(i_id)).status == 'resolved'
+
+
+# 마지막 동작을 AWS 가 취소하면 인시던트 근거·알림에 "복구했지만 정상으로 안 돌아옴" 대신 취소 사유가 남는다
+@pytest.mark.asyncio
+async def test_recovery_cancelled_final_action_reason_in_evidence(db, notified):
+    from features.incidents.recovery import NOT_RECOVERED_REASON
+
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id, kind='bad_release')
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+
+    def cancelled_waiter(session, service_arn, on_progress=None, since=None):
+        raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=cancelled_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    incident=await fresh_incident(i_id)
+    assert incident.status == 'needs_action'
+    assert incident.evidence.endswith(f"자동 복구: {ALARM_ROLLED_BACK_DETAIL}")
+    assert NOT_RECOVERED_REASON not in incident.evidence
+    assert (i_id, 'incident_needs_action') in notified
+
+
+# 재시작이 취소된 뒤 되돌리기가 평범하게 정상으로 안 돌아오면, 근거는 마지막 동작 기준("정상으로 돌아오지 않음")이다
+@pytest.mark.asyncio
+async def test_recovery_cancelled_restart_then_failed_rollback_reason(db, notified):
+    from features.incidents.recovery import NOT_RECOVERED_REASON
+
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id)
+    fakes=Fakes(healthy_images=())
+    kwargs=fakes.kwargs()
+
+    def first_cancelled_waiter(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        if len(fakes.waits) == 1:
+            raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=first_cancelled_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    incident=await fresh_incident(i_id)
+    assert incident.status == 'needs_action'
+    assert incident.evidence.endswith(f"자동 복구: {NOT_RECOVERED_REASON}")
