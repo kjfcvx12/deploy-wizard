@@ -197,7 +197,12 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 
 ### 운영 복구 (2026-11-10, 실제 AWS 미검증)
 
-자동 복구(`features/incidents/recovery.py`)가 쓰는 AWS 호출은 위 "API" 표의 `update_express_gateway_service` 하나뿐이다 (`services_express_update`, 대기는 `services_express_wait`). 다른 호출은 쓰지 않는다 — 삭제·사양 변경·크기 조절·로그/이벤트 수집 없음.
+자동 복구(`features/incidents/recovery.py`)가 쓰는 AWS **쓰기**는 위 "API" 표의 `update_express_gateway_service` 하나뿐이다 (`services_express_update`). 그 밖에는 읽기만 한다: 배포 경보 상태(`ecs.describe_services` + `cloudwatch.describe_alarms`, 위 "Express 배포 경보 읽기")와 이번 배포 완료 대기(`services_express_wait(..., since=)` - `describe_express_gateway_service`·`list_service_deployments`·`describe_service_deployments`). 삭제·사양 변경·크기 조절·경보/배포 설정 변경·로그/이벤트 수집 없음.
+
+- **배포 경보 (2026-12-06 실제 확인, `docs/worklog/2026-12-06.md` "M9")**: Express Mode 는 서비스마다 오류율 경보 `RollbackAlarm` 을 배포 설정에 걸어 둔다(rollback=true, CANARY 5 %, bake 3분). 나쁜 버전이 5xx 를 내는 동안 경보가 `ALARM` 이라 그때 보낸 갱신(우리 되돌리기·재시작)은 ECS 가 bake 중에 취소한다 - 배포 상태 `ROLLBACK_SUCCESSFUL`, 사유 `Service deployment rolled back because of one or more active alarms.`, 서비스는 나쁜 이미지 그대로. Express API 에는 경보·배포 설정 인자가 없다. 트래픽이 없으면 경보가 꺼진다(`notBreaching`) - 마법사의 1분 헬스체크만으로도 `ALARM` 이 유지된다.
+- **그래서 복구 순서** (`Recovery_Service.services_recovery_act`): 이 배포의 헬스체크를 멈춤(`Health_Service.services_health_pause`) -> 경보를 `RECOVERY_ALARM_POLL_SECONDS`(30초)마다 읽으며 `RECOVERY_ALARM_WAIT_SECONDS`(600초, 잠든 횟수로 셈)까지 기다림 -> 끝까지 `ALARM` 이면 갱신을 보내지 않고 멈춤(`ALARM_BLOCKED_DETAIL`, `needs_action`). `OK` 거나 모르면(`None`, 템플릿 v4 이하 계정 포함) 예전처럼 진행 -> 기다리는 사이 바뀌었을 수 있어 직전 확인(`services_recovery_check_final`)을 한 번 더 -> 보내기 직전 UTC 시각을 `since` 로 잡고 갱신 -> `services_express_wait(..., since=)` 로 **이번 배포**만 기다림 -> 헬스체크 다시 켬(어떻게 끝나도 `finally`) -> 검증.
+- 대기가 `ROLLBACK_SUCCESSFUL` 로 끝나면(AWS 가 이번 배포를 취소하고 이전 배포로 돌아감) 조치는 `failed`, 사유는 `ALARM_ROLLED_BACK_DETAIL`("AWS 가 … 취소했습니다. 서비스는 복구 전 이미지 그대로입니다"). 이미지가 그대로라 배포 기록이 맞으므로 되돌리기여도 "기록 미반영" 표식을 남기지 않는다. `ROLLBACK_FAILED` 는 서비스가 어느 이미지인지 알 수 없어 예전처럼 다룬다(되돌리기면 표식을 남긴다).
+- **알려진 빈틈 (범위 밖)**: 나쁜 버전이 5xx 를 내는 동안 사용자가 고친 커밋을 보통 재배포해도 같은 경보에 걸려 취소될 수 있다. 파이프라인은 헬스체크를 멈추지 않는다.
 
 - **재시작** = 지금 `image_uri` 그대로 `update` 호출. Express Mode가 이미지가 같을 때 작업(Task)을 실제로 다시 띄우는지는 **미검증**이다. 안 띄운다면 재시작은 효과가 없고, 검증(정상 3연속)에 실패해 곧바로 되돌리기로 넘어간다.
 - **되돌리기** = 직전 정상 릴리스(`deploy_releases.state='previous'`, `healthy_since`가 있고 `image_uri`가 있는 것)의 이미지로 `update` 호출. 그 이미지가 ECR에 **아직 있어야** 한다. `scripts/session_end.py`(`services_deploy_session_end`)와 배포 삭제는 저장소를 지우므로, 그때 그 배포의 `previous` 릴리스를 `old`로 바꿔 되돌리기 대상에서 뺀다 (`current` 행은 다시 켤 때 같은 태그로 다시 빌드되니 둔다). 없는 이미지로 `update`를 부르면 Express `update`는 이미지 문자열을 **그대로 받아들이고** 실패는 작업 시작 시점(서킷 브레이커·`services_express_wait` 시간 초과)에야 드러날 가능성이 크다 — **미검증**. 그 경우 시도는 `failed`, 인시던트는 `needs_action`이 된다.
@@ -205,7 +210,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 - 자동 재시작·되돌리기는 **지금 저장된 환경변수 값**을 보낸다. 저장만 하고 아직 배포하지 않은 환경변수 수정이 재시작과 함께 반영될 수 있다 (감수한 위험).
 - 되돌리기는 릴리스마다 저장하지 않는 **지금의 포트·`health_check_path`**를 그대로 쓴다. 그 사이 포트를 바꿨다면 이전 이미지가 맞지 않아 검증이 실패하고 `needs_action`이 된다.
 - [ ] 같은 이미지 `update`가 새 배포(작업 교체)를 일으키는가
-- [ ] 이미지만 바꾼 `update`가 `ROLLBACK_*` 배포 상태를 거치지 않고 끝나는가 (`services_express_wait`가 실패로 읽는 상태)
+- [x] 이미지만 바꾼 `update`가 `ROLLBACK_*` 배포 상태를 거치지 않고 끝나는가 - 배포 경보가 `ALARM` 이면 **아니다** (`ROLLBACK_SUCCESSFUL`, 2026-12-06 실제 확인). 경보가 꺼진 상태의 되돌리기 성공은 아직 실제로 보지 못했다
 
 ## 비용
 
