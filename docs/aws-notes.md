@@ -135,7 +135,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | 2026-10-06 | 버전 표시: 위임 역할에 태그 `template-version: '2'` + 자기 역할에 대한 `iam:GetRole` | 화면이 버전을 못 읽어 0으로 보고 "스택 업데이트 필요"를 띄운다 |
 | 2026-12-06 | v3: `ecs:CreateCluster`(`cluster/default`만), `tag:GetResources` | 계정에 default 클러스터가 없으면 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:CreateCluster`, 실제 확인) / `session_end.py`·`cleanup.py`가 연결된 계정 리소스를 "확인 못 함" |
 | 2026-12-06 | v4: `ecs:RegisterTaskDefinition`, `ecs:CreateGateway`, `ecs:AssociateGatewayWithCluster` - Express Mode 가 호출한 쪽 권한으로 부르는 동작 ([Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonelasticcontainerservice.html) 의 `CreateExpressGatewayService`·`UpdateExpressGatewayService` 행) | 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:RegisterTaskDefinition`, 실제 확인) |
-| 2026-12-06 | v5: `cloudwatch:DescribeAlarms`, `ecs:DescribeServices` (Sid `RecoveryRead`, 읽기 전용) - 자동 복구가 Express 배포 경보(`RollbackAlarm`)가 꺼지기를 기다리는 데 쓴다 | 경보 상태를 못 읽어(AccessDenied → `None`) 자동 복구가 경보를 기다리지 않고 예전처럼 진행된다 |
+| 2026-12-06 | v5: `cloudwatch:DescribeAlarms`, `ecs:DescribeServices` (Sid `RecoveryRead`, 읽기 전용) - 자동 복구가 Express 배포 경보(`RollbackAlarm`)가 꺼지기를 기다리는 데 쓴다 | 경보 상태를 못 읽어(AccessDenied → `None`) 자동 복구가 경보를 기다리지 않고 예전처럼 진행된다. `ecs:DescribeServices` 가 없으면 `services_express_list_managed` 의 INACTIVE 거르기도 연결된 계정에서 조용히 "남겨 둠"으로 떨어진다 (v5 부터 동작) |
 
 **템플릿의 권한을 바꾸면 반드시 함께:** 템플릿의 `template-version` 태그 값과 `features/accounts/services.py`의 `TEMPLATE_VERSION`을 같이 올린다(어긋나면 테스트가 깨진다). 그러면 기존 연결의 화면에 "스택 업데이트 필요"와 [스택 업데이트] 버튼이 자동으로 뜬다. 사용자 계정의 역할은 사용자만 바꿀 수 있어서 우리가 대신 업데이트할 수 없다. **퀵 생성 링크를 쓰는 서버라면 한 가지 더:** 공개되는 객체 이름이 `templates/deploy_wizard_role-v<TEMPLATE_VERSION>.yaml` 이므로, 버전을 올린 뒤에는 `python scripts/publish_template.py --yes` 를 다시 실행하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꿔야 한다. 안 하면 새로 연결하는 계정이 옛 템플릿으로 스택을 만들어 곧바로 "스택 업데이트 필요"가 뜬다.
 
@@ -201,15 +201,15 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 
 - **배포 경보 (2026-12-06 실제 확인, `docs/worklog/2026-12-06.md` "M9")**: Express Mode 는 서비스마다 오류율 경보 `RollbackAlarm` 을 배포 설정에 걸어 둔다(rollback=true, CANARY 5 %, bake 3분). 나쁜 버전이 5xx 를 내는 동안 경보가 `ALARM` 이라 그때 보낸 갱신(우리 되돌리기·재시작)은 ECS 가 bake 중에 취소한다 - 배포 상태 `ROLLBACK_SUCCESSFUL`, 사유 `Service deployment rolled back because of one or more active alarms.`, 서비스는 나쁜 이미지 그대로. Express API 에는 경보·배포 설정 인자가 없다. 트래픽이 없으면 경보가 꺼진다(`notBreaching`) - 마법사의 1분 헬스체크만으로도 `ALARM` 이 유지된다.
 - **그래서 복구 순서** (`Recovery_Service.services_recovery_act`): 이 배포의 헬스체크를 멈춤(`Health_Service.services_health_pause`) -> 경보를 `RECOVERY_ALARM_POLL_SECONDS`(30초)마다 읽으며 `RECOVERY_ALARM_WAIT_SECONDS`(600초, 잠든 횟수로 셈)까지 기다림 -> 끝까지 `ALARM` 이면 갱신을 보내지 않고 멈춤(`ALARM_BLOCKED_DETAIL`, `needs_action`). `OK` 거나 모르면(`None`, 템플릿 v4 이하 계정 포함) 예전처럼 진행 -> 기다리는 사이 바뀌었을 수 있어 직전 확인(`services_recovery_check_final`)을 한 번 더 -> 보내기 직전 UTC 시각을 `since` 로 잡고 갱신 -> `services_express_wait(..., since=)` 로 **이번 배포**만 기다림 -> 헬스체크 다시 켬(어떻게 끝나도 `finally`) -> 검증.
-- 대기가 `ROLLBACK_SUCCESSFUL` 로 끝나면(AWS 가 이번 배포를 취소하고 이전 배포로 돌아감) 조치는 `failed`, 사유는 `ALARM_ROLLED_BACK_DETAIL`("AWS 가 … 취소했습니다. 서비스는 복구 전 이미지 그대로입니다"). 이미지가 그대로라 배포 기록이 맞으므로 되돌리기여도 "기록 미반영" 표식을 남기지 않는다. `ROLLBACK_FAILED` 는 서비스가 어느 이미지인지 알 수 없어 예전처럼 다룬다(되돌리기면 표식을 남긴다).
+- 대기가 `ROLLBACK_SUCCESSFUL` 로 끝나면(AWS 가 이번 배포를 취소하고 이전 배포로 돌아감) 조치는 `failed`, 사유는 AWS 사유에 `alarm` 이 있으면 `ALARM_ROLLED_BACK_DETAIL`("AWS 가 Express Mode 배포 경보 때문에 … 취소했습니다. 서비스는 복구 전 이미지 그대로입니다"), 아니면(회로 차단기 등) `AWS_ROLLED_BACK_DETAIL` + 마스킹한 AWS 사유. 인시던트 근거·`incident_needs_action` 알림도 마지막 동작이 취소됐으면 이 사유를 쓴다. 재시작이 취소돼도 되돌리기는 이어서 한다. 이미지가 그대로라 배포 기록이 맞으므로 되돌리기여도 "기록 미반영" 표식을 남기지 않는다. `ROLLBACK_FAILED` 는 서비스가 어느 이미지인지 알 수 없어 예전처럼 다룬다(되돌리기면 표식을 남긴다).
 - **알려진 빈틈 (범위 밖)**: 나쁜 버전이 5xx 를 내는 동안 사용자가 고친 커밋을 보통 재배포해도 같은 경보에 걸려 취소될 수 있다. 파이프라인은 헬스체크를 멈추지 않는다.
 
-- **재시작** = 지금 `image_uri` 그대로 `update` 호출. Express Mode가 이미지가 같을 때 작업(Task)을 실제로 다시 띄우는지는 **미검증**이다. 안 띄운다면 재시작은 효과가 없고, 검증(정상 3연속)에 실패해 곧바로 되돌리기로 넘어간다.
+- **재시작** = 지금 `image_uri` 그대로 `update` 호출. 같은 이미지여도 새 서비스 배포가 생긴다 (2026-12-06 실제 확인 - 같은 커밋 825e20d 재배포 01:52:56 → 배포 01:52:58 생성, 02:00:57 `SUCCESSFUL`). 그 배포가 건강하지 않던 작업을 실제로 정상으로 되살리는지는 **미검증**이다. 안 되살리면 검증(정상 3연속)에 실패해 곧바로 되돌리기로 넘어간다.
 - **되돌리기** = 직전 정상 릴리스(`deploy_releases.state='previous'`, `healthy_since`가 있고 `image_uri`가 있는 것)의 이미지로 `update` 호출. 그 이미지가 ECR에 **아직 있어야** 한다. `scripts/session_end.py`(`services_deploy_session_end`)와 배포 삭제는 저장소를 지우므로, 그때 그 배포의 `previous` 릴리스를 `old`로 바꿔 되돌리기 대상에서 뺀다 (`current` 행은 다시 켤 때 같은 태그로 다시 빌드되니 둔다). 없는 이미지로 `update`를 부르면 Express `update`는 이미지 문자열을 **그대로 받아들이고** 실패는 작업 시작 시점(서킷 브레이커·`services_express_wait` 시간 초과)에야 드러날 가능성이 크다 — **미검증**. 그 경우 시도는 `failed`, 인시던트는 `needs_action`이 된다.
 - 인자는 파이프라인 재배포와 같다: `port`, `health_check_path`, 환경변수(`environment`)를 매번 같이 보낸다 (`primaryContainer`를 통째로 바꾸기 때문).
 - 자동 재시작·되돌리기는 **지금 저장된 환경변수 값**을 보낸다. 저장만 하고 아직 배포하지 않은 환경변수 수정이 재시작과 함께 반영될 수 있다 (감수한 위험).
 - 되돌리기는 릴리스마다 저장하지 않는 **지금의 포트·`health_check_path`**를 그대로 쓴다. 그 사이 포트를 바꿨다면 이전 이미지가 맞지 않아 검증이 실패하고 `needs_action`이 된다.
-- [ ] 같은 이미지 `update`가 새 배포(작업 교체)를 일으키는가
+- [x] 같은 이미지 `update`가 새 배포를 일으키는가 - **그렇다** (2026-12-06 실제 확인: 같은 커밋 825e20d→825e20d 재배포 01:52:56, 새 배포 01:52:58 생성, 02:00:57 `SUCCESSFUL`). 건강하지 않던 작업이 그 배포로 정상이 되는지는 아직 보지 못했다
 - [x] 이미지만 바꾼 `update`가 `ROLLBACK_*` 배포 상태를 거치지 않고 끝나는가 - 배포 경보가 `ALARM` 이면 **아니다** (`ROLLBACK_SUCCESSFUL`, 2026-12-06 실제 확인). 경보가 꺼진 상태의 되돌리기 성공은 아직 실제로 보지 못했다
 
 ## 비용

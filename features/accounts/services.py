@@ -54,6 +54,9 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 템플릿의 권한을 바꿀 때마다 올린다. 템플릿의 template-version 태그 값과 같아야 한다 (테스트가 확인)
 # 사용자 계정의 스택은 사용자만 바꿀 수 있다 - 낮은 버전이면 화면이 "스택 업데이트 필요"를 띄운다
 # 2: 역할 이름 접두어, S3 템플릿 파일 정리, ecr:DeleteRepository, 버전 태그 (2026-10-06)
+# 3: ecs:CreateCluster(cluster/default 만), tag:GetResources (2026-12-06)
+# 4: ecs:RegisterTaskDefinition, ecs:CreateGateway, ecs:AssociateGatewayWithCluster - Express Mode 가 호출한 쪽 권한으로 부르는 동작 (2026-12-06)
+# 5: cloudwatch:DescribeAlarms, ecs:DescribeServices (읽기 전용) - 자동 복구의 배포 경보 대기, 연결된 계정의 INACTIVE 서비스 거르기 (2026-12-06)
 TEMPLATE_VERSION=5
 TEMPLATE_VERSION_TAG="template-version"
 
