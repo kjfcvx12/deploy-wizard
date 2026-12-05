@@ -352,6 +352,38 @@ async def test_pipeline_redeploy_of_live_service_keeps_running_since(client, mon
     assert body["running_since"] == since.isoformat() and body["plan_notified_at"] == notified.isoformat()
 
 
+# 대기는 갱신·생성을 보내기 직전 시각(since)을 받는다 - 직전 배포의 성공을 보고 바로 끝나지 않게
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_arn", ["arn:svc", None])
+async def test_pipeline_wait_gets_since_taken_before_update_or_create(client, monkeypatch, service_arn):
+    from datetime import datetime, timezone
+
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    await stub_progress(d_id, **{**LIVE_FIELDS, "service_arn": service_arn, "status": "queued"})
+    sent, waited=[], {}
+
+    def fake_send(*_a, **_kw):
+        sent.append(datetime.now(timezone.utc))
+        return Express_Status(service_arn="arn:svc", service_name="dw-r-1")
+
+    def fake_wait(session, arn, on_progress=None, since=None):
+        waited.update(on_progress=on_progress, since=since)
+        return Express_Status(service_arn="arn:svc", endpoint="https://x.example")
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_write", staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_update", staticmethod(fake_send))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_create", staticmethod(fake_send))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_wait", staticmethod(fake_wait))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_remove_local", staticmethod(lambda *a, **kw: None))
+
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    assert (await client.get(f"/api/deploys/{d_id}")).json()["status"] == "running"
+    assert len(sent) == 1 and waited["on_progress"] is not None
+    assert waited["since"] is not None and waited["since"].tzinfo is not None and waited["since"] <= sent[0]
+
+
 # 멈춘 뒤 다시 켜면(running_since 가 비어 있음) 처음부터 다시 센다 - 시각이 채워지고 알림 기록이 비워진다
 @pytest.mark.asyncio
 async def test_pipeline_restart_after_stop_resets_running_since(client, monkeypatch):

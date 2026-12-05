@@ -1,5 +1,6 @@
 import time
 import logging
+from datetime import datetime
 import boto3
 from botocore.exceptions import ClientError
 from typing import Callable
@@ -136,6 +137,7 @@ class Express_Service:
                     status.deployment_status=detail[0].get("status")
                     status.deployment_reason=detail[0].get("statusReason")
                     status.lifecycle_stage=detail[0].get("lifecycleStage")
+                    status.deployment_created_at=detail[0].get("createdAt")
 
         except ecs.exceptions.ClientError:
             # 생성 직후에는 배포 기록이 아직 없을 수 있다
@@ -168,28 +170,33 @@ class Express_Service:
 
 
     # 배포가 끝날 때까지 폴링 - 진행 상황은 on_progress로 알린다
+    # since 를 주면 그 뒤에 생긴 배포만 본다. 갱신 직후 몇 초는 직전 배포(이미 SUCCESSFUL)가 최신으로 나오기 때문 (2026-12-06 실제 확인)
     @staticmethod
     def services_express_wait(session:boto3.Session, service_arn:str,
-                              on_progress:Callable[[str], None]|None=None) -> Express_Status:
+                              on_progress:Callable[[str], None]|None=None,
+                              since:datetime|None=None) -> Express_Status:
         deadline=time.monotonic() + settings.deploy_timeout
         last_message=None
 
         while time.monotonic() < deadline:
             status=Express_Service.services_express_describe(session, service_arn)
+            # 아직 이번 배포가 목록에 안 나왔다 - 끝난 것도 실패한 것도 아니다
+            not_started=since is not None and (status.deployment_created_at is None or status.deployment_created_at < since)
 
             message=" / ".join(filter(None, [
                 f"서비스 {status.status_code}",
-                f"배포 {status.deployment_status}" if status.deployment_status else None,
-                status.lifecycle_stage,
+                "배포 시작 대기" if not_started else None,
+                f"배포 {status.deployment_status}" if status.deployment_status and not not_started else None,
+                status.lifecycle_stage if not not_started else None,
             ]))
             if on_progress and message != last_message:
                 on_progress(message)
                 last_message=message
 
-            if status.deployment_status in DEPLOY_DONE and status.endpoint:
+            if not not_started and status.deployment_status in DEPLOY_DONE and status.endpoint:
                 return status
 
-            if status.deployment_status in DEPLOY_FAILED:
+            if not not_started and status.deployment_status in DEPLOY_FAILED:
                 raise Express_Error(
                     f"배포 실패 ({status.deployment_status}) :{status.deployment_reason or status.status_reason or '사유 없음'}"
                 )

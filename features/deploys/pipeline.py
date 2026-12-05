@@ -361,12 +361,15 @@ class Deploy_Pipeline:
 
         if service_arn:
             await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "기존 서비스에 새 버전을 배포합니다")
+            # 보내기 직전 시각 - 대기가 이 뒤에 생긴 배포만 보게 한다 (직전 배포의 성공으로 바로 끝나지 않게)
+            since=datetime.now(timezone.utc)
             await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
                                     result.port, result.health_check_path, environment=environment)
         else:
             await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "ECS Express Mode 서비스를 만듭니다")
             service_name=f"dw-{slug}-{d_id}"
             role_arns=await Deploy_Pipeline.pipeline_get_role_arns(deploy.aws_account_id)
+            since=datetime.now(timezone.utc)
             created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
                                             result.port, result.health_check_path, environment=environment,
                                             role_arns=role_arns, on_progress=buffer.buffer_add,
@@ -376,7 +379,8 @@ class Deploy_Pipeline:
             await Deploy_Pipeline.pipeline_update(d_id, service_name=created.service_name or service_name,
                                                   service_arn=service_arn)
 
-        status=await asyncio.to_thread(Express_Service.services_express_wait, session, service_arn, buffer.buffer_add)
+        status=await asyncio.to_thread(Express_Service.services_express_wait, session, service_arn, buffer.buffer_add,
+                                      since=since)
 
         buffer.step='running'
         buffer.buffer_add(f"배포 완료 :{status.endpoint}", 'cmd')

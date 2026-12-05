@@ -42,6 +42,7 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 
 배포 진행은 일반 ECS API로 본다: `list_service_deployments(service=arn)` → `describe_service_deployments(...)`.
 `status`: `PENDING` `IN_PROGRESS` `SUCCESSFUL` `STOPPED` `STOP_REQUESTED` `ROLLBACK_REQUESTED` `ROLLBACK_IN_PROGRESS` `ROLLBACK_SUCCESSFUL` `ROLLBACK_FAILED`
+`describe_service_deployments` 의 각 항목에는 `createdAt`(시간대 있는 datetime)이 있다 (botocore 1.43.x 서비스 모델, 2026-12-06 확인). `update_express_gateway_service` 직후 몇 초 동안은 `list_service_deployments(maxResults=1)` 가 **직전 배포(이미 SUCCESSFUL)** 를 돌려준다 (2026-12-06 실제 확인 - 갱신 3초 뒤 "배포 완료", 실제 끝은 8분 뒤). 그래서 `services_express_wait(..., since=)` 는 `createdAt` 이 없거나 `since` 보다 이른 배포를 "아직 시작 전"으로 보고 계속 기다린다. `since` 는 갱신·생성을 보내기 직전의 UTC 시각.
 
 우리 판정 (`features/express/services.py`): `SUCCESSFUL` + 공개 주소 → 완료 · `STOPPED`/`ROLLBACK_*` 완료 → 실패.
 
