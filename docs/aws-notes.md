@@ -46,6 +46,8 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 
 Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 + 2026-12-06 실제 확인, 템플릿 v5): Express Mode 는 서비스를 만들 때 지표 수식 경보 `<클러스터>/<서비스 이름>/RollbackAlarm`(예: `default/dw-deploy-test-app-private-1/RollbackAlarm`)을 만들고 `ecs.describe_services(cluster=str, services=[str])` 의 `services[0].deploymentConfiguration.alarms` 에 `{alarmNames:[...], rollback: true, enable: true}` 로 건다. 경보 상태는 `cloudwatch.describe_alarms(AlarmNames=[str])` → `MetricAlarms[].StateValue`(`OK`|`ALARM`|`INSUFFICIENT_DATA`) - 지표 수식 경보도 `MetricAlarms` 에 들어온다. `Express_Service.services_express_rollback_alarm_state(session, service_arn)` 이 읽기만 한다: 하나라도 `ALARM` → `"ALARM"`, 전부 `OK`/`INSUFFICIENT_DATA` → `"OK"`, 경보 설정이 없거나·클러스터 없는 옛 ARN·`ClientError`/`BotoCoreError`(템플릿 v4 이하의 AccessDenied 포함) → `None`(모름). 경보·배포 설정은 바꾸지 않는다.
 
+배포 실패 때 앱 로그 꼬리 읽기 (botocore 1.43.126 서비스 모델로 서명 확인 + 로그 위치는 2026-12-06 실제 확인, 템플릿 변경 없음 - `LogsRead` 에 `logs:DescribeLogStreams`·`logs:GetLogEvents` 가 이미 있다): 로그 위치는 `describe_express_gateway_service(serviceArn=)` → `service.activeConfigurations[0].primaryContainer.awsLogsConfiguration` = `{logGroup: "/aws/ecs/default/dw-<이름>-<16진 4자>", logStreamPrefix: "ecs"}`, 스트림 이름은 `ecs/Main/<작업 id>`. `logs.describe_log_streams(logGroupName=str, orderBy="LastEventTime", descending=True, limit=int)` → `logStreams[].logStreamName` (`orderBy=LastEventTime` 은 `logStreamNamePrefix` 와 같이 쓸 수 없어 접두어는 보내지 않는다), `logs.get_log_events(logGroupName=str, logStreamName=str, limit=int, startFromHead=False)` → `events[].message` (오래된 것부터). `Express_Service.services_express_app_log_tail(session, service_arn, limit=30)` 이 가장 최근 스트림의 마지막 줄들을 읽기만 한다 - 로그 설정·스트림이 없거나 `ClientError`/`BotoCoreError` 면 빈 목록. 파이프라인은 배포 단계가 `Express_Error` 로 실패하고 서비스 ARN 이 있을 때만 부르고, 줄마다 `mask_text` 를 거쳐 배포 로그(`앱 로그 (마지막 N줄)`)와 해설 입력에 붙인다. 근거: 장애 시험 D2(`server.js` 2번째 줄 `throw`)·D4(start 스크립트 없음)는 둘 다 `배포 실패 (ROLLBACK_FAILED) :No rollback candidate was found to run the rollback.` 로만 끝났고 실제 원인(스택 트레이스, `MODULE_NOT_FOUND`)은 이 로그에만 있었다.
+
 우리 판정 (`features/express/services.py`): `SUCCESSFUL` + 공개 주소 → 완료 · `STOPPED`/`ROLLBACK_*` 완료 → 실패.
 
 ## IAM 역할 (`scripts/setup_roles.py`)
@@ -155,7 +157,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 
 - [ ] `ecs:*ExpressGatewayService`가 `aws:RequestTag`/`aws:ResourceTag` 조건을 실제로 지원하는가
 - [ ] ECR 액션(`ecr:PutImage` 등)을 `arn:aws:ecr:*:*:repository/deploy-wizard/*`로 좁힐 수 있는가 (지금 템플릿은 `Resource: "*"`)
-- [ ] Express Mode가 만드는 CloudWatch 로그 그룹 이름 규칙 (지금 `logs:*`도 `Resource: "*"`)
+- [ ] Express Mode가 만드는 CloudWatch 로그 그룹 이름 규칙 (지금 `logs:*`도 `Resource: "*"`) - 2026-12-06 에 `/aws/ecs/default/dw-<이름>-<16진 4자>` 를 실제로 봤다 (위 "배포 실패 때 앱 로그 꼬리 읽기"). 규칙으로 확정하지는 않았다
 - [ ] 위임받은 세션(`get_assumed_session`)으로 `create_express_gateway_service` 호출 시, **대상 계정에** 새로 만든 두 실행 역할 ARN이 실제로 통하는가 — 코드는 2026-10-06부터 연결된 계정이면 `.env` 값이 아니라 그 계정의 역할 ARN을 넘긴다 (`services_aws_account_role_arns`). 그전에는 개발 계정 역할을 그대로 넘겨서 무조건 실패했을 것
 - [x] 사용자 계정에 `ecsTaskExecutionRole`이 **이미 있으면** 스택 생성이 이름 충돌로 실패한다 → 템플릿 역할 이름을 `DeployWizardEcs*`로 바꿔 해결 (2026-10-06)
 - [ ] 루트 자격증명은 `sts:AssumeRole`을 못 한다 — 우리 쪽(위임하는 쪽)은 IAM 사용자여야 한다

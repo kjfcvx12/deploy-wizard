@@ -17,7 +17,7 @@ from features.repos.scheme import Repo_App
 from features.dockerfiles.services import Dockerfile_Service
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.builds.services import Build_Service
-from features.express.services import Express_Service, SCALING_KEYS
+from features.express.services import Express_Service, Express_Error, SCALING_KEYS
 from features.explains.services import Explain_Service
 from features.accounts.services import Aws_Account_Service, Github_Service
 from features.envvars.services import Env_Service
@@ -359,28 +359,34 @@ class Deploy_Pipeline:
         if missing:
             buffer.buffer_add(f"값이 비어 있는 필수 환경변수가 있습니다 (그대로 배포합니다) :{', '.join(missing)}", 'warn')
 
-        if service_arn:
-            await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "기존 서비스에 새 버전을 배포합니다")
-            # 보내기 직전 시각 - 대기가 이 뒤에 생긴 배포만 보게 한다 (직전 배포의 성공으로 바로 끝나지 않게)
-            since=datetime.now(timezone.utc)
-            await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
-                                    result.port, result.health_check_path, environment=environment)
-        else:
-            await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "ECS Express Mode 서비스를 만듭니다")
-            service_name=f"dw-{slug}-{d_id}"
-            role_arns=await Deploy_Pipeline.pipeline_get_role_arns(deploy.aws_account_id)
-            since=datetime.now(timezone.utc)
-            created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
-                                            result.port, result.health_check_path, environment=environment,
-                                            role_arns=role_arns, on_progress=buffer.buffer_add,
-                                            cpu=cpu, memory=memory, scaling=scaling)
-            service_arn=created.service_arn
-            # arn은 받자마자 저장한다. 이후에 실패해도 정리할 수 있어야 한다
-            await Deploy_Pipeline.pipeline_update(d_id, service_name=created.service_name or service_name,
-                                                  service_arn=service_arn)
+        # 앱이 켜지자마자 죽으면 Express 오류 문구로는 원인을 알 수 없다 - 앱 컨테이너 로그 꼬리를 붙인다 (2026-12-06 장애 시험 D2·D4)
+        try:
+            if service_arn:
+                await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "기존 서비스에 새 버전을 배포합니다")
+                # 보내기 직전 시각 - 대기가 이 뒤에 생긴 배포만 보게 한다 (직전 배포의 성공으로 바로 끝나지 않게)
+                since=datetime.now(timezone.utc)
+                await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
+                                        result.port, result.health_check_path, environment=environment)
+            else:
+                await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "ECS Express Mode 서비스를 만듭니다")
+                service_name=f"dw-{slug}-{d_id}"
+                role_arns=await Deploy_Pipeline.pipeline_get_role_arns(deploy.aws_account_id)
+                since=datetime.now(timezone.utc)
+                created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
+                                                result.port, result.health_check_path, environment=environment,
+                                                role_arns=role_arns, on_progress=buffer.buffer_add,
+                                                cpu=cpu, memory=memory, scaling=scaling)
+                service_arn=created.service_arn
+                # arn은 받자마자 저장한다. 이후에 실패해도 정리할 수 있어야 한다
+                await Deploy_Pipeline.pipeline_update(d_id, service_name=created.service_name or service_name,
+                                                      service_arn=service_arn)
 
-        status=await asyncio.to_thread(Express_Service.services_express_wait, session, service_arn, buffer.buffer_add,
-                                      since=since)
+            status=await asyncio.to_thread(Express_Service.services_express_wait, session, service_arn, buffer.buffer_add,
+                                          since=since)
+        except Express_Error as e:
+            if service_arn:
+                await Deploy_Pipeline.pipeline_attach_app_log(session, service_arn, buffer, e)
+            raise
 
         buffer.step='running'
         buffer.buffer_add(f"배포 완료 :{status.endpoint}", 'cmd')
@@ -393,6 +399,28 @@ class Deploy_Pipeline:
         Deploy_Pipeline.pipeline_notify(d_id, 'deploy_succeeded', buffer)
 
         await asyncio.to_thread(Build_Service.services_build_remove_local, [image_tag, image_uri])
+
+
+    # 앱 로그 꼬리 붙이기 - 배포 로그에 남기고, 오류의 output 으로 해설·환경변수 이름 찾기에 넘긴다. 못 읽었으면 아무것도 하지 않는다
+    @staticmethod
+    async def pipeline_attach_app_log(session, service_arn:str, buffer:Deploy_Log_Buffer, error:Exception) -> None:
+        # 로그를 못 읽어도 원래 배포 오류를 가리지 않는다 - 빈 꼬리와 같게 본다
+        try:
+            tail=await asyncio.to_thread(Express_Service.services_express_app_log_tail, session, service_arn)
+        except Exception:
+            return
+
+        # 빈 줄은 빼고 센다 - 로그에 남지 않는 줄을 개수에 넣지 않는다
+        lines=[mask_text(line) for line in tail if line.strip()]
+        if not lines:
+            return
+
+        buffer.buffer_add(f"앱 로그 (마지막 {len(lines)}줄)", 'warn')
+        for line in lines:
+            buffer.buffer_add(line)
+
+        previous=getattr(error, "output", "") or ""
+        error.output="\n".join(filter(None, [previous, *lines]))
 
 
     # 완료·실패 알림 - 백그라운드로 띄우고 기다리지 않는다. 알림이 어떻게 되든 파이프라인은 그대로 간다
