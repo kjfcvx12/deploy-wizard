@@ -335,12 +335,18 @@ class Deploy_Service:
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
+            prev_status=deploy.status
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued"})
 
             await db.commit()
             await db.refresh(update_deploy)
 
-            Deploy_Pipeline.pipeline_start(d_id)
+            # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 원래 상태로 되돌린다 (2026-12-06 실제로 queued 에 멈춤)
+            if not Deploy_Pipeline.pipeline_start(d_id):
+                await Deploy_Crud.crud_deploy_update(db, d_id, {"status": prev_status})
+                await db.commit()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
 
             return update_deploy
 
@@ -447,7 +453,12 @@ class Deploy_Service:
             await db.commit()
             await db.refresh(update_deploy)
 
-            Deploy_Pipeline.pipeline_start(d_id, start_step)
+            # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 멈춤으로 되돌린다
+            if not Deploy_Pipeline.pipeline_start(d_id, start_step):
+                await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped"})
+                await db.commit()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
 
             return update_deploy
 
