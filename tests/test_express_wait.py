@@ -81,6 +81,16 @@ def test_wait_ignores_previous_deployment_before_since():
     assert any("배포 시작 대기" in m for m in messages)
 
 
+# 이 PC 시계가 AWS 보다 빠르면 새 배포의 createdAt 이 since 보다 조금 이르다 - 여유(10초) 안이면 새 배포로 본다
+def test_wait_accepts_new_deployment_slightly_before_since_clock_skew():
+    skewed_at=SINCE - timedelta(seconds=5)
+    ecs=Fake_Ecs([deployment("arn:dep/new", "SUCCESSFUL", skewed_at)])
+
+    status=Express_Service.services_express_wait(Fake_Session(ecs), SERVICE_ARN, since=SINCE)
+
+    assert status.deployment_created_at == skewed_at and ecs.describes == 1
+
+
 def test_wait_without_since_keeps_old_behaviour():
     ecs=Fake_Ecs([deployment("arn:dep/old", "SUCCESSFUL", OLD_AT)])
 

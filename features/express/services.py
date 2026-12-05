@@ -1,6 +1,6 @@
 import time
 import logging
-from datetime import datetime
+from datetime import datetime, timedelta
 import boto3
 from botocore.exceptions import ClientError
 from typing import Callable
@@ -21,6 +21,8 @@ DEPLOY_DONE={"SUCCESSFUL"}
 DEPLOY_FAILED={"STOPPED", "ROLLBACK_SUCCESSFUL", "ROLLBACK_FAILED"}
 # scalingTarget 에 들어가는 항목 - 4개가 다 있을 때만 보낸다
 SCALING_KEYS=("minTaskCount", "maxTaskCount", "autoScalingMetric", "autoScalingTargetValue")
+# 이 PC 시계가 AWS 보다 빠를 수 있다 - 2026-12-06 실제로 2초 차이
+DEPLOY_SINCE_SKEW_SECONDS=10
 
 
 class Express_Error(Exception):
@@ -181,7 +183,8 @@ class Express_Service:
         while time.monotonic() < deadline:
             status=Express_Service.services_express_describe(session, service_arn)
             # 아직 이번 배포가 목록에 안 나왔다 - 끝난 것도 실패한 것도 아니다
-            not_started=since is not None and (status.deployment_created_at is None or status.deployment_created_at < since)
+            not_started=since is not None and (status.deployment_created_at is None
+                                              or status.deployment_created_at < since - timedelta(seconds=DEPLOY_SINCE_SKEW_SECONDS))
 
             message=" / ".join(filter(None, [
                 f"서비스 {status.status_code}",
