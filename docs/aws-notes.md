@@ -44,6 +44,8 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 `status`: `PENDING` `IN_PROGRESS` `SUCCESSFUL` `STOPPED` `STOP_REQUESTED` `ROLLBACK_REQUESTED` `ROLLBACK_IN_PROGRESS` `ROLLBACK_SUCCESSFUL` `ROLLBACK_FAILED`
 `describe_service_deployments` 의 각 항목에는 `createdAt`(시간대 있는 datetime)이 있다 (botocore 1.43.x 서비스 모델, 2026-12-06 확인). `update_express_gateway_service` 직후 몇 초 동안은 `list_service_deployments(maxResults=1)` 가 **직전 배포(이미 SUCCESSFUL)** 를 돌려준다 (2026-12-06 실제 확인 - 갱신 3초 뒤 "배포 완료", 실제 끝은 8분 뒤). 그래서 `services_express_wait(..., since=)` 는 `createdAt` 이 없거나 `since - 10초`(`DEPLOY_SINCE_SKEW_SECONDS`, 이 PC 시계가 AWS 보다 빠를 수 있어서 - 실제로 2초 차이)보다 이른 배포를 "아직 시작 전"으로 보고 계속 기다린다. `since` 는 갱신·생성을 보내기 직전의 UTC 시각.
 
+Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 + 2026-12-06 실제 확인, 템플릿 v5): Express Mode 는 서비스를 만들 때 지표 수식 경보 `<클러스터>/<서비스 이름>/RollbackAlarm`(예: `default/dw-deploy-test-app-private-1/RollbackAlarm`)을 만들고 `ecs.describe_services(cluster=str, services=[str])` 의 `services[0].deploymentConfiguration.alarms` 에 `{alarmNames:[...], rollback: true, enable: true}` 로 건다. 경보 상태는 `cloudwatch.describe_alarms(AlarmNames=[str])` → `MetricAlarms[].StateValue`(`OK`|`ALARM`|`INSUFFICIENT_DATA`) - 지표 수식 경보도 `MetricAlarms` 에 들어온다. `Express_Service.services_express_rollback_alarm_state(session, service_arn)` 이 읽기만 한다: 하나라도 `ALARM` → `"ALARM"`, 전부 `OK`/`INSUFFICIENT_DATA` → `"OK"`, 경보 설정이 없거나·클러스터 없는 옛 ARN·`ClientError`/`BotoCoreError`(템플릿 v4 이하의 AccessDenied 포함) → `None`(모름). 경보·배포 설정은 바꾸지 않는다.
+
 우리 판정 (`features/express/services.py`): `SUCCESSFUL` + 공개 주소 → 완료 · `STOPPED`/`ROLLBACK_*` 완료 → 실패.
 
 ## IAM 역할 (`scripts/setup_roles.py`)
@@ -133,6 +135,7 @@ service.activeConfigurations[].ingressPaths[]  { accessType: PUBLIC|PRIVATE, end
 | 2026-10-06 | 버전 표시: 위임 역할에 태그 `template-version: '2'` + 자기 역할에 대한 `iam:GetRole` | 화면이 버전을 못 읽어 0으로 보고 "스택 업데이트 필요"를 띄운다 |
 | 2026-12-06 | v3: `ecs:CreateCluster`(`cluster/default`만), `tag:GetResources` | 계정에 default 클러스터가 없으면 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:CreateCluster`, 실제 확인) / `session_end.py`·`cleanup.py`가 연결된 계정 리소스를 "확인 못 함" |
 | 2026-12-06 | v4: `ecs:RegisterTaskDefinition`, `ecs:CreateGateway`, `ecs:AssociateGatewayWithCluster` - Express Mode 가 호출한 쪽 권한으로 부르는 동작 ([Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonelasticcontainerservice.html) 의 `CreateExpressGatewayService`·`UpdateExpressGatewayService` 행) | 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:RegisterTaskDefinition`, 실제 확인) |
+| 2026-12-06 | v5: `cloudwatch:DescribeAlarms`, `ecs:DescribeServices` (Sid `RecoveryRead`, 읽기 전용) - 자동 복구가 Express 배포 경보(`RollbackAlarm`)가 꺼지기를 기다리는 데 쓴다 | 경보 상태를 못 읽어(AccessDenied → `None`) 자동 복구가 경보를 기다리지 않고 예전처럼 진행된다 |
 
 **템플릿의 권한을 바꾸면 반드시 함께:** 템플릿의 `template-version` 태그 값과 `features/accounts/services.py`의 `TEMPLATE_VERSION`을 같이 올린다(어긋나면 테스트가 깨진다). 그러면 기존 연결의 화면에 "스택 업데이트 필요"와 [스택 업데이트] 버튼이 자동으로 뜬다. 사용자 계정의 역할은 사용자만 바꿀 수 있어서 우리가 대신 업데이트할 수 없다. **퀵 생성 링크를 쓰는 서버라면 한 가지 더:** 공개되는 객체 이름이 `templates/deploy_wizard_role-v<TEMPLATE_VERSION>.yaml` 이므로, 버전을 올린 뒤에는 `python scripts/publish_template.py --yes` 를 다시 실행하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꿔야 한다. 안 하면 새로 연결하는 계정이 옛 템플릿으로 스택을 만들어 곧바로 "스택 업데이트 필요"가 뜬다.
 

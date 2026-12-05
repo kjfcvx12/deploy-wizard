@@ -2,7 +2,7 @@ import time
 import logging
 from datetime import datetime, timedelta
 import boto3
-from botocore.exceptions import ClientError
+from botocore.exceptions import ClientError, BotoCoreError
 from typing import Callable
 
 from shared.settings import settings
@@ -23,6 +23,8 @@ DEPLOY_FAILED={"STOPPED", "ROLLBACK_SUCCESSFUL", "ROLLBACK_FAILED"}
 SCALING_KEYS=("minTaskCount", "maxTaskCount", "autoScalingMetric", "autoScalingTargetValue")
 # 이 PC 시계가 AWS 보다 빠를 수 있다 - 2026-12-06 실제로 2초 차이
 DEPLOY_SINCE_SKEW_SECONDS=10
+# 경보가 꺼진 것으로 보는 상태 - INSUFFICIENT_DATA 는 아직 판단할 데이터가 없다는 뜻이라 막지 않는다
+ALARM_CLEAR_STATES={"OK", "INSUFFICIENT_DATA"}
 
 
 class Express_Error(Exception):
@@ -210,6 +212,41 @@ class Express_Service:
             time.sleep(settings.deploy_poll_seconds)
 
         raise Express_Error(f"배포 대기 시간 초과 ({settings.deploy_timeout}초)")
+
+
+    # Express 배포 경보(RollbackAlarm) 상태 - ALARM / OK / None(모름). 읽기만 한다, 경보·배포 설정은 바꾸지 않는다
+    # 템플릿 v4 이하 계정은 cloudwatch:DescribeAlarms 가 없어 AccessDenied - None 을 돌려 복구가 예전처럼 진행되게 한다
+    @staticmethod
+    def services_express_rollback_alarm_state(session:boto3.Session, service_arn:str) -> str | None:
+        # service/<클러스터>/<이름> - 클러스터가 없는 옛 형식은 확인하지 않는다 (services_express_drop_gone 과 같은 방식)
+        parts=service_arn.split(":service/", 1)[-1].split("/")
+        if len(parts) < 2:
+            return None
+
+        try:
+            described=session.client("ecs").describe_services(cluster=parts[0], services=[service_arn])
+            services=described.get("services") or []
+            if not services:
+                return None
+
+            # Express Mode 가 만든 경보 이름이 배포 설정에 걸려 있다 (2026-12-06 실제 확인)
+            alarm_names=((services[0].get("deploymentConfiguration") or {}).get("alarms") or {}).get("alarmNames") or []
+            if not alarm_names:
+                return None
+
+            # 지표 수식 경보도 MetricAlarms 에 들어온다 (2026-12-06 실제 확인)
+            alarms=session.client("cloudwatch").describe_alarms(AlarmNames=list(alarm_names)).get("MetricAlarms") or []
+
+        except (ClientError, BotoCoreError) as e:
+            logger.warning("배포 경보 상태 확인 실패, 모르는 것으로 본다 (%s) :%s", service_arn, e)
+            return None
+
+        states=[alarm.get("StateValue") for alarm in alarms]
+        if "ALARM" in states:
+            return "ALARM"
+        if states and all(state in ALARM_CLEAR_STATES for state in states):
+            return "OK"
+        return None
 
 
     # 서비스 삭제 - 반드시 사용자가 요청했을 때만 부른다 (기획서 03장)

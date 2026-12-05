@@ -54,7 +54,7 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 템플릿의 권한을 바꿀 때마다 올린다. 템플릿의 template-version 태그 값과 같아야 한다 (테스트가 확인)
 # 사용자 계정의 스택은 사용자만 바꿀 수 있다 - 낮은 버전이면 화면이 "스택 업데이트 필요"를 띄운다
 # 2: 역할 이름 접두어, S3 템플릿 파일 정리, ecr:DeleteRepository, 버전 태그 (2026-10-06)
-TEMPLATE_VERSION=4
+TEMPLATE_VERSION=5
 TEMPLATE_VERSION_TAG="template-version"
 
 # GitHub 설치 state (로그인 계획 Task 6) - 공개 콜백이 믿을 수 있게 (사용자, 블록)을 서명한 짧은 JWT. 액세스 토큰과 종류(typ)로 구분한다
