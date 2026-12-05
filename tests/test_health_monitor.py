@@ -447,6 +447,51 @@ async def test_health_check_once_skips_deploy_stopped_during_checks(db, monkeypa
     assert (running.health_state, running.last_health_at) == ('healthy', NOW)
 
 
+@pytest.fixture
+def clear_paused():
+    Health_Service.paused_d_ids.clear()
+    yield
+    Health_Service.paused_d_ids.clear()
+
+
+@pytest.mark.asyncio
+async def test_check_once_skips_paused_deploy(db, clear_paused, monkeypatch):
+    paused=await make_deploy(db, endpoint="https://paused.example.com")
+    other=await make_deploy(db, endpoint="https://other.example.com")
+    await db.commit()
+
+    hooked=[]
+
+    async def hook(db_arg, d_id, ok):
+        hooked.append(d_id)
+
+    monkeypatch.setattr(Incident_Service, "services_incident_on_result", staticmethod(hook))
+
+    results={
+        "https://paused.example.com/health": (False, 503, 5, "HTTP 503"),
+        "https://other.example.com/health": (True, 200, 5, None),
+    }
+
+    # 멈춘 배포는 요청도, 기록도, 인시던트 훅도 없다
+    Health_Service.services_health_pause(paused)
+    calls=[]
+    checked=await Health_Service.services_health_check_once(db, now=NOW, checker=fake_checker(results, calls))
+
+    assert calls == ["https://other.example.com/health"]
+    assert checked == [other]
+    assert hooked == [other]
+    assert await Health_Crud.crud_health_get_recent(db, paused) == []
+
+    # 다시 켜면 둘 다 점검한다. 두 번 풀어도 오류가 없다
+    Health_Service.services_health_resume(paused)
+    Health_Service.services_health_resume(paused)
+    calls=[]
+    checked=await Health_Service.services_health_check_once(db, now=NOW + timedelta(minutes=1), checker=fake_checker(results, calls))
+
+    assert sorted(calls) == ["https://other.example.com/health", "https://paused.example.com/health"]
+    assert sorted(checked) == sorted([paused, other])
+
+
 @pytest.mark.asyncio
 async def test_health_consecutive_failures_orders_by_checked_at_then_id(db):
     d_id=await make_deploy(db)

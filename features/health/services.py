@@ -30,6 +30,22 @@ HEALTH_DETAIL_MAX=200
 
 class Health_Service:
 
+    # 헬스체크를 잠시 멈춘 배포 - 자동 복구가 경보가 꺼지길 기다리는 동안과 복구 배포 중에 쓴다 (메모리에만 둔다, 서버를 다시 켜면 비워진다)
+    paused_d_ids:set[int]=set()
+
+
+    # 배포 하나의 헬스체크를 잠시 멈춘다
+    @staticmethod
+    def services_health_pause(d_id:int) -> None:
+        Health_Service.paused_d_ids.add(d_id)
+
+
+    # 멈춘 헬스체크를 다시 켠다 - 멈춰 있지 않아도 오류 없이 넘어간다
+    @staticmethod
+    def services_health_resume(d_id:int) -> None:
+        Health_Service.paused_d_ids.discard(d_id)
+
+
     # 배포의 최근 헬스체크 조회 - 최신순
     @staticmethod
     async def services_health_get_recent(db:AsyncSession, d_id:int, size:int=10) -> list[Health_Check]:
@@ -132,13 +148,15 @@ class Health_Service:
 
 
     # running 이면서 주소가 있는 배포를 한 번씩 점검 - 결과 저장, health_state 갱신, 인시던트 훅 호출. 점검한 d_id 목록을 돌려준다
+    # 잠시 멈춘 배포는 건너뛴다 (요청·기록·인시던트 훅 모두 없음)
     @staticmethod
     async def services_health_check_once(db:AsyncSession, now:datetime|None=None, checker=None) -> list[int]:
         now=now or Health_Service.services_health_now()
         checker=checker or Health_Service.services_health_default_checker
 
         deploys=await Deploy_Service.services_deploy_get_pollable(db)
-        targets=[(d.d_id, Health_Service.services_health_safe_url(d.endpoint, d.health_check_path)) for d in deploys if d.endpoint]
+        targets=[(d.d_id, Health_Service.services_health_safe_url(d.endpoint, d.health_check_path)) for d in deploys
+                 if d.endpoint and d.d_id not in Health_Service.paused_d_ids]
 
         if not targets:
             return []
