@@ -1055,7 +1055,8 @@ class Github_Service:
     @staticmethod
     def services_github_app_jwt() -> str:
         now=int(time.time())
-        payload={"iat": now - 60, "exp": now + 600, "iss": settings.github_app_id}
+        # exp 는 GitHub 시계 기준 10분을 넘으면 401 ("exp is too far in the future") - 딱 600초면 내 시계가 조금만 빨라도 거부된다 (2026-12-06 실제 확인, 2초 차이). 9분으로 여유를 둔다
+        payload={"iat": now - 60, "exp": now + 540, "iss": settings.github_app_id}
         return jwt.encode(payload, settings.github_app_private_key, algorithm="RS256")
 
 
@@ -1120,7 +1121,8 @@ class Github_Service:
                 return response.json()["token"]
 
         except httpx.HTTPStatusError as e:
-            raise ValueError("GitHub 연결이 끊어졌습니다. 다시 설치해 주세요.") from e
+            # 응답 코드를 붙인다 - 401(앱 키·시계), 403(정지·권한), 404(설치 없음)를 구분해야 원인을 찾는다 (2026-12-06)
+            raise ValueError(f"GitHub 연결이 끊어졌습니다. 다시 설치해 주세요. (GitHub 응답 {e.response.status_code})") from e
 
 
     # 배포에 저장된 g_id(우리 번호)로 설치 토큰 받기 - GitHub API 는 GitHub 의 installation_id 를 받으므로 반드시 여기서 바꿔 준다
