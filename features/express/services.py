@@ -46,18 +46,22 @@ class Express_Service:
 
     # 서비스 생성 - role_arns 는 연결된 사용자 계정(M6)에 배포할 때만 넘긴다. 없으면 .env 의 개발 계정 역할
     # cpu·memory 는 인자 > .env 값(둘 다 있고 프리셋 쌍일 때만) > 보내지 않음. scaling 은 SCALING_KEYS 4개가 모두 있을 때만 scalingTarget 으로 보낸다 (처음 만들 때만 - 갱신은 사양을 바꾸지 않는다)
+    # secrets 는 {변수 이름: 비밀 참조(valueFrom)} - 값이 아니라 참조만 보낸다. network 는 networkConfiguration 그대로 (비었으면 보내지 않아 Express 기본값)
     @staticmethod
     def services_express_create(session:boto3.Session, service_name:str, image_uri:str, port:int,
                                 health_check_path:str="/", environment:dict[str, str]|None=None,
                                 role_arns:tuple[str, str]|None=None,
                                 on_progress:Callable[[str], None]|None=None,
-                                cpu:str|None=None, memory:str|None=None, scaling:dict|None=None) -> Express_Status:
+                                cpu:str|None=None, memory:str|None=None, scaling:dict|None=None,
+                                secrets:dict[str, str]|None=None, network:dict|None=None) -> Express_Status:
         execution_role_arn, infrastructure_role_arn=role_arns or Express_Service.services_express_check_roles()
         ecs=session.client("ecs")
 
         primary_container={"image": image_uri, "containerPort": port}
         if environment:
             primary_container["environment"]=[{"name": k, "value": v} for k, v in environment.items()]
+        if secrets:
+            primary_container["secrets"]=[{"name": k, "valueFrom": v} for k, v in secrets.items()]
 
         params={
             "executionRoleArn": execution_role_arn,
@@ -67,6 +71,9 @@ class Express_Service:
             "primaryContainer": primary_container,
             "tags": settings.managed_tags,
         }
+
+        if network:
+            params["networkConfiguration"]=network
 
         # 배포별 사양이 없을 때만 .env 를 본다 - 비용 추정(Pricing_Service.services_pricing_default_spec)과 같은 규칙. 쌍이 틀렸으면 무시하고 경고
         if not cpu and not memory:
@@ -106,15 +113,18 @@ class Express_Service:
         return Express_Service.services_express_to_status(result["service"])
 
 
-    # 새 이미지로 재배포 - primaryContainer 를 통째로 바꾸므로 환경변수도 매번 다시 보낸다
+    # 새 이미지로 재배포 - primaryContainer 를 통째로 바꾸므로 환경변수와 비밀 참조도 매번 다시 보낸다
     @staticmethod
     def services_express_update(session:boto3.Session, service_arn:str, image_uri:str, port:int,
-                                health_check_path:str="/", environment:dict[str, str]|None=None) -> None:
+                                health_check_path:str="/", environment:dict[str, str]|None=None,
+                                secrets:dict[str, str]|None=None) -> None:
         ecs=session.client("ecs")
 
         primary_container={"image": image_uri, "containerPort": port}
         if environment:
             primary_container["environment"]=[{"name": k, "value": v} for k, v in environment.items()]
+        if secrets:
+            primary_container["secrets"]=[{"name": k, "valueFrom": v} for k, v in secrets.items()]
 
         ecs.update_express_gateway_service(
             serviceArn=service_arn,
@@ -148,6 +158,24 @@ class Express_Service:
             pass
 
         return status
+
+
+    # 작업이 쓰는 보안그룹 - describe 응답의 activeConfigurations[].networkConfiguration.securityGroups 합집합 (순서 유지, 중복 없음). 못 읽으면 빈 목록
+    # 응답에 이 값이 실제로 채워져 오는지는 아직 확인 전이다 (docs/aws-notes.md M7)
+    @staticmethod
+    def services_express_task_security_groups(session:boto3.Session, service_arn:str) -> list[str]:
+        try:
+            service=session.client("ecs").describe_express_gateway_service(serviceArn=service_arn).get("service") or {}
+        except (ClientError, BotoCoreError) as e:
+            logger.warning("작업 보안그룹 읽기 실패, 빈 목록으로 본다 (%s) :%s", service_arn, e)
+            return []
+
+        groups=[]
+        for config in service.get("activeConfigurations") or []:
+            for group in (config.get("networkConfiguration") or {}).get("securityGroups") or []:
+                if group not in groups:
+                    groups.append(group)
+        return groups
 
 
     # 응답 -> Express_Status
