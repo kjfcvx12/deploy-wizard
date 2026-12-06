@@ -144,3 +144,19 @@ class Deploy_Release(Base):
 
     # 관계
     deploy: Mapped["Deploy"] = relationship(back_populates="releases")
+
+
+class Deploy_Run_Period(Base):
+    __tablename__ = "deploy_run_periods"
+
+    r_p_id: Mapped[int] = mapped_column(primary_key=True)
+
+    d_id: Mapped[int] = mapped_column(ForeignKey("deploys.d_id", ondelete="CASCADE"), index=True)
+    # 배포 주인 복사본 - 배포 기록이 지워져도 월 사용량 집계가 주인을 알 수 있게 (인증 끔 시절은 비어 있다)
+    u_id: Mapped[Optional[int]] = mapped_column(index=True)
+
+    # 서비스가 떠 있던 구간 (UTC) - ended_at 이 비어 있으면 지금도 떠 있다. 사양(cpu·memory)이 바뀌면 구간을 나눈다
+    started_at: Mapped[datetime] = mapped_column(TIMESTAMP, nullable=False)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
+    cpu: Mapped[Optional[str]] = mapped_column(String(10))
+    memory: Mapped[Optional[str]] = mapped_column(String(10))

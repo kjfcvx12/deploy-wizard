@@ -12,9 +12,10 @@ function checkedId(value) {
   return text
 }
 
-// 알림을 눌렀을 때 갈 앱 안 경로 - incident_* 는 인시던트, 그 밖에는 배포 (id 가 믿을 수 없으면 null)
+// 알림을 눌렀을 때 갈 앱 안 경로 - incident_* 는 인시던트, usage_report 는 (배포 번호가 없으니) 배포 목록, 그 밖에는 배포 (id 가 믿을 수 없으면 null)
 export function notificationRoute(item) {
   if (!item || typeof item !== 'object') return null
+  if (item.kind === 'usage_report') return '/'
   if (typeof item.kind === 'string' && item.kind.startsWith('incident_')) {
     const id = checkedId(item.i_id)
     return id === null ? null : `/incidents/${id}`

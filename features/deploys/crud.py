@@ -1,11 +1,11 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
 from sqlalchemy import update, delete, or_, and_, not_, func
-from datetime import datetime
+from datetime import datetime, timezone
 
 from shared.ownership import owner_where
 
-from features.deploys.models import Deploy, Deploy_Log, Deploy_Issue, Deploy_Release
+from features.deploys.models import Deploy, Deploy_Log, Deploy_Issue, Deploy_Release, Deploy_Run_Period
 from features.deploys.scheme import Deploy_Create
 
 
@@ -50,11 +50,26 @@ class Deploy_Crud:
         db_deploy=await db.get(Deploy, d_id)
 
         if db_deploy:
+            # 가동 구간 판정용 - 바꾸기 전 값을 기억한다
+            old_running=db_deploy.running_since
+            old_spec=(db_deploy.cpu, db_deploy.memory)
 
             for key, value in update_data.items():
                 setattr(db_deploy, key, value)
 
             await db.flush()
+
+            # 가동 구간 기록 - running_since 가 서면 열고, 지면 닫고, 떠 있는 채 사양이 바뀌면 닫고 새로 연다
+            if old_running is None and db_deploy.running_since is not None:
+                await Deploy_Crud.crud_deploy_run_period_open(db, db_deploy, db_deploy.running_since)
+            elif old_running is not None and db_deploy.running_since is None:
+                await Deploy_Crud.crud_deploy_run_period_close(db, d_id, datetime.now(timezone.utc).replace(tzinfo=None))
+            elif db_deploy.running_since is not None and old_spec != (db_deploy.cpu, db_deploy.memory):
+                if await Deploy_Crud.crud_deploy_run_period_has_open(db, d_id):
+                    at=datetime.now(timezone.utc).replace(tzinfo=None)
+                    await Deploy_Crud.crud_deploy_run_period_close(db, d_id, at)
+                    await Deploy_Crud.crud_deploy_run_period_open(db, db_deploy, at)
+
             return db_deploy
 
         return None
@@ -158,6 +173,13 @@ class Deploy_Crud:
     async def crud_deploy_get_plan_candidates(db:AsyncSession) -> list[Deploy]:
         result=await db.execute(select(Deploy).filter(Deploy.status == 'running', Deploy.planned_hours.is_not(None),
                                                       Deploy.running_since.is_not(None), Deploy.plan_notified_at.is_(None)))
+        return result.scalars().all()
+
+
+    # 가동 중 표시(running_since)가 있는 배포 - 상태와 상관없이 (실패했어도 서비스가 살아 있을 수 있다)
+    @staticmethod
+    async def crud_deploy_get_running_since_set(db:AsyncSession) -> list[Deploy]:
+        result=await db.execute(select(Deploy).where(Deploy.running_since.is_not(None)))
         return result.scalars().all()
 
 
@@ -265,7 +287,7 @@ class Deploy_Crud:
     async def crud_deploy_delete_forgettable(db:AsyncSession, u_id:int, live_statuses:list[str]) -> int:
         forgettable=Deploy_Crud.crud_deploy_forgettable_ids(u_id, live_statuses)
 
-        for model in (Deploy_Log, Deploy_Issue, Deploy_Release):
+        for model in (Deploy_Log, Deploy_Issue, Deploy_Release, Deploy_Run_Period):
             await db.execute(delete(model).where(model.d_id.in_(forgettable)).execution_options(synchronize_session=False))
 
         result=await db.execute(delete(Deploy).where(Deploy.d_id.in_(forgettable)).execution_options(synchronize_session=False))
@@ -285,3 +307,47 @@ class Deploy_Crud:
     async def crud_deploy_unlink_github_installations(db:AsyncSession, g_ids) -> int:
         result=await db.execute(update(Deploy).where(Deploy.github_installation_id.in_(g_ids)).values(github_installation_id=None).execution_options(synchronize_session=False))
         return result.rowcount
+
+
+    # 가동 구간 열기 - 사양·주인은 지금 배포 값을 복사한다
+    @staticmethod
+    async def crud_deploy_run_period_open(db:AsyncSession, deploy:Deploy, at:datetime) -> Deploy_Run_Period:
+        db_period=Deploy_Run_Period(d_id=deploy.d_id, u_id=deploy.u_id, started_at=at, cpu=deploy.cpu, memory=deploy.memory)
+        db.add(db_period)
+        await db.flush()
+        return db_period
+
+
+    # 배포의 열린 가동 구간을 모두 닫는다 - 닫은 수를 돌려준다
+    @staticmethod
+    async def crud_deploy_run_period_close(db:AsyncSession, d_id:int, at:datetime) -> int:
+        result=await db.execute(update(Deploy_Run_Period)
+                                .where(Deploy_Run_Period.d_id==d_id, Deploy_Run_Period.ended_at.is_(None))
+                                .values(ended_at=at)
+                                .execution_options(synchronize_session=False))
+        await db.flush()
+        return result.rowcount
+
+
+    # [start, end) 와 겹치는 가동 구간 - 열린 구간도 포함
+    @staticmethod
+    async def crud_deploy_run_period_overlapping(db:AsyncSession, start:datetime, end:datetime) -> list[Deploy_Run_Period]:
+        result=await db.execute(select(Deploy_Run_Period)
+                                .where(Deploy_Run_Period.started_at < end,
+                                       or_(Deploy_Run_Period.ended_at.is_(None), Deploy_Run_Period.ended_at > start))
+                                .order_by(Deploy_Run_Period.r_p_id))
+        return result.scalars().all()
+
+
+    # 이 배포에 열린 가동 구간이 있는지
+    @staticmethod
+    async def crud_deploy_run_period_has_open(db:AsyncSession, d_id:int) -> bool:
+        result=await db.execute(select(Deploy_Run_Period.r_p_id).where(Deploy_Run_Period.d_id==d_id, Deploy_Run_Period.ended_at.is_(None)).limit(1))
+        return result.scalars().first() is not None
+
+
+    # 열린 가동 구간이 있는 배포의 d_id 들
+    @staticmethod
+    async def crud_deploy_run_period_open_d_ids(db:AsyncSession) -> set[int]:
+        result=await db.execute(select(Deploy_Run_Period.d_id).where(Deploy_Run_Period.ended_at.is_(None)))
+        return set(result.scalars().all())

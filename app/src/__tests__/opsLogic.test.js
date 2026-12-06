@@ -11,7 +11,7 @@ import { formatTime, formatDate, formatClock, durationText, incidentTimeline, to
 const SERVER = {
   incidentStatus: ['open', 'recovering', 'resolved', 'needs_action'],
   incidentKind: ['unhealthy', 'crash_loop', 'bad_release', 'unknown'],
-  notificationKind: ['incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded'],
+  notificationKind: ['incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded', 'usage_report'],
   recoveryAction: ['restart', 'rollback'],
   recoveryResult: ['running', 'ok', 'failed'],
   health: ['healthy', 'unhealthy', 'unknown'],
@@ -39,8 +39,8 @@ describe('라벨은 서버 값을 빠짐없이, 더도 덜도 없이 덮는다',
     expect(NOTIFICATION_KINDS).toEqual(SERVER.notificationKind)
   })
 
-  test('NOTIFICATION_KINDS 는 일곱 종류 고정 순서이고 plan_exceeded 라벨은 예정 사용 시간 초과', () => {
-    expect(NOTIFICATION_KINDS).toEqual([
+  test('NOTIFICATION_KINDS 는 앞의 일곱 종류가 고정 순서이고 plan_exceeded 라벨은 예정 사용 시간 초과', () => {
+    expect(NOTIFICATION_KINDS.slice(0, 7)).toEqual([
       'incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded',
     ])
     expect(NOTIFICATION_KIND_LABEL.plan_exceeded).toBe('예정 사용 시간 초과')
@@ -48,6 +48,13 @@ describe('라벨은 서버 값을 빠짐없이, 더도 덜도 없이 덮는다',
     expect(Object.keys(NOTIFICATION_KIND_LABEL)).toEqual(NOTIFICATION_KINDS)
     NOTIFICATION_KINDS.forEach((k) => expect(KIND_HINT[k].length).toBeGreaterThan(0))
     expect(KIND_HINT.plan_exceeded).toContain('자동으로 끄지 않습니다')
+  })
+
+  test('usage_report 는 맨 끝에 붙고 라벨과 설명이 있다', () => {
+    expect(NOTIFICATION_KINDS[NOTIFICATION_KINDS.length - 1]).toBe('usage_report')
+    expect(NOTIFICATION_KIND_LABEL.usage_report).toBe('월 사용량 요약')
+    expect(NOTIFICATION_KIND_ICON.usage_report).not.toBe(NOTIFICATION_KIND_ICON.deploy_failed)
+    expect(KIND_HINT.usage_report).toBe('매월 1일, 지난달에 켜 둔 시간과 추정 요금을 메일과 알림으로 보냅니다 (추정이며 실제 청구액과 다를 수 있습니다)')
   })
 
   test('톤은 테마 색 이름만 쓴다', () => {
@@ -78,6 +85,7 @@ describe('parseAppLink', () => {
     ['/deploys/7', { route: '/deploys/7', params: { d_id: '7' } }],
     ['/incidents/12', { route: '/incidents/12', params: { i_id: '12' } }],
     ['deploywizard://deploys/2147483647', { route: '/deploys/2147483647', params: { d_id: '2147483647' } }],
+    ['deploywizard://deploys', { route: '/', params: {} }],
   ])('%j 는 받는다', (url, expected) => {
     expect(parseAppLink(url)).toEqual(expected)
   })
@@ -93,8 +101,14 @@ describe('parseAppLink', () => {
     ['http://localhost/incidents/7'],
     ['otherscheme://deploys/7'],
     ['deploywizard://evil.com/deploys/7'],
-    ['deploywizard://deploys'],
     ['deploywizard://deploys/'],
+    ['deploywizard://deploys?x'],
+    ['deploywizard://deploys?x=1'],
+    ['deploywizard://deploys#frag'],
+    ['deploywizard://deploys '],
+    ['deploywizard://incidents'],
+    ['/deploys'],
+    ['DEPLOYWIZARD://deploys'],
     ['deploywizard://deploys/7/'],
     ['deploywizard://deploys/7/logs'],
     ['deploywizard://deploys/7?x=1'],

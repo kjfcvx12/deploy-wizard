@@ -31,6 +31,7 @@ from features.auth import router as auth
 from features.deploys import router as deploys
 from features.envvars import router as envvars
 from features.deploys.pipeline import Deploy_Pipeline
+from features.deploys.services import Deploy_Service
 from features.accounts import router as accounts
 from features.watches import router as watches
 from features.incidents import router as incidents
@@ -41,6 +42,7 @@ from features.incidents.services import Incident_Service
 from features.incidents.recovery import Recovery_Service
 from features.watches.services import Watch_Service
 from features.health.services import Health_Service
+from features.usage_reports.services import Usage_Report_Service
 from features.auth.services import Auth_Service
 
 
@@ -71,6 +73,13 @@ async def lifespan(app:FastAPI):
     # 서버가 꺼지면서 끊긴 배포를 실패로 돌려놓는다
     await Deploy_Pipeline.pipeline_recover()
 
+    # 기록 기능 이전부터 떠 있던 배포의 가동 구간을 채운다 (월 사용량 요약) - 실패해도 서버 시작은 막지 않는다
+    try:
+        async with AsyncSessionLocal() as db:
+            await Deploy_Service.services_deploy_run_periods_backfill(db)
+    except Exception as e:
+        logger.warning("가동 구간 채우기 실패 : %s", mask_text(str(e))[:200])
+
     # 서버가 꺼지면서 끊긴 자동 복구·인시던트 처리를 정리한다 (D1) - 실패해도 서버 시작은 막지 않는다
     try:
         async with AsyncSessionLocal() as db:
@@ -84,10 +93,13 @@ async def lifespan(app:FastAPI):
     # 헬스 감시 루프 - HEALTH_MONITOR_ENABLED 가 꺼져 있으면 None (D1)
     health_task=Health_Service.services_health_monitor_start()
 
+    # 월 사용량 요약 루프 - USAGE_REPORT_ENABLED 가 꺼져 있으면 None
+    report_task=Usage_Report_Service.services_usage_report_loop_start()
+
     yield
 
-    # 둘 다 먼저 취소한 뒤 하나씩 기다린다 - 한쪽 종료가 꼬여도 다른 쪽이 남지 않게
-    background_tasks=[task for task in (poll_task, health_task) if task is not None]
+    # 모두 먼저 취소한 뒤 하나씩 기다린다 - 한쪽 종료가 꼬여도 다른 쪽이 남지 않게
+    background_tasks=[task for task in (poll_task, health_task, report_task) if task is not None]
     for task in background_tasks:
         task.cancel()
     for task in background_tasks:

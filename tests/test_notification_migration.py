@@ -8,7 +8,7 @@ from features.deploys.crud import Deploy_Crud
 from features.deploys.scheme import Deploy_Settings_Update
 from features.deploys.services import Deploy_Service
 from features.health.services import Health_Service
-from features.notifications.models import Notification, Notification_Setting, NOTIFICATION_KINDS
+from features.notifications.models import Notification, Notification_Setting, NOTIFICATION_DEFAULT_KINDS
 from features.notifications.inbox import Notification_Inbox_Service
 from features.notifications.scheme import Notification_Setting_Update
 from features.notifications.services import Notification_Service
@@ -38,7 +38,7 @@ async def test_legacy_six_kinds_gain_plan_exceeded_once(db):
 
     setting=await Notification_Service.services_notification_setting_get(db)
     kinds=Notification_Service.services_notification_kinds(setting)
-    assert set(kinds) == set(NOTIFICATION_KINDS) and 'plan_exceeded' in kinds
+    assert set(kinds) == set(NOTIFICATION_DEFAULT_KINDS) and 'plan_exceeded' in kinds
     assert await stored(db) == (LEGACY + ['plan_exceeded'], 2)
 
     # 두 번째 읽기는 아무것도 바꾸지 않는다
@@ -99,7 +99,7 @@ async def test_patch_without_kinds_keeps_migrated_list(db):
 async def test_fresh_setting_has_all_seven_and_version_two(db):
     setting=await Notification_Service.services_notification_setting_get(db)
 
-    assert set(Notification_Service.services_notification_kinds(setting)) == set(NOTIFICATION_KINDS)
+    assert set(Notification_Service.services_notification_kinds(setting)) == set(NOTIFICATION_DEFAULT_KINDS)
     assert (await stored(db))[1] == 2
 
 
@@ -109,7 +109,7 @@ async def test_unreadable_legacy_kinds_gets_version_without_error(db):
     await db.commit()
 
     setting=await Notification_Service.services_notification_setting_get(db)
-    assert set(Notification_Service.services_notification_kinds(setting)) == set(NOTIFICATION_KINDS)
+    assert set(Notification_Service.services_notification_kinds(setting)) == set(NOTIFICATION_DEFAULT_KINDS)
     assert setting.kinds_version == 2
 
 

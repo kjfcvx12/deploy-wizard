@@ -34,7 +34,7 @@ describe('도움말 글 모음 (helpTopics)', () => {
   })
 
   test('받을 알림 설명은 종류마다 한 줄 + 끈 종류 안내이고, 푸시 설명에는 모든 기기 안내가 따라온다', () => {
-    expect(topics.NOTIFY_KINDS_HELP.lines).toHaveLength(8)
+    expect(topics.NOTIFY_KINDS_HELP.lines).toHaveLength(9)
     expect(topics.NOTIFY_KINDS_HELP.lines.at(-1)).toBe('끈 종류는 앱 안 알림 목록에도 남지 않습니다')
     expect(topics.NOTIFY_PUSH_LINES.at(-1)).toBe('이 설정은 모든 기기에 적용됩니다')
   })

@@ -14,8 +14,9 @@ const PAGE_SIZE = 100
 // 같은 줄을 연달아 누른 것으로 보는 시간(ms)
 const DOUBLE_TAP_MS = 600
 
-// 알림이 가리키는 화면 경로 - 인시던트 알림은 인시던트, 배포 알림은 배포 (번호가 없거나 올바르지 않으면 null)
+// 알림이 가리키는 화면 경로 - 인시던트 알림은 인시던트, 월 사용량 요약은 배포 목록, 배포 알림은 배포 (번호가 없거나 올바르지 않으면 null)
 function notificationRoute(item) {
+  if (item.kind === 'usage_report') return '/'
   const isIncident = typeof item.kind === 'string' && item.kind.startsWith('incident_')
   const link = parseAppLink(isIncident ? `/incidents/${item.i_id}` : `/deploys/${item.d_id}`)
   return link ? link.route : null

@@ -6,7 +6,8 @@ import {
   PUSH_HINT_WEB, UNREAD_CHANGED_EVENT,
 } from '../../features/notifications/ui/constants.js'
 
-const SERVER_KINDS = ['incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded']
+const DEFAULT_KINDS = ['incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded']
+const SERVER_KINDS = [...DEFAULT_KINDS, 'usage_report']
 
 test('constants cover every server kind in server order', () => {
   assert.deepEqual(NOTIFICATION_KINDS, SERVER_KINDS)
@@ -18,22 +19,39 @@ test('constants cover every server kind in server order', () => {
   }
   assert.deepEqual(NOTIFICATION_KIND_BADGE, {
     incident_opened: 'exp', incident_recovered: 'ok', incident_needs_action: 'err',
-    deploy_succeeded: 'ok', deploy_failed: 'err', new_commit: 'run', plan_exceeded: 'err',
+    deploy_succeeded: 'ok', deploy_failed: 'err', new_commit: 'run', plan_exceeded: 'err', usage_report: 'run',
   })
   assert.equal(UNREAD_CHANGED_EVENT, 'dw:unread-changed')
   assert.ok(PUSH_HINT_WEB.startsWith('푸시는 앱에서'))
 })
 
 test('plan_exceeded: exact list, label, and the deploy_failed icon/badge family', () => {
-  assert.deepEqual(NOTIFICATION_KINDS, [
-    'incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded',
-  ])
+  assert.deepEqual(NOTIFICATION_KINDS.slice(0, 7), DEFAULT_KINDS)
   assert.equal(NOTIFICATION_KIND_LABEL.plan_exceeded, '예정 사용 시간 초과')
   assert.equal(NOTIFICATION_KIND_ICON.plan_exceeded, NOTIFICATION_KIND_ICON.deploy_failed)
   assert.equal(NOTIFICATION_KIND_BADGE.plan_exceeded, NOTIFICATION_KIND_BADGE.deploy_failed)
   assert.notEqual(NOTIFICATION_KIND_LABEL.plan_exceeded, NOTIFICATION_KIND_LABEL.deploy_failed)
   assert.ok(KIND_HINT.plan_exceeded.includes('자동으로 끄지 않습니다'))
   assert.deepEqual(Object.keys(NOTIFICATION_KIND_LABEL), NOTIFICATION_KINDS)
+})
+
+test('usage_report: exact list (appended last), label, hint, own icon/badge', () => {
+  assert.deepEqual(NOTIFICATION_KINDS, [
+    'incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded', 'usage_report',
+  ])
+  assert.equal(NOTIFICATION_KIND_LABEL.usage_report, '월 사용량 요약')
+  assert.ok(KIND_HINT.usage_report.includes('추정'))
+  assert.equal(KIND_HINT.usage_report, '매월 1일, 지난달에 켜 둔 시간과 추정 요금을 메일과 알림으로 보냅니다 (추정이며 실제 청구액과 다를 수 있습니다)')
+  assert.notEqual(NOTIFICATION_KIND_ICON.usage_report, NOTIFICATION_KIND_ICON.deploy_failed)
+  assert.notEqual(NOTIFICATION_KIND_BADGE.usage_report, NOTIFICATION_KIND_BADGE.deploy_failed)
+})
+
+test('kindsAfterToggle: usage_report is off by default and toggles in and out in server order', () => {
+  const on = kindsAfterToggle(DEFAULT_KINDS, 'usage_report')
+  assert.deepEqual(on, SERVER_KINDS)
+  assert.deepEqual(kindsAfterToggle(on, 'usage_report'), DEFAULT_KINDS)
+  assert.deepEqual(kindsAfterToggle(DEFAULT_KINDS, 'new_commit'), DEFAULT_KINDS.filter((k) => k !== 'new_commit'))
+  assert.deepEqual(kindsAfterToggle(['usage_report', 'new_commit'], 'incident_opened'), ['incident_opened', 'new_commit', 'usage_report'])
 })
 
 test('kindsAfterToggle keeps plan_exceeded when another kind is toggled', () => {
@@ -54,6 +72,11 @@ test('notificationRoute: valid ids per kind', () => {
     assert.equal(notificationRoute({ kind, i_id: 7, d_id: 2 }), '/deploys/2')
   }
   assert.equal(notificationRoute({ kind: 'incident_opened', i_id: 2147483647 }), '/incidents/2147483647')
+})
+
+test('notificationRoute: usage_report has no d_id and goes to the deploy list', () => {
+  assert.equal(notificationRoute({ kind: 'usage_report', d_id: null, i_id: null }), '/')
+  assert.equal(notificationRoute({ kind: 'usage_report' }), '/')
 })
 
 test('notificationRoute: bad ids give null', () => {

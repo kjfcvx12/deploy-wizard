@@ -152,3 +152,13 @@ class Deploy_Settings_Update(BaseModel):
     planned_hours: StrictInt | StrictFloat | None = None
 
     model_config = ConfigDict(extra='forbid')
+
+
+# 월 사용량 한 줄 - 배포·사양별로 합친 가동 초 (서비스 이름은 요약 표시용)
+class Deploy_Run_Usage(BaseModel):
+    d_id: int
+    u_id: int | None = None
+    service_name: str
+    cpu: str | None = None
+    memory: str | None = None
+    seconds: float

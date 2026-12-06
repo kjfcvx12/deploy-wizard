@@ -159,6 +159,16 @@ describe('알림 목록 - 누르기', () => {
     expect(mockPush).toHaveBeenCalledTimes(1)
   })
 
+  test('usage_report 는 번호가 없어도 배포 목록으로 가고 이름이 보인다', async () => {
+    notificationApi.getAll.mockResolvedValue([make(2, { kind: 'usage_report', d_id: null, i_id: null })])
+    await render(<Notifications />)
+    expect(await screen.findByRole('button', { name: /월 사용량 요약: 제목 2/ })).toBeTruthy()
+    await fireEvent.press(screen.getByText('제목 2'))
+    expect(notificationApi.read).toHaveBeenCalledWith(2)
+    expect(mockPush).toHaveBeenCalledWith('/')
+    expect(mockPush).toHaveBeenCalledTimes(1)
+  })
+
   test('필요한 번호가 없는 줄은 읽음으로만 표시하고 이동하지 않는다', async () => {
     notificationApi.getAll.mockResolvedValue([
       make(2, { kind: 'incident_opened', i_id: null }),

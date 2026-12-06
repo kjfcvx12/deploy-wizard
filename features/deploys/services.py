@@ -12,7 +12,7 @@ from shared.settings import settings
 
 from features.deploys.crud import Deploy_Crud
 from features.deploys.models import Deploy
-from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update
+from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update, Deploy_Run_Usage
 from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES
 
 from features.repos.services import Repo_Service
@@ -807,3 +807,66 @@ class Deploy_Service:
 
         await db.commit()
         return True
+
+
+    # 월 사용량 - [start, end) 로 자른 가동 구간을 (배포, cpu, memory) 별로 합친다. 열린 구간은 end 까지 센다
+    @staticmethod
+    async def services_deploy_run_periods_usage(db: AsyncSession, start: datetime, end: datetime) -> list[Deploy_Run_Usage]:
+        periods=await Deploy_Crud.crud_deploy_run_period_overlapping(db, start, end)
+
+        totals: dict[tuple, float]={}
+        names: dict[int, str]={}
+
+        for period in periods:
+            clipped_start=max(period.started_at, start)
+            clipped_end=min(period.ended_at, end) if period.ended_at is not None else end
+            seconds=(clipped_end - clipped_start).total_seconds()
+
+            if seconds <= 0:
+                continue
+
+            if period.d_id not in names:
+                names[period.d_id]=Deploy_Service._services_deploy_usage_name(await Deploy_Crud.crud_deploy_get_by_d_id(db, period.d_id), period.d_id)
+
+            key=(period.d_id, period.u_id, period.cpu, period.memory)
+            totals[key]=totals.get(key, 0.0) + seconds
+
+        return [Deploy_Run_Usage(d_id=key[0], u_id=key[1], service_name=names[key[0]], cpu=key[2], memory=key[3], seconds=seconds)
+                for key, seconds in totals.items()]
+
+
+    # 사용량 표시 이름 - service_name, 없으면 repo_url 끝 두 마디(owner/repo), 배포 기록이 없으면 배포 #번호
+    @staticmethod
+    def _services_deploy_usage_name(deploy: Deploy | None, d_id: int) -> str:
+        if deploy is None:
+            return f"배포 #{d_id}"
+
+        if deploy.service_name:
+            return deploy.service_name
+
+        parts=[part for part in (deploy.repo_url or "").rstrip("/").removesuffix(".git").split("/") if part]
+        if len(parts) >= 2:
+            return "/".join(parts[-2:])
+
+        return f"배포 #{d_id}"
+
+
+    # 가동 구간 채우기 - running_since 는 있는데 열린 구간이 없는 배포(기록 기능 이전 배포)마다 하나 연다. 만든 수를 돌려준다
+    @staticmethod
+    async def services_deploy_run_periods_backfill(db: AsyncSession) -> int:
+        try:
+            open_ids=await Deploy_Crud.crud_deploy_run_period_open_d_ids(db)
+            created=0
+
+            for deploy in await Deploy_Crud.crud_deploy_get_running_since_set(db):
+                if deploy.d_id not in open_ids:
+                    await Deploy_Crud.crud_deploy_run_period_open(db, deploy, deploy.running_since)
+                    created+=1
+
+            await db.commit()
+            return created
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"가동 구간 채우기 실패 :{mask_text(str(e))}")

@@ -10,8 +10,12 @@ from datetime import datetime
 from typing import Optional
 
 
-# 알림 종류 일곱 가지 - 설정의 kinds 기본값 (모두 켜 둔다)
-NOTIFICATION_KINDS=('incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded')
+# 알림 종류 여덟 가지 - 설정에 저장할 수 있는 유효한 종류 (usage_report 는 월 사용량 요약)
+NOTIFICATION_KINDS=('incident_opened', 'incident_recovered', 'incident_needs_action', 'deploy_succeeded', 'deploy_failed', 'new_commit', 'plan_exceeded', 'usage_report')
+
+
+# 새 설정의 kinds 기본값 - 일곱 가지만 켜 둔다. usage_report 는 기본 꺼짐이라 사용자가 직접 켠다 (옛 설정에도 자동으로 더하지 않는다)
+NOTIFICATION_DEFAULT_KINDS=tuple(kind for kind in NOTIFICATION_KINDS if kind != 'usage_report')
 
 
 # 알림 종류 목록의 판 - 설정의 kinds_version 이 비어 있으면(NULL) plan_exceeded 가 생기기 전에 저장된 옛 설정이고, 이 값이면 사용자가 정한 목록이라 그대로 둔다
@@ -37,7 +41,7 @@ class Notification(Base):
     i_id: Mapped[Optional[int]] = mapped_column(ForeignKey("incidents.i_id"))
 
     kind: Mapped[str] = mapped_column(String(30), nullable=False)
-    # incident_opened|incident_recovered|incident_needs_action|deploy_succeeded|deploy_failed|new_commit|plan_exceeded
+    # incident_opened|incident_recovered|incident_needs_action|deploy_succeeded|deploy_failed|new_commit|plan_exceeded|usage_report
     channel: Mapped[str] = mapped_column(String(10), nullable=False)
     # inapp|email|push
     title: Mapped[str] = mapped_column(String(200), nullable=False)
@@ -83,6 +87,6 @@ class Notification_Setting(Base):
     notify_email: Mapped[bool] = mapped_column(nullable=False, default=True)
     notify_push: Mapped[bool] = mapped_column(nullable=False, default=True)
     # 받을 알림 종류 - json 배열 문자열
-    kinds: Mapped[str] = mapped_column(Text, nullable=False, default=lambda: json.dumps(list(NOTIFICATION_KINDS)))
+    kinds: Mapped[str] = mapped_column(Text, nullable=False, default=lambda: json.dumps(list(NOTIFICATION_DEFAULT_KINDS)))
     # kinds 의 판 - NULL 은 옛 설정 (열을 더할 때 기존 줄이 NULL 로 남아야 하므로 기본값을 두지 않고, 새 줄은 crud 가 채운다)
     kinds_version: Mapped[Optional[int]] = mapped_column()

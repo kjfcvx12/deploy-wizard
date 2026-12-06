@@ -44,9 +44,11 @@ class Notification_Crud:
         return db_setting
 
 
-    # 같은 알림이 이미 있는지 - 인시던트 또는 배포 + 종류 + 채널 (title 을 주면 제목까지 같은 것만: 새 커밋마다 따로 센다)
+    # 같은 알림이 이미 있는지 - 인시던트 또는 배포 + 종류 + 채널 (title 을 주면 제목까지 같은 것만: 새 커밋마다 따로 센다, u_id 를 주면 그 사용자 것만)
+    # by_user=True 면 u_id 가 None 이어도 "주인 없는(u_id 가 비어 있는) 줄"만 본다 - 월 요약처럼 주인 없는 사용자(인증 끔)도 자기 몫만 중복 확인할 때.
+    # by_user=False(기본) 에서 u_id=None 은 사용자 조건 없이 본다 (인시던트·배포 알림의 기존 동작)
     @staticmethod
-    async def crud_notification_exists(db:AsyncSession, kind:str, channel:str, i_id:int|None=None, d_id:int|None=None, title:str|None=None) -> bool:
+    async def crud_notification_exists(db:AsyncSession, kind:str, channel:str, i_id:int|None=None, d_id:int|None=None, title:str|None=None, u_id:int|None=None, by_user:bool=False) -> bool:
         query=select(Notification.n_id).where(Notification.kind == kind, Notification.channel == channel)
 
         if i_id is not None:
@@ -56,6 +58,11 @@ class Notification_Crud:
 
         if title is not None:
             query=query.where(Notification.title == title)
+
+        if u_id is not None:
+            query=query.where(Notification.u_id == u_id)
+        elif by_user:
+            query=query.where(Notification.u_id.is_(None))
 
         result=await db.execute(query.limit(1))
         return result.scalars().first() is not None

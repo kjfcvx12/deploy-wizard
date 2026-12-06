@@ -25,7 +25,9 @@ const UNDETERMINED = { status: 'undetermined', granted: false, canAskAgain: true
 const GRANTED = { status: 'granted', granted: true, canAskAgain: true }
 const DENIED = { status: 'denied', granted: false, canAskAgain: false }
 const ALL = [...NOTIFICATION_KINDS]
-const settings = (over = {}) => ({ notify_email: true, notify_push: false, kinds: ALL, ...over })
+// 서버 기본 목록 - usage_report(월 사용량 요약)는 기본 꺼짐
+const DEFAULT = ALL.filter((k) => k !== 'usage_report')
+const settings = (over = {}) => ({ notify_email: true, notify_push: false, kinds: DEFAULT, ...over })
 const deferred = () => {
   let resolve, reject
   const promise = new Promise((res, rej) => { resolve = res; reject = rej })
@@ -91,12 +93,25 @@ describe('알림 설정 - 처음 값', () => {
     expect(notificationApi.getSettings).toHaveBeenCalledTimes(1)
   })
 
-  test('종류 스위치는 일곱 개이고 이름은 앱 상수와 같다', async () => {
+  test('종류 스위치는 여덟 개이고 이름은 앱 상수와 같다', async () => {
     await open()
-    for (const label of ['문제 감지', '복구 완료', '확인 필요', '배포 성공', '배포 실패', '새 커밋', '예정 사용 시간 초과']) {
+    for (const label of ['문제 감지', '복구 완료', '확인 필요', '배포 성공', '배포 실패', '새 커밋', '예정 사용 시간 초과', '월 사용량 요약']) {
       expect(row(`${label} 알림`)).toBeTruthy()
     }
-    expect(screen.getAllByRole('switch')).toHaveLength(9)
+    expect(screen.getAllByRole('switch')).toHaveLength(10)
+  })
+
+  test('월 사용량 요약은 서버 기본 목록에 없으면 꺼져 있고, 힌트가 붙으며, 켜면 PATCH 본문 kinds 에 서버 순서로 들어간다', async () => {
+    await open()
+    expect(checked('월 사용량 요약 알림')).toBe(false)
+    expect(checked('새 커밋 알림')).toBe(true)
+    expect(row('월 사용량 요약 알림').props.accessibilityHint).toBe('매월 1일, 지난달에 켜 둔 시간과 추정 요금을 메일과 알림으로 보냅니다 (추정이며 실제 청구액과 다를 수 있습니다)')
+    await fireEvent.press(row('월 사용량 요약 알림'))
+    expect(notificationApi.patchSettings).toHaveBeenCalledWith({ kinds: ALL })
+    expect(checked('월 사용량 요약 알림')).toBe(true)
+    await flush()
+    await fireEvent.press(row('월 사용량 요약 알림'))
+    expect(notificationApi.patchSettings).toHaveBeenLastCalledWith({ kinds: DEFAULT })
   })
 
   test('모르는 종류는 버린다', async () => {
@@ -187,18 +202,18 @@ describe('알림 설정 - 메일·종류 스위치', () => {
     await fireEvent.press(row('새 커밋 알림'))
     const body = notificationApi.patchSettings.mock.calls[0][0]
     expect(body.kinds).toContain('plan_exceeded')
-    expect(body.kinds).toEqual(ALL.filter((k) => k !== 'new_commit'))
+    expect(body.kinds).toEqual(DEFAULT.filter((k) => k !== 'new_commit'))
   })
 
   test('종류 끄기: 남은 종류 전체를 서버 순서로 보낸다 (교체 방식)', async () => {
     await open()
     await fireEvent.press(row('복구 완료 알림'))
-    expect(notificationApi.patchSettings).toHaveBeenCalledWith({ kinds: ALL.filter((k) => k !== 'incident_recovered') })
+    expect(notificationApi.patchSettings).toHaveBeenCalledWith({ kinds: DEFAULT.filter((k) => k !== 'incident_recovered') })
     expect(checked('복구 완료 알림')).toBe(false)
     await flush()
     // 다시 켜면 원래 자리에 들어간다
     await fireEvent.press(row('복구 완료 알림'))
-    expect(notificationApi.patchSettings).toHaveBeenLastCalledWith({ kinds: ALL })
+    expect(notificationApi.patchSettings).toHaveBeenLastCalledWith({ kinds: DEFAULT })
   })
 
   test('종류를 모두 꺼도 빈 목록을 보낸다', async () => {
@@ -228,7 +243,7 @@ describe('알림 설정 - 메일·종류 스위치', () => {
     notificationApi.patchSettings.mockResolvedValue({})
     await fireEvent.press(row('배포 실패 알림'))
     expect(notificationApi.patchSettings).toHaveBeenCalledTimes(2)
-    expect(notificationApi.patchSettings).toHaveBeenLastCalledWith({ kinds: ALL.filter((k) => k !== 'incident_opened' && k !== 'deploy_failed') })
+    expect(notificationApi.patchSettings).toHaveBeenLastCalledWith({ kinds: DEFAULT.filter((k) => k !== 'incident_opened' && k !== 'deploy_failed') })
   })
 
   test('메일과 종류는 서로 잠그지 않는다', async () => {
@@ -445,10 +460,10 @@ describe('알림 설정 - 이 환경에서 푸시를 못 쓸 때', () => {
     await open()
     await fireEvent.press(row('푸시 받기'))
     expect(screen.getByRole('button', { name: '알림 켜기' })).toBeTruthy()
-    for (const label of ['문제 감지', '복구 완료', '확인 필요', '배포 성공', '배포 실패', '새 커밋', '예정 사용 시간 초과']) {
+    for (const label of ['문제 감지', '복구 완료', '확인 필요', '배포 성공', '배포 실패', '새 커밋', '예정 사용 시간 초과', '월 사용량 요약']) {
       expect(row(`${label} 알림`)).toBeTruthy()
     }
-    expect(screen.getAllByRole('switch')).toHaveLength(9)
+    expect(screen.getAllByRole('switch')).toHaveLength(10)
   })
 
   test('프로젝트 연결 전(no_project): 스토어 빌드 준비 안내가 보이고 나머지는 동작', async () => {
@@ -459,7 +474,7 @@ describe('알림 설정 - 이 환경에서 푸시를 못 쓸 때', () => {
     expect(Notifications.requestPermissionsAsync).not.toHaveBeenCalled()
     expect(notificationApi.patchSettings).not.toHaveBeenCalled()
     await fireEvent.press(row('배포 실패 알림'))
-    expect(notificationApi.patchSettings).toHaveBeenCalledWith({ kinds: ALL.filter((k) => k !== 'deploy_failed') })
+    expect(notificationApi.patchSettings).toHaveBeenCalledWith({ kinds: DEFAULT.filter((k) => k !== 'deploy_failed') })
   })
 
   test('서버 설정이 푸시 켬이어도 지원 안 하는 환경에서는 꺼진 것으로 보이고 아무것도 보내지 않는다', async () => {
