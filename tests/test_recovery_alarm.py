@@ -103,7 +103,8 @@ async def test_recovery_proceeds_when_alarm_unknown(db, notified):
 
 # AWS 가 배포 경보로 우리 복구 배포를 취소하면 그대로 알린다 - 이미지는 복구 전 그대로라 "기록 미반영" 표식을 남기지 않는다
 @pytest.mark.asyncio
-async def test_recovery_reports_aws_rollback_truthfully(db, notified):
+async def test_recovery_reports_aws_rollback_truthfully(db, notified, monkeypatch):
+    monkeypatch.setattr(settings, "recovery_alarm_retries", 0)
     d_id=await make_deploy(db)
     i_id=await make_incident(db, d_id, kind='bad_release')
     fakes=Fakes(healthy_images=(PREV_IMAGE,))
@@ -259,7 +260,8 @@ async def test_recovery_aws_rollback_other_reason_not_blamed_on_alarm(db, notifi
 
 # 재시작을 AWS 가 취소해도 계획대로 되돌리기를 이어서 한다
 @pytest.mark.asyncio
-async def test_recovery_cancelled_restart_still_tries_rollback(db, notified):
+async def test_recovery_cancelled_restart_still_tries_rollback(db, notified, monkeypatch):
+    monkeypatch.setattr(settings, "recovery_alarm_retries", 0)
     d_id=await make_deploy(db)
     i_id=await make_incident(db, d_id)
     fakes=Fakes(healthy_images=(PREV_IMAGE,))
@@ -327,3 +329,58 @@ async def test_recovery_cancelled_restart_then_failed_rollback_reason(db, notifi
     incident=await fresh_incident(i_id)
     assert incident.status == 'needs_action'
     assert incident.evidence.endswith(f"자동 복구: {NOT_RECOVERED_REASON}")
+
+
+# 경보는 오류보다 몇 분 늦게 켜진다 - 보낼 때 OK 였어도 대기 중에 켜져 AWS 가 취소하면, 경보가 꺼지길 다시 기다렸다 한 번 더 보낸다 (2026-12-06 R1 실제 확인)
+@pytest.mark.asyncio
+async def test_recovery_retries_after_alarm_cancel(db, notified, monkeypatch):
+    monkeypatch.setattr(settings, "recovery_alarm_retries", 1)
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id, kind='bad_release')
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+    reader=Alarm_Reader(fakes, ["OK", "ALARM", "OK"], d_id)
+    kwargs["alarm_reader"]=reader
+
+    def cancelled_once_waiter(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        if len(fakes.waits) == 1:
+            raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=cancelled_once_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    assert len(fakes.updates) == 2
+    assert len(reader.calls) == 3
+    assert [paused for paused, _, _ in reader.calls] == [True, True, True]
+    assert d_id not in Health_Service.paused_d_ids
+    rows=await action_rows(i_id)
+    assert [(row.action, row.result) for row in rows] == [('rollback', 'ok')]
+    assert (await fresh_incident(i_id)).status == 'resolved'
+
+
+# 다시 보내도 경보로 취소되면 거기서 멈춘다 - 두 번째 취소 사유를 그대로 알린다
+@pytest.mark.asyncio
+async def test_recovery_stops_after_retry_is_also_cancelled(db, notified, monkeypatch):
+    monkeypatch.setattr(settings, "recovery_alarm_retries", 1)
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id, kind='bad_release')
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+    kwargs["alarm_reader"]=lambda session, arn: "OK"
+
+    def always_cancelled(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=always_cancelled
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    assert len(fakes.updates) == 2
+    rows=await action_rows(i_id)
+    assert [(row.action, row.result) for row in rows] == [('rollback', 'failed')]
+    assert rows[0].detail == ALARM_ROLLED_BACK_DETAIL
+    assert (await fresh_incident(i_id)).status == 'needs_action'
+    assert d_id not in Health_Service.paused_d_ids

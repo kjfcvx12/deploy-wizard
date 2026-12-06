@@ -125,6 +125,8 @@ class Settings(BaseSettings):
     recovery_alarm_wait_seconds:int=Field(600, alias="RECOVERY_ALARM_WAIT_SECONDS")
     # 배포 경보 상태를 다시 읽는 간격
     recovery_alarm_poll_seconds:int=Field(30, alias="RECOVERY_ALARM_POLL_SECONDS")
+    # 경보는 오류보다 몇 분 늦게 켜진다 - 복구 배포를 보낸 뒤 경보로 취소되면 꺼지길 기다렸다 다시 보내는 횟수
+    recovery_alarm_retries:int=Field(1, alias="RECOVERY_ALARM_RETRIES")
     # 새 배포 직후 이 시간 안의 문제는 나쁜 릴리스를 의심한다
     new_release_window_seconds:int=Field(900, alias="NEW_RELEASE_WINDOW_SECONDS")
 

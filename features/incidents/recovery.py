@@ -213,14 +213,22 @@ class Recovery_Service:
                 # 경보 대기·갱신·완료 대기 동안 헬스체크를 멈춘다 - 복구 중의 실패로 새 인시던트를 열지 않게. 어떻게 끝나도 다시 켠다
                 Health_Service.services_health_pause(d_id)
                 try:
-                    halt=await Recovery_Service.services_recovery_wait_alarm(session, service_arn, alarm_reader, sleeper)
+                    # 경보는 오류보다 몇 분 늦게 켜진다 - 보낼 때 꺼져 있어도 대기 중에 켜져 AWS 가 취소할 수 있다. 그때만 꺼지길 다시 기다렸다 보낸다
+                    for attempt in range(max(settings.recovery_alarm_retries, 0) + 1):
+                        rolled_back=False
+                        update_rejected=False
+                        detail=None
 
-                    # 경보를 기다리는 사이(최대 RECOVERY_ALARM_WAIT_SECONDS) 배포가 멈췄거나 자동 복구가 꺼졌을 수 있다 - 보내기 직전에 다시 확인
-                    if halt is None:
-                        halt=await Recovery_Service.services_recovery_check_final(db, i_id, d_id)
-                        await db.commit()
+                        halt=await Recovery_Service.services_recovery_wait_alarm(session, service_arn, alarm_reader, sleeper)
 
-                    if halt is None:
+                        # 경보를 기다리는 사이(최대 RECOVERY_ALARM_WAIT_SECONDS) 배포가 멈췄거나 자동 복구가 꺼졌을 수 있다 - 보내기 직전에 다시 확인
+                        if halt is None:
+                            halt=await Recovery_Service.services_recovery_check_final(db, i_id, d_id)
+                            await db.commit()
+
+                        if halt is not None:
+                            break
+
                         # 갱신 직전 시각 - 대기가 직전 배포(이미 SUCCESSFUL)를 이번 배포로 보지 않게 그 뒤에 생긴 배포만 본다
                         since=datetime.now(timezone.utc)
                         update=updater or Express_Service.services_express_update
@@ -243,6 +251,10 @@ class Recovery_Service:
                             rolled_back=True
                             update_rejected=True
                             detail=Recovery_Service.services_recovery_rolled_back_detail(e)
+
+                        # 경보 때문에 취소된 경우만 다시 시도한다 - 다른 사유의 취소는 그대로 알린다
+                        if not (rolled_back and detail == ALARM_ROLLED_BACK_DETAIL):
+                            break
                 finally:
                     Health_Service.services_health_resume(d_id)
 
