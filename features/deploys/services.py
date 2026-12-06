@@ -4,7 +4,6 @@ import math
 import httpx
 from datetime import datetime, timedelta, timezone
 
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException, status
 
@@ -815,7 +814,7 @@ class Deploy_Service:
     async def services_deploy_run_periods_usage(db: AsyncSession, start: datetime, end: datetime) -> list[Deploy_Run_Usage]:
         periods=await Deploy_Crud.crud_deploy_run_period_overlapping(db, start, end)
 
-        totals: dict[tuple, dict]={}
+        totals: dict[tuple, float]={}
         names: dict[int, str]={}
 
         for period in periods:
@@ -829,13 +828,11 @@ class Deploy_Service:
             if period.d_id not in names:
                 names[period.d_id]=Deploy_Service._services_deploy_usage_name(await Deploy_Crud.crud_deploy_get_by_d_id(db, period.d_id), period.d_id)
 
-            key=(period.d_id, period.cpu, period.memory)
-            if key not in totals:
-                totals[key]={"u_id": period.u_id, "seconds": 0.0}
-            totals[key]["seconds"]+=seconds
+            key=(period.d_id, period.u_id, period.cpu, period.memory)
+            totals[key]=totals.get(key, 0.0) + seconds
 
-        return [Deploy_Run_Usage(d_id=key[0], u_id=value["u_id"], service_name=names[key[0]], cpu=key[1], memory=key[2], seconds=value["seconds"])
-                for key, value in totals.items()]
+        return [Deploy_Run_Usage(d_id=key[0], u_id=key[1], service_name=names[key[0]], cpu=key[2], memory=key[3], seconds=seconds)
+                for key, seconds in totals.items()]
 
 
     # 사용량 표시 이름 - service_name, 없으면 repo_url 끝 두 마디(owner/repo), 배포 기록이 없으면 배포 #번호
@@ -847,7 +844,7 @@ class Deploy_Service:
         if deploy.service_name:
             return deploy.service_name
 
-        parts=[part for part in (deploy.repo_url or "").replace(".git", "").rstrip("/").split("/") if part]
+        parts=[part for part in (deploy.repo_url or "").rstrip("/").removesuffix(".git").split("/") if part]
         if len(parts) >= 2:
             return "/".join(parts[-2:])
 
@@ -859,10 +856,9 @@ class Deploy_Service:
     async def services_deploy_run_periods_backfill(db: AsyncSession) -> int:
         try:
             open_ids=await Deploy_Crud.crud_deploy_run_period_open_d_ids(db)
-            result=await db.execute(select(Deploy).where(Deploy.running_since.isnot(None)))
             created=0
 
-            for deploy in result.scalars().all():
+            for deploy in await Deploy_Crud.crud_deploy_get_running_since_set(db):
                 if deploy.d_id not in open_ids:
                     await Deploy_Crud.crud_deploy_run_period_open(db, deploy, deploy.running_since)
                     created+=1

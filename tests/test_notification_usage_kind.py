@@ -139,3 +139,48 @@ async def test_send_report_scrubs_secrets(db):
 
     saved=await rows(db)
     assert saved and all(AWS_KEY not in row.body for row in saved)
+
+
+# 주인 없는 줄만 보는 중복 확인 - by_user 를 켠 호출은 다른 사용자 줄에 속지 않고, 기본 호출은 기존 동작 그대로
+@pytest.mark.asyncio
+async def test_notification_exists_by_user_contract(db):
+    await Notification_Crud.crud_notification_create(db, dict(u_id=1, d_id=None, i_id=None, kind='usage_report', channel='inapp', title="요약", body="본문", status='sent'))
+    await db.commit()
+
+    assert await Notification_Crud.crud_notification_exists(db, 'usage_report', 'inapp', title="요약", u_id=None) is True
+    assert await Notification_Crud.crud_notification_exists(db, 'usage_report', 'inapp', title="요약", u_id=None, by_user=True) is False
+
+    await Notification_Crud.crud_notification_create(db, dict(u_id=None, d_id=None, i_id=None, kind='usage_report', channel='inapp', title="요약", body="본문", status='sent'))
+    await db.commit()
+    assert await Notification_Crud.crud_notification_exists(db, 'usage_report', 'inapp', title="요약", u_id=None, by_user=True) is True
+
+
+# 제목·푸시 한 줄·메일 제목을 가리고 길이를 자른다 (g)
+@pytest.mark.asyncio
+async def test_send_report_scrubs_and_caps_title_push_and_subject(db, monkeypatch):
+    monkeypatch.setattr(settings, "mail_host", "smtp.test")
+    monkeypatch.setattr(Auth_Service, "services_auth_user_email", staticmethod(lambda db, u_id: _email(u_id)))
+    await enable_usage(db, 1)
+    mailer=Fake_Mailer()
+    pushes=[]
+
+    class Result:
+        sent=1
+        invalid_tokens=[]
+        error=None
+
+    async def pusher(devices, title, body, link):
+        pushes.append((title, body, link))
+        return Result()
+
+    async def fake_devices(db, u_id):
+        return ["device"]
+
+    monkeypatch.setattr(Notification_Service, "services_notification_devices", staticmethod(fake_devices))
+
+    await Notification_Service.services_notification_send_report(db, 1, 'usage_report', f"{AWS_KEY} {'가' * 300}", "본문", f"{AWS_KEY} {'나' * 300}", "deploys", mailer=mailer, pusher=pusher)
+
+    saved=await rows(db)
+    assert saved and all(AWS_KEY not in row.title and len(row.title) <= 200 for row in saved)
+    assert len(mailer.calls) == 1 and AWS_KEY not in mailer.calls[0][0] and len(mailer.calls[0][0]) <= 200 + len("[배포 마법사] ")
+    assert len(pushes) == 1 and AWS_KEY not in pushes[0][0] and AWS_KEY not in pushes[0][1] and len(pushes[0][1]) <= 120

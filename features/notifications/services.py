@@ -15,7 +15,7 @@ from shared.masking import MASK
 
 from features.notifications.crud import Notification_Crud
 from features.notifications.models import Notification_Setting, NOTIFICATION_KINDS, NOTIFICATION_DEFAULT_KINDS, NOTIFICATION_KINDS_VERSION
-from features.notifications.compose import Composed, compose_incident, compose_deploy, compose_service_name, compose_link
+from features.notifications.compose import Composed, compose_incident, compose_deploy, compose_service_name, compose_link, TITLE_MAX, PUSH_LINE_MAX
 from features.notifications.dispatch import dispatch_scrub, dispatch_oneline, dispatch_mail_send, dispatch_mail_configured, dispatch_push_send, Push_Target
 from features.auth.services import Auth_Service
 
@@ -132,14 +132,45 @@ class Notification_Service:
                                 detail=f"알림 발송 실패 :{dispatch_scrub(str(e))}")
 
 
-    # 월 사용량 요약 보내기 - 글은 부른 쪽이 만들어 주고, 여기서는 가리기(마스킹)·종류 확인·채널별 한 번 발송만 한다
-    # path 는 앱 안 경로(완성된 링크가 아님). 사용자가 usage_report 를 켜지 않았으면 아무것도 만들지 않는다. 같은 제목은 사용자당 한 번만
+    # 사용자가 이 종류의 알림을 켜 두었는지 - 설정을 읽는 것뿐이라 알림 줄은 만들지 않는다 (설정 줄이 없으면 기본값으로 만든다)
+    @staticmethod
+    async def services_notification_kind_enabled(db:AsyncSession, u_id:int|None, kind:str) -> bool:
+        db_setting=await Notification_Service.services_notification_setting_get(db, u_id)
+        return kind in Notification_Service.services_notification_kinds(db_setting)
+
+
+    # 월 요약이 이미 다 나갔는지 - 같은 제목의 앱 안 알림이 있고, 지금 실제로 보낼 수 있는 다른 채널(메일: 켜짐+SMTP+받는 사람, 푸시: 켜짐+기기)도 줄이 있을 때 True
+    # 나중에 메일 설정이 생기거나 기기를 등록한 사용자는 False 라서 다음 확인 때 모자란 채널만 한 번 더 간다 (fan_out 의 채널 조건과 같다). 주인 없는 사용자는 주인 없는 줄만 본다
+    @staticmethod
+    async def services_notification_report_done(db:AsyncSession, u_id:int|None, kind:str, title:str) -> bool:
+        clean_title=dispatch_scrub(title)[:TITLE_MAX]
+
+        if not await Notification_Crud.crud_notification_exists(db, kind, 'inapp', title=clean_title, u_id=u_id, by_user=True):
+            return False
+
+        db_setting=await Notification_Service.services_notification_setting_get(db, u_id)
+
+        if db_setting.notify_email and settings.mail_host and not await Notification_Crud.crud_notification_exists(db, kind, 'email', title=clean_title, u_id=u_id, by_user=True):
+            to=await Notification_Service.services_notification_recipient(db, u_id) if u_id is not None else None
+            if (u_id is None or to) and dispatch_mail_configured(to):
+                return False
+
+        if db_setting.notify_push and not await Notification_Crud.crud_notification_exists(db, kind, 'push', title=clean_title, u_id=u_id, by_user=True):
+            if await Notification_Service.services_notification_devices(db, u_id):
+                return False
+
+        return True
+
+
+    # 월 사용량 요약 보내기 - 글은 부른 쪽이 만들어 주고, 여기서는 가리기(마스킹)·길이 자르기·종류 확인·채널별 한 번 발송만 한다
+    # path 는 앱 안 경로(완성된 링크가 아님). 사용자가 usage_report 를 켜지 않았으면 아무것도 만들지 않는다. 같은 제목은 사용자당 한 번만 (주인 없는 사용자도 자기 몫만 본다)
     @staticmethod
     async def services_notification_send_report(db:AsyncSession, u_id:int|None, kind:str, title:str, body:str, push_line:str, path:str, mailer=None, pusher=None) -> None:
         try:
-            composed=Composed(title=dispatch_scrub(title), body=dispatch_scrub(body), push_line=dispatch_scrub(push_line), link=compose_link(path))
+            clean_title=dispatch_scrub(title)[:TITLE_MAX]
+            composed=Composed(title=clean_title, body=dispatch_scrub(body), push_line=dispatch_scrub(push_line)[:PUSH_LINE_MAX], link=compose_link(path))
 
-            await Notification_Service.services_notification_fan_out(db, kind, composed, "", None, None, True, mailer, pusher, u_id=u_id, subject=f"[배포 마법사] {title}")
+            await Notification_Service.services_notification_fan_out(db, kind, composed, "", None, None, True, mailer, pusher, u_id=u_id, subject=f"[배포 마법사] {clean_title}", per_user=True)
 
         except HTTPException:
             raise
@@ -153,9 +184,10 @@ class Notification_Service:
     # 채널별로 내보내기 - 설정(종류·메일·푸시)을 지키고, 같은 알림이 이미 있는 채널은 건너뛴다
     # u_id(대상 배포의 주인)가 있으면 그 사용자의 설정·이메일·기기로, None(주인 없는 배포·인증 끔)이면 id=1 설정·MAIL_TO·전체 기기로
     # subject 가 있으면 메일 제목으로 그대로 쓰고(마스킹), 없으면 "[배포 마법사] 서비스 제목". 중복 확인은 u_id 까지 본다 (사용자마다 따로 센다)
+    # per_user=True(월 요약)면 u_id 가 None 인 사용자도 "주인 없는 줄"만 중복으로 본다. 기본은 u_id None 이면 사용자 조건 없이 본다 (인시던트·배포 알림)
     @staticmethod
     async def services_notification_fan_out(db:AsyncSession, kind:str, composed:Composed, service:str, d_id:int|None, i_id:int|None,
-                                            dedupe:bool, mailer=None, pusher=None, u_id:int|None=None, subject:str|None=None) -> None:
+                                            dedupe:bool, mailer=None, pusher=None, u_id:int|None=None, subject:str|None=None, per_user:bool=False) -> None:
         db_setting=await Notification_Service.services_notification_setting_get(db, u_id)
 
         if kind not in Notification_Service.services_notification_kinds(db_setting):
@@ -166,7 +198,7 @@ class Notification_Service:
         async def already(channel:str) -> bool:
             if not dedupe:
                 return False
-            return await Notification_Crud.crud_notification_exists(db, kind, channel, i_id=i_id, d_id=d_id, title=None if i_id else composed.title, u_id=u_id)
+            return await Notification_Crud.crud_notification_exists(db, kind, channel, i_id=i_id, d_id=d_id, title=None if i_id else composed.title, u_id=u_id, by_user=per_user)
 
         # 1. 앱 안 알림 - 항상 (종류가 켜져 있으면)
         if not await already('inapp'):

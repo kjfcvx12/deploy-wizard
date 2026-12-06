@@ -65,7 +65,7 @@ class Deploy_Crud:
             elif old_running is not None and db_deploy.running_since is None:
                 await Deploy_Crud.crud_deploy_run_period_close(db, d_id, datetime.now(timezone.utc).replace(tzinfo=None))
             elif db_deploy.running_since is not None and old_spec != (db_deploy.cpu, db_deploy.memory):
-                if d_id in await Deploy_Crud.crud_deploy_run_period_open_d_ids(db):
+                if await Deploy_Crud.crud_deploy_run_period_has_open(db, d_id):
                     at=datetime.now(timezone.utc).replace(tzinfo=None)
                     await Deploy_Crud.crud_deploy_run_period_close(db, d_id, at)
                     await Deploy_Crud.crud_deploy_run_period_open(db, db_deploy, at)
@@ -173,6 +173,13 @@ class Deploy_Crud:
     async def crud_deploy_get_plan_candidates(db:AsyncSession) -> list[Deploy]:
         result=await db.execute(select(Deploy).filter(Deploy.status == 'running', Deploy.planned_hours.is_not(None),
                                                       Deploy.running_since.is_not(None), Deploy.plan_notified_at.is_(None)))
+        return result.scalars().all()
+
+
+    # 가동 중 표시(running_since)가 있는 배포 - 상태와 상관없이 (실패했어도 서비스가 살아 있을 수 있다)
+    @staticmethod
+    async def crud_deploy_get_running_since_set(db:AsyncSession) -> list[Deploy]:
+        result=await db.execute(select(Deploy).where(Deploy.running_since.is_not(None)))
         return result.scalars().all()
 
 
@@ -330,6 +337,13 @@ class Deploy_Crud:
                                        or_(Deploy_Run_Period.ended_at.is_(None), Deploy_Run_Period.ended_at > start))
                                 .order_by(Deploy_Run_Period.r_p_id))
         return result.scalars().all()
+
+
+    # 이 배포에 열린 가동 구간이 있는지
+    @staticmethod
+    async def crud_deploy_run_period_has_open(db:AsyncSession, d_id:int) -> bool:
+        result=await db.execute(select(Deploy_Run_Period.r_p_id).where(Deploy_Run_Period.d_id==d_id, Deploy_Run_Period.ended_at.is_(None)).limit(1))
+        return result.scalars().first() is not None
 
 
     # 열린 가동 구간이 있는 배포의 d_id 들

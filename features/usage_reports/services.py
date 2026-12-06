@@ -1,10 +1,11 @@
 import asyncio
 import logging
+import re
 from datetime import datetime, timezone
 
 from shared.settings import settings
 from shared.database import AsyncSessionLocal
-from shared.masking import mask_text
+from shared.masking import mask_text, MASK
 
 from features.deploys.services import Deploy_Service
 from features.notifications.services import Notification_Service
@@ -19,9 +20,22 @@ logger=logging.getLogger(__name__)
 
 TITLE_MAX=200
 PUSH_MAX=120
+EMAIL_PATTERN=re.compile(r"[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+")
 
 
 class Usage_Report_Service:
+
+    # 로그에 남길 오류 문장 - 비밀값(mask_text)과 이메일 주소를 가리고 짧게 자른다 (mask_text 는 이메일을 가리지 않는다)
+    @staticmethod
+    def _services_usage_report_scrub(text:str) -> str:
+        return EMAIL_PATTERN.sub(MASK, mask_text(text))[:200]
+
+
+    # 요약 제목 - 달마다 같아서 알림의 중복 방지 열쇠가 된다
+    @staticmethod
+    def services_usage_report_title(label:str) -> str:
+        return f"{label} 사용량 요약"
+
 
     # 지금 시각 - UTC (시간대 없는 값)
     @staticmethod
@@ -96,20 +110,20 @@ class Usage_Report_Service:
     # 요약을 글로 만들기 - (제목, 본문, 푸시 한 줄). 제목은 달마다 같아서 알림의 중복 방지 열쇠가 된다. 전부 마스킹하고 길이를 자른다
     @staticmethod
     def services_usage_report_compose(report:Usage_Report) -> tuple[str, str, str]:
-        title=f"{report.month_label} 사용량 요약"
+        title=Usage_Report_Service.services_usage_report_title(report.month_label)
         body_lines=[f"{report.month_label} 한 달 동안 서비스가 떠 있던 시간과 추정 금액입니다 (UTC 기준).", ""]
         unpriced=False
 
         for line in report.lines:
-            amount=f"약 ${line.usd}" if line.usd is not None else "금액 계산 불가"
+            amount=f"약 ${line.usd:.2f}" if line.usd is not None else "금액 계산 불가"
             unpriced=unpriced or line.usd is None
-            body_lines.append(f"{line.service_name} · {Usage_Report_Service._services_usage_report_spec_label(line.cpu, line.memory)} · {line.hours}시간 · {amount}")
+            body_lines.append(f"{line.service_name} · {Usage_Report_Service._services_usage_report_spec_label(line.cpu, line.memory)} · {line.hours:.1f}시간 · {amount}")
 
         body_lines.append("")
         if report.total_usd is not None:
-            body_lines.append(f"합계 {report.total_hours}시간 · 약 ${report.total_usd}")
+            body_lines.append(f"합계 {report.total_hours:.1f}시간 · 약 ${report.total_usd:.2f}")
         else:
-            body_lines.append(f"합계 {report.total_hours}시간")
+            body_lines.append(f"합계 {report.total_hours:.1f}시간")
 
         if unpriced:
             body_lines.append("단가표를 읽지 못했거나 사양을 알 수 없어 일부 또는 전체 금액을 계산할 수 없습니다.")
@@ -117,22 +131,25 @@ class Usage_Report_Service:
         if report.price_basis:
             body_lines.append(f"단가: {report.price_basis}")
 
-        body_lines.append("추정이며 실제 청구액과 다를 수 있습니다 (온디맨드 가격 목록 기준, 트래픽·ALB LCU·전송·로그 요금 제외, UTC 기준).")
+        body_lines.append("추정이며 실제 청구액과 다를 수 있습니다 (온디맨드 가격 목록 기준, 서비스마다 작업 1개 기준, 트래픽·ALB LCU·전송·로그 요금 제외, UTC 기준).")
         body_lines.append("받고 싶지 않으면 알림 설정에서 '월 사용량 요약'을 끄세요.")
 
-        push_line=f"{report.month_label} 약 {report.total_hours}시간"
+        push_line=f"{report.month_label} 약 {report.total_hours:.1f}시간"
         if report.total_usd is not None:
-            push_line+=f" · 약 ${report.total_usd}"
+            push_line+=f" · 약 ${report.total_usd:.2f}"
 
         return mask_text(title)[:TITLE_MAX], mask_text("\n".join(body_lines)), mask_text(push_line)[:PUSH_MAX]
 
 
-    # 지난달에 가동 구간이 있는 사용자마다 요약을 만들어 보낸다 - 보낸(만든) 사용자 수. 한 사용자가 실패해도 다음으로 넘어간다
-    # 인증을 켰으면 주인 없는 구간(u_id None)은 건너뛴다 (볼 수 없는 사용량을 아무에게나 보내지 않게). 단가표는 한 번만 읽는다
+    # 지난달에 가동 구간이 있는 사용자 중 보낼 차례인 사람에게만 요약을 만들어 보낸다 - 처리한 유저 수(실제로 보낸 사용자). 한 사용자가 실패해도 다음으로 넘어간다
+    # 인증을 켰으면 주인 없는 구간(u_id None)은 건너뛴다 (볼 수 없는 사용량을 아무에게나 보내지 않게)
+    # 매시간 도는 확인이라 값싼 조건(종류를 켰는지, 이달 요약이 이미 나갔는지)을 먼저 본다 - 둘 중 하나라도 걸리면 만들지 않고 단가표도 읽지 않는다
+    # 켜기 전에 지난달이 지나갔어도 켠 뒤 다음 확인에서 지난달 요약이 한 번 나간다 (늦은 전달)
     @staticmethod
     async def services_usage_report_send_due(now:datetime|None=None, mailer=None, pusher=None) -> int:
         start, end, label=Usage_Report_Service.services_usage_report_previous_month(now or Usage_Report_Service._services_usage_report_now())
-        sent=0
+        report_title=Usage_Report_Service.services_usage_report_title(label)
+        processed=0
 
         async with AsyncSessionLocal() as db:
             usages=await Deploy_Service.services_deploy_run_periods_usage(db, start, end)
@@ -141,15 +158,30 @@ class Usage_Report_Service:
                 if usage.u_id not in owners:
                     owners.append(usage.u_id)
 
-            if not owners:
-                return 0
-
-            table=await Pricing_Service.services_pricing_table()
-
+            due=[]
             for u_id in owners:
                 if u_id is None and settings.auth_enabled:
                     continue
 
+                try:
+                    if not await Notification_Service.services_notification_kind_enabled(db, u_id, 'usage_report'):
+                        continue
+
+                    if await Notification_Service.services_notification_report_done(db, u_id, 'usage_report', report_title):
+                        continue
+
+                    due.append(u_id)
+
+                except Exception as e:
+                    await db.rollback()
+                    logger.warning("월 사용량 요약 확인 실패 u_id=%s : %s: %s", u_id, type(e).__name__, Usage_Report_Service._services_usage_report_scrub(str(e)))
+
+            if not due:
+                return 0
+
+            table=await Pricing_Service.services_pricing_table()
+
+            for u_id in due:
                 try:
                     report=await Usage_Report_Service.services_usage_report_build(db, u_id, start, end, label, table)
                     if report is None:
@@ -157,13 +189,13 @@ class Usage_Report_Service:
 
                     title, body, push_line=Usage_Report_Service.services_usage_report_compose(report)
                     await Notification_Service.services_notification_send_report(db, u_id, 'usage_report', title, body, push_line, "deploys", mailer, pusher)
-                    sent+=1
+                    processed+=1
 
                 except Exception as e:
                     await db.rollback()
-                    logger.warning("월 사용량 요약 발송 실패 u_id=%s : %s", u_id, mask_text(str(e))[:200])
+                    logger.warning("월 사용량 요약 발송 실패 u_id=%s : %s: %s", u_id, type(e).__name__, Usage_Report_Service._services_usage_report_scrub(str(e)))
 
-        return sent
+        return processed
 
 
     # 요약 루프 - USAGE_REPORT_INTERVAL_SECONDS 마다 지난달 요약을 보낸다. 같은 달 요약은 알림 중복 방지로 한 번만 나간다. 예외는 삼키고 취소만 올린다
@@ -175,9 +207,9 @@ class Usage_Report_Service:
             except asyncio.CancelledError:
                 raise
             except Exception as e:
-                logger.warning("월 사용량 요약 루프 오류 : %s", mask_text(str(e))[:200])
+                logger.warning("월 사용량 요약 루프 오류 : %s: %s", type(e).__name__, Usage_Report_Service._services_usage_report_scrub(str(e)))
 
-            await asyncio.sleep(settings.usage_report_interval_seconds)
+            await asyncio.sleep(max(settings.usage_report_interval_seconds, 1))
 
 
     # 요약 루프 시작 - USAGE_REPORT_ENABLED 가 꺼져 있으면 띄우지 않고 None

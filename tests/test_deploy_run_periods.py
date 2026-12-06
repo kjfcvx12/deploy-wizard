@@ -6,6 +6,8 @@ from sqlalchemy import select
 from features.deploys.models import Deploy, Deploy_Run_Period
 from features.deploys.crud import Deploy_Crud
 from features.deploys.services import Deploy_Service
+from features.accounts.services import Aws_Account_Service
+from features.express.services import Express_Service
 
 from recovery_helpers import db, make_deploy
 
@@ -82,6 +84,10 @@ async def test_run_period_splits_when_spec_changes(db):
     assert periods[1].ended_at is None
     assert periods[1].cpu=="512"
     assert periods[1].memory=="1024"
+    # 첫 구간은 원래 사양을 지키고, 그 끝이 둘째 구간의 시작과 맞닿는다
+    assert (periods[0].cpu, periods[0].memory)==(None, None)
+    assert periods[0].ended_at==periods[1].started_at
+    assert periods[0].ended_at>=periods[0].started_at
 
 
 @pytest.mark.asyncio
@@ -161,3 +167,87 @@ async def test_run_period_removed_with_forgettable_deploys(db):
 
     assert deleted==1
     assert await periods_of(db, d_id)==[]
+
+
+@pytest.mark.asyncio
+async def test_run_period_close_never_ends_before_it_started(db):
+    d_id=await make_deploy(db)
+    await Deploy_Crud.crud_deploy_update(db, d_id, {"running_since": datetime.utcnow()})
+    await Deploy_Crud.crud_deploy_update(db, d_id, {"running_since": None})
+    await db.commit()
+
+    periods=await periods_of(db, d_id)
+    assert len(periods)==1 and periods[0].ended_at>=periods[0].started_at
+
+
+@pytest.mark.asyncio
+async def test_run_period_spec_change_without_open_period_creates_nothing(db):
+    d_id=await make_deploy(db)
+    deploy=await db.get(Deploy, d_id)
+    deploy.running_since=T0
+    await db.commit()
+    assert await periods_of(db, d_id)==[]
+
+    await Deploy_Crud.crud_deploy_update(db, d_id, {"cpu": "512", "memory": "1024"})
+    await db.commit()
+
+    assert await periods_of(db, d_id)==[]
+    assert await Deploy_Crud.crud_deploy_run_period_has_open(db, d_id) is False
+
+
+@pytest.fixture
+def fake_aws(monkeypatch):
+    async def fake_build(db, aws_account_id, cleanup=False):
+        return "FAKE_SESSION"
+
+    monkeypatch.setattr(Aws_Account_Service, "services_aws_account_session_for_deploy", staticmethod(lambda db, *args, **kwargs: fake_build(db, None)))
+    monkeypatch.setattr(Express_Service, "services_express_delete", staticmethod(lambda *args, **kwargs: None))
+    monkeypatch.setattr(Express_Service, "services_express_delete_repository", staticmethod(lambda *args, **kwargs: None))
+
+
+# 진짜 멈춤 경로(services_deploy_stop)가 열린 구간을 닫는다
+@pytest.mark.asyncio
+async def test_run_period_closed_by_real_stop(db, fake_aws):
+    d_id=await make_deploy(db)
+    await Deploy_Crud.crud_deploy_update(db, d_id, {"running_since": T0})
+    await db.commit()
+    assert await Deploy_Crud.crud_deploy_run_period_has_open(db, d_id) is True
+
+    stopped=await Deploy_Service.services_deploy_stop(db, d_id)
+
+    assert stopped.status=="stopped" and stopped.running_since is None
+    periods=await periods_of(db, d_id)
+    assert len(periods)==1 and periods[0].ended_at is not None and periods[0].ended_at>=periods[0].started_at
+
+
+# 진짜 삭제 경로(services_deploy_delete)도 열린 구간을 닫는다
+@pytest.mark.asyncio
+async def test_run_period_closed_by_real_delete(db, fake_aws):
+    d_id=await make_deploy(db)
+    await Deploy_Crud.crud_deploy_update(db, d_id, {"running_since": T0})
+    await db.commit()
+
+    await Deploy_Service.services_deploy_delete(db, d_id)
+
+    periods=await periods_of(db, d_id)
+    assert len(periods)==1 and periods[0].ended_at is not None
+
+
+# 이름이 없으면 repo 주소 끝 두 마디 - .git 은 끝에서만 뗀다 (이름 속 ".git" 은 그대로)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("url, expected", [
+    ("https://github.com/o/my.github-app.git", "o/my.github-app"),
+    ("https://github.com/o/my.github-app", "o/my.github-app"),
+    ("https://github.com/o/r.git/", "o/r"),
+])
+async def test_run_period_usage_name_keeps_dots_in_repo(db, url, expected):
+    d_id=await make_deploy(db)
+    deploy=await db.get(Deploy, d_id)
+    deploy.repo_url=url
+    await db.commit()
+    db.add(Deploy_Run_Period(d_id=d_id, u_id=None, started_at=datetime(2026, 4, 2), ended_at=datetime(2026, 4, 3), cpu=None, memory=None))
+    await db.commit()
+
+    usages=await Deploy_Service.services_deploy_run_periods_usage(db, datetime(2026, 4, 1), datetime(2026, 5, 1))
+
+    assert usages[0].service_name==expected

@@ -199,7 +199,8 @@ async def test_usage_report_send_due_once_per_month(db, fixed_table, mail_on, mo
     first=await Usage_Report_Service.services_usage_report_send_due(NOW, mailer=mailer)
     second=await Usage_Report_Service.services_usage_report_send_due(NOW, mailer=mailer)
 
-    assert first == 2 and second == 2
+    # 켜지 않은 carol 은 세지 않고, 이미 보낸 alice 는 둘째 확인에서 건너뛴다
+    assert first == 1 and second == 0
     saved=await rows(db)
     assert [(row.u_id, row.channel) for row in saved if row.channel == 'inapp'] == [(1, 'inapp')]
     assert len(mailer.calls) == 1
@@ -229,6 +230,8 @@ async def test_usage_report_send_due_continues_after_user_failure(db, fixed_tabl
     await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
     await add_usage(db, "bob-api", 2, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
     monkeypatch.setattr(settings, "auth_enabled", True)
+    await enable_usage(db, 1)
+    await enable_usage(db, 2)
     seen=[]
 
     async def fake_send(db, u_id, *args, **kwargs):
@@ -284,3 +287,183 @@ async def test_usage_report_loop_start_disabled(monkeypatch):
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+
+
+# 주인 없는 사용자(인증 끔)의 요약은 다른 사용자의 같은 제목 줄 때문에 건너뛰지 않는다 (M1)
+@pytest.mark.asyncio
+async def test_usage_report_ownerless_not_deduped_by_other_users_row(db, fixed_table, monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", False)
+    await add_usage(db, "solo-api", None, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await add_usage(db, "alice-api", 5, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await enable_usage(db, None)
+    db.add(Notification(u_id=5, d_id=None, i_id=None, kind='usage_report', channel='inapp', title="2026년 11월 사용량 요약", body="다른 사용자", status='sent'))
+    await db.commit()
+
+    await Usage_Report_Service.services_usage_report_send_due(NOW)
+    await Usage_Report_Service.services_usage_report_send_due(NOW)
+
+    mine=[row for row in await rows(db) if row.u_id is None and row.channel == 'inapp']
+    assert len(mine) == 1 and "solo-api" in mine[0].body
+
+
+# 모든 사용자가 종류를 꺼 두었으면 단가표도 읽지 않고 줄도 없다
+@pytest.mark.asyncio
+async def test_usage_report_send_due_all_off_skips_price_table(db, monkeypatch):
+    async def must_not_call(*args, **kwargs):
+        raise AssertionError("단가표를 읽으면 안 된다")
+
+    monkeypatch.setattr(Pricing_Service, "services_pricing_table", staticmethod(must_not_call))
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await add_usage(db, "bob-api", 2, [(datetime(2026, 11, 3), datetime(2026, 11, 3, 8), "256", "512")])
+
+    assert await Usage_Report_Service.services_usage_report_send_due(NOW) == 0
+    assert await rows(db) == []
+
+
+# 이미 이달 요약이 나간 사용자만 남았을 때도 단가표를 읽지 않는다
+@pytest.mark.asyncio
+async def test_usage_report_send_due_already_sent_skips_price_table(db, fixed_table, monkeypatch):
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await enable_usage(db, 1)
+    assert await Usage_Report_Service.services_usage_report_send_due(NOW) == 1
+
+    async def must_not_call(*args, **kwargs):
+        raise AssertionError("단가표를 읽으면 안 된다")
+
+    monkeypatch.setattr(Pricing_Service, "services_pricing_table", staticmethod(must_not_call))
+    assert await Usage_Report_Service.services_usage_report_send_due(NOW) == 0
+    assert len([row for row in await rows(db) if row.channel == 'inapp']) == 1
+
+
+# 같은 달 제목이어도 사용자마다 자기 앱 안 알림을 받는다 (두 순서 모두)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("order", [(1, 2), (2, 1)])
+async def test_usage_report_two_users_same_title_each_get_row(db, order):
+    await enable_usage(db, 1)
+    await enable_usage(db, 2)
+
+    for u_id in order:
+        await Notification_Service.services_notification_send_report(db, u_id, 'usage_report', "2026년 11월 사용량 요약", "본문", "한 줄", "deploys")
+
+    inapp=[row for row in await rows(db) if row.channel == 'inapp']
+    assert sorted(row.u_id for row in inapp) == [1, 2]
+
+
+# 메일이 설정되지 않은 서버에서 같은 달에 두 번 돌려도 앱 안 알림은 한 줄 (l)
+@pytest.mark.asyncio
+async def test_usage_report_mail_unconfigured_twice_one_row(db, fixed_table, monkeypatch):
+    monkeypatch.setattr(settings, "mail_host", "")
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await enable_usage(db, 1)
+
+    await Usage_Report_Service.services_usage_report_send_due(NOW)
+    await Usage_Report_Service.services_usage_report_send_due(NOW)
+
+    saved=await rows(db)
+    assert [row.channel for row in saved] == ['inapp']
+
+
+# 나중에 메일이 설정되면 이미 나간 앱 안 알림은 그대로 두고 메일만 한 번 더 간다 (늦은 전달)
+@pytest.mark.asyncio
+async def test_usage_report_late_mail_delivery_once(db, fixed_table, monkeypatch):
+    from features.auth.services import Auth_Service
+
+    async def fake_email(db, u_id):
+        return f"u{u_id}@test"
+
+    monkeypatch.setattr(Auth_Service, "services_auth_user_email", staticmethod(fake_email))
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    monkeypatch.setattr(settings, "mail_host", "")
+    await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await enable_usage(db, 1)
+    mailer=Fake_Mailer()
+
+    await Usage_Report_Service.services_usage_report_send_due(NOW, mailer=mailer)
+    assert mailer.calls == []
+
+    monkeypatch.setattr(settings, "mail_host", "smtp.test")
+    monkeypatch.setattr(settings, "mail_to", "me@test")
+    await Usage_Report_Service.services_usage_report_send_due(NOW, mailer=mailer)
+    await Usage_Report_Service.services_usage_report_send_due(NOW, mailer=mailer)
+
+    assert len(mailer.calls) == 1
+    assert len([row for row in await rows(db) if row.channel == 'inapp']) == 1
+
+
+# 한 사용자의 실패 경고에는 이메일 주소가 남지 않는다 (n)
+@pytest.mark.asyncio
+async def test_usage_report_failure_log_hides_email(db, fixed_table, monkeypatch, caplog):
+    import logging
+
+    monkeypatch.setattr(settings, "auth_enabled", True)
+    await add_usage(db, "alice-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    await enable_usage(db, 1)
+
+    async def fake_send(db, u_id, *args, **kwargs):
+        raise RuntimeError("보내지 못함 user@example.com")
+
+    monkeypatch.setattr(Notification_Service, "services_notification_send_report", staticmethod(fake_send))
+
+    with caplog.at_level(logging.WARNING):
+        assert await Usage_Report_Service.services_usage_report_send_due(NOW) == 0
+
+    assert "user@example.com" not in caplog.text
+    assert "RuntimeError" in caplog.text
+
+
+# 금액은 $0.00 형식, 시간은 소수 한 자리로 일정하게 보인다 (h)
+def test_usage_report_compose_number_format():
+    from features.usage_reports.scheme import Usage_Line, Usage_Report
+
+    lines=[Usage_Line(service_name="a-api", cpu="256", memory="512", hours=0.0, usd=0.5), Usage_Line(service_name="b-api", cpu="256", memory="512", hours=12.0, usd=3.0)]
+    report=Usage_Report(u_id=1, month_label="2026년 11월", lines=lines, total_hours=12.0, total_usd=3.5, price_basis="2026-11-11")
+
+    title, body, push_line=Usage_Report_Service.services_usage_report_compose(report)
+
+    assert "0.0시간 · 약 $0.50" in body and "12.0시간 · 약 $3.00" in body
+    assert "합계 12.0시간 · 약 $3.50" in body
+    assert push_line.endswith("약 12.0시간 · 약 $3.50")
+    assert "서비스마다 작업 1개 기준" in body
+
+
+# 루프 간격이 0 이하여도 바쁜 루프가 되지 않는다 (j)
+@pytest.mark.asyncio
+async def test_usage_report_loop_interval_clamped(monkeypatch):
+    sleeps=[]
+    calls=[]
+
+    async def idle(*args, **kwargs):
+        calls.append(1)
+        return 0
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) >= 2:
+            raise asyncio.CancelledError()
+
+    monkeypatch.setattr(Usage_Report_Service, "services_usage_report_send_due", staticmethod(idle))
+    monkeypatch.setattr(settings, "usage_report_interval_seconds", 0)
+    import features.usage_reports.services as module
+    monkeypatch.setattr(module.asyncio, "sleep", fake_sleep)
+
+    with pytest.raises(asyncio.CancelledError):
+        await Usage_Report_Service.services_usage_report_loop()
+
+    assert sleeps == [1, 1]
+
+
+# 같은 (배포, 사양)이라도 주인이 다르면 따로 센다 (M3)
+@pytest.mark.asyncio
+async def test_usage_report_usage_groups_by_owner(db):
+    d_id=await add_usage(db, "shared-api", 1, [(datetime(2026, 11, 2), datetime(2026, 11, 2, 5), "256", "512")])
+    db.add(Deploy_Run_Period(d_id=d_id, u_id=2, started_at=datetime(2026, 11, 3), ended_at=datetime(2026, 11, 3, 2), cpu="256", memory="512"))
+    await db.commit()
+    start, end, label=Usage_Report_Service.services_usage_report_previous_month(NOW)
+
+    first=await Usage_Report_Service.services_usage_report_build(db, 1, start, end, label, make_table())
+    second=await Usage_Report_Service.services_usage_report_build(db, 2, start, end, label, make_table())
+
+    assert first.total_hours == 5.0 and second.total_hours == 2.0
