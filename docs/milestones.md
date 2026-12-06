@@ -67,10 +67,10 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 
 ## 월 사용량 요약 (2026-12-06, 브랜치 `feat/usage-report`)
 
-매월 지난달에 서비스가 떠 있던 시간과 추정 금액을 알림으로 보낸다. 가동 구간 기록(`deploy_run_periods`), 월 루프(`features/usage_reports`, 한 시간마다 확인, 같은 달은 제목으로 한 번만), 알림 종류 `usage_report`(기본 꺼짐)와 웹·앱 알림 설정의 새 줄이 들어왔다. 금액은 **추정**이고 실제 청구액이 아니다. 달 경계는 UTC. **기록은 기능을 켠 날부터** 쌓이고, 이미 `running`인 배포는 서버가 켜질 때 `running_since`부터 채운다. 구조는 [`architecture.md`](./architecture.md) "월 사용량 요약", 설계는 [`superpowers/specs/2026-12-06-usage-report-design.md`](./superpowers/specs/2026-12-06-usage-report-design.md), 기록은 [`worklog/2026-12-06.md`](./worklog/2026-12-06.md).
+매월 지난달에 서비스가 떠 있던 시간과 추정 금액을 알림으로 보낸다. 가동 구간 기록(`deploy_run_periods`), 월 루프(`features/usage_reports`, 한 시간마다 확인, 같은 달은 제목으로 한 번만), 알림 종류 `usage_report`(기본 꺼짐)와 웹·앱 알림 설정의 새 줄이 들어왔다. 금액은 **추정**이고 실제 청구액이 아니다. 달 경계는 UTC. **기록은 기능을 켠 날부터** 쌓이고, `running_since`가 있는 배포(실패했어도 서비스가 살아 있는 것 포함)는 서버가 켜질 때 `running_since`부터 채운다. 기능 이전에 이미 멈춘 배포는 없다. 구조는 [`architecture.md`](./architecture.md) "월 사용량 요약", 설계는 [`superpowers/specs/2026-12-06-usage-report-design.md`](./superpowers/specs/2026-12-06-usage-report-design.md), 기록은 [`worklog/2026-12-06.md`](./worklog/2026-12-06.md).
 
-- **확인한 것**: `pytest` 1483개 통과·2개 건너뜀 (가짜 SMTP·가짜 푸시·가짜 가격 파일, 시계 고정), `npm run test:web` 277개 통과, `npm run build` 성공, 앱 `npx jest` 53개 묶음 1513개 통과 (처음 한 번은 `MainLogout.test.js` 한 개가 CPU 가 바쁠 때 실패했고 그 파일만 다시 돌리면, 전체를 다시 돌려도 통과 - 흔들리는 시험으로 보인다). 모두 가짜 값이다.
-- **하지 않은 것**: 실제 SMTP 발송(소유자가 `.env`에 `MAIL_HOST`·`MAIL_FROM`·`MAIL_USER`·`MAIL_PASSWORD`를 채워야 하고 지금은 비어 있다), 실제 달 경계를 지나는 루프 동작, 실제 기기·실제 화면(웹 브라우저·앱), 푸시 알림을 눌러 앱이 열리는 것(앱이 `deploywizard://deploys` 링크만 알아봐서 `usage_report` 푸시 누름은 지금 무시된다 - 고쳐야 한다), 실제 가격 파일로 낸 금액과 AWS 청구서의 비교.
+- **확인한 것**: `pytest` 1503개 통과·2개 건너뜀 (가짜 SMTP·가짜 푸시·가짜 가격 파일, 시계 고정), `npm run test:web` 277개 통과, `npm run build` 성공, 앱 `npx jest` 53개 묶음 1523개 통과 (처음 한 번은 `MainLogout.test.js` 한 개가 CPU 가 바쁠 때 실패했고 그 파일만 다시 돌리면, 전체를 다시 돌려도 통과 - 흔들리는 시험으로 보인다). 모두 가짜 값이다.
+- **하지 않은 것**: 실제 SMTP 발송(소유자가 `.env`에 `MAIL_HOST`·`MAIL_FROM`·`MAIL_USER`·`MAIL_PASSWORD`를 채워야 하고 지금은 비어 있다), 실제 달 경계를 지나는 루프 동작, 실제 기기·실제 화면(웹 브라우저·앱), 실제 기기에서 푸시 알림을 눌러 앱이 열리는 것(앱이 `deploywizard://deploys`를 배포 목록으로 처리하도록 고쳤고 시험은 통과했지만 실기기에서는 확인하지 않았다), 실제 가격 파일로 낸 금액과 AWS 청구서의 비교.
 
 ## 다음에 할 일
 
