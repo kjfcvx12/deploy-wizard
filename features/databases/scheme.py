@@ -31,7 +31,7 @@ class Database_Record(BaseModel):
         return json.loads(value) if isinstance(value, str) else value
 
 
-# 화면·API 응답 - 식별자·시크릿·보안 그룹 같은 안쪽 값은 싣지 않는다
+# 화면·API 응답 - 식별자·시크릿·보안 그룹·감지 원문(need_json) 같은 안쪽 값은 싣지 않는다. env_names 는 변수 이름만이다
 class Database_Read(BaseModel):
     model_config=ConfigDict(from_attributes=True)
 
@@ -42,12 +42,19 @@ class Database_Read(BaseModel):
     port: int | None = None
     delete_policy: str
     snapshot_id: str | None = None
+    env_names: list[str] = []
+
+    # DB 열은 JSON 문자열 - 목록으로 읽는다
+    @field_validator("env_names", mode="before")
+    @classmethod
+    def validator_env_names(cls, value):
+        return json.loads(value) if isinstance(value, str) else value
 
 
-# 사용자가 고르는 것 - 만들기/취소, 삭제할 때 DB 를 어떻게 할지
+# 사용자가 고르는 것 - create(DB 만들기)·none(DB 없이 배포)·cancel(취소), 삭제할 때 DB 를 어떻게 할지(안 보내면 기록된 값 그대로)
 class Database_Choice(BaseModel):
-    action: Literal['create', 'cancel']
-    delete_policy: Literal['snapshot', 'keep', 'drop'] = 'snapshot'
+    mode: Literal['create', 'none', 'cancel']
+    delete_policy: Literal['snapshot', 'keep', 'drop'] | None = None
 
 
 # 앱이 PostgreSQL 을 필요로 한다는 감지 결과 - url 은 변수 하나, parts 는 역할(host·port·user·name·password) -> 변수 이름

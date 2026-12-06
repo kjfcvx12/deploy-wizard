@@ -12,7 +12,7 @@ from shared.settings import settings
 
 from features.deploys.crud import Deploy_Crud
 from features.deploys.models import Deploy
-from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update, Deploy_Run_Usage
+from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update, Deploy_Run_Usage, Deploy_Database_Answer
 from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES
 
 from features.repos.services import Repo_Service
@@ -20,6 +20,7 @@ from features.repos.scheme import Repo_Remote
 from features.express.services import Express_Service
 from features.accounts.services import Aws_Account_Service, Github_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
 from features.envvars.services import Env_Service
+from features.databases.scheme import Database_Choice
 from features.databases.services import Database_Service, DB_RESTORABLE_STATES, DB_STOPPABLE_STATES, DB_DELETE_POLICIES
 from features.incidents.services import Incident_Service
 from features.pricing.services import Pricing_Service, MAX_PLANNED_HOURS
@@ -49,10 +50,12 @@ class Deploy_Service:
         pending=await Env_Service.services_env_pending_many(db, [d.d_id for d in deploys])
 
         open_states=await Incident_Service.services_incident_open_states(db, [d.d_id for d in deploys])
+        databases=await Database_Service.services_database_read_many(db, [d.d_id for d in deploys])
 
         for deploy in deploys:
             deploy.env_pending=pending[deploy.d_id]
             deploy.open_incident_id, deploy.open_incident_status=open_states[deploy.d_id]
+            deploy.database=databases.get(deploy.d_id)
 
         return deploys
 
@@ -77,6 +80,7 @@ class Deploy_Service:
 
         deploy.env_pending=await Env_Service.services_env_pending_count(db, d_id)
         deploy.open_incident_id, deploy.open_incident_status=(await Incident_Service.services_incident_open_states(db, [d_id]))[d_id]
+        deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
         return deploy
 
 
@@ -302,7 +306,8 @@ class Deploy_Service:
                 aws_account_id=deploy.aws_account_id, github_installation_id=deploy.github_installation_id,
                 cpu=deploy.cpu, memory=deploy.memory, min_tasks=deploy.min_tasks, max_tasks=deploy.max_tasks,
                 scale_metric=deploy.scale_metric, scale_target=deploy.scale_target,
-                planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours)), u_id,
+                planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours),
+                db_mode=deploy.db_mode, db_delete_policy=deploy.db_delete_policy), u_id,
                 aws_binding=aws_binding)
 
             await db.commit()
@@ -437,6 +442,8 @@ class Deploy_Service:
 
             await db.commit()
             await db.refresh(update_deploy)
+            # 방금 멈춘 DB 의 상태를 응답에 싣는다 (조회 때 읽어 둔 값은 낡았다)
+            update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
             return update_deploy
 
         except HTTPException:
@@ -450,6 +457,66 @@ class Deploy_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"배포 멈춤 실패 :{mask_text(str(e))}")
+
+
+    # DB 선택 - needs_input 이고 감지만 된(detected) DB 가 있을 때만. create·none 은 DB 단계부터 이어 돌리고, cancel 은 failed 가 아니라 stopped 로 멈춘다
+    # delete_policy 를 같이 보내면 기록한다 (안 보내면 만들 때 고른 값·기록된 값 그대로). 사용자가 버튼을 눌렀을 때만
+    @staticmethod
+    async def services_deploy_database_answer(db:AsyncSession, d_id:int, choice:Database_Choice, u_id:int|None=None) -> Deploy_Database_Answer:
+        try:
+            deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
+
+            if deploy.status != 'needs_input':
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='입력이 필요한 상태의 배포만 DB를 고를 수 있습니다')
+
+            if await Database_Service.services_database_state(db, d_id) != 'detected':
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='고를 DB가 없습니다 (이 배포에서 DB가 필요하다고 찾지 못했거나 이미 만들었습니다)')
+
+            if choice.mode == 'cancel':
+                update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped"})
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "provisioning_db", "level": "info", "message": "DB 선택을 취소해 배포를 멈췄어요"}])
+                await db.commit()
+                await db.refresh(update_deploy)
+                update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
+                return Deploy_Database_Answer(deploy=update_deploy, message="DB 선택을 취소해 배포를 멈췄어요. 요금이 나가는 것은 없어요. 마음이 바뀌면 [다시 켜기]를 눌러 DB를 다시 고르세요")
+
+            await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
+
+            previous_policy=deploy.db_delete_policy
+            update_data={"db_mode": choice.mode, "status": "queued"}
+            if choice.delete_policy is not None:
+                update_data["db_delete_policy"]=choice.delete_policy
+                await Database_Service.services_database_choose_policy(db, d_id, choice.delete_policy)
+
+            update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, update_data)
+
+            await db.commit()
+            await db.refresh(update_deploy)
+
+            # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 입력 대기로 되돌린다 (고른 값도 되돌려 다시 물어본다)
+            if not Deploy_Pipeline.pipeline_start(d_id, 'provisioning_db'):
+                await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "needs_input", "db_mode": None, "db_delete_policy": previous_policy})
+                await db.commit()
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
+
+            update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
+            message="DB를 만들어 연결하고 배포를 이어서 합니다. DB는 떠 있는 동안 시간당 요금이 나가요" if choice.mode == 'create' else "DB 없이 배포를 이어서 합니다"
+            return Deploy_Database_Answer(deploy=update_deploy, message=message)
+
+        except HTTPException:
+            raise
+
+        except ValueError as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"DB 선택 실패 :{mask_text(str(e))}")
 
 
     # DB 만 멈추기 - 멈춤 때 DB 를 못 멈췄거나 멈추다 끊긴 배포(서비스는 stopped, DB 는 available·snapshotting)를 이어서 멈춘다. 멈춘 배포이고 DB 가 그 상태일 때만 (아니면 409)
@@ -517,8 +584,11 @@ class Deploy_Service:
                                     detail='DB 멈춤이 끝나지 않았어요. 작업 종료를 실행하면 이어서 멈춥니다')
 
             # 이미지가 남아 있으면 배포 단계부터(멈춘 DB 가 있으면 DB 복원부터), 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
-            db_stopped=deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) in DB_RESTORABLE_STATES
-            start_step=('provisioning_db' if db_stopped else 'deploying') if deploy.image_uri else None
+            db_state=await Database_Service.services_database_state(db, d_id)
+            db_stopped=deploy.db_mode == 'create' and db_state in DB_RESTORABLE_STATES
+            # 감지만 되고 아직 고르지 않은 DB(고르기를 취소하고 멈춘 배포)는 DB 단계에서 다시 묻는다 - 배포 단계로 건너뛰면 DB 없이 뜬다
+            db_unanswered=deploy.db_mode is None and db_state == 'detected'
+            start_step=('provisioning_db' if db_stopped or db_unanswered else 'deploying') if deploy.image_uri else None
 
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued"})
 
@@ -649,9 +719,10 @@ class Deploy_Service:
 
 
     # 배포 삭제 - AWS 리소스 정리. 사용자가 확인한 뒤에만 부른다. db_policy 는 DB 를 어떻게 할지 (snapshot·keep·drop, 없으면 기록된 값)
+    # 지울 DB 가 있는데 drop(스냅샷 없이 영구 삭제)이면 confirm_drop 으로 두 번째 확인을 받았음을 밝혀야 한다 - API 라우터는 기본 False 로 부른다 (안쪽 호출은 기본 True)
     # 서비스·이미지를 지운 뒤 DB 를 처리하고, DB 처리가 실패하면 지운 것만 기록하고 배포는 삭제로 표시하지 않는다 - 같은 요청을 다시 하면 이어서 지운다
     @staticmethod
-    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None) -> dict:
+    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None, confirm_drop: bool = True) -> dict:
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
 
@@ -662,6 +733,11 @@ class Deploy_Service:
             if db_policy is not None and db_policy not in DB_DELETE_POLICIES:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
                                     detail='DB 삭제 방식이 올바르지 않습니다 (snapshot·keep·drop 중 하나)')
+
+            chosen_policy=db_policy or (deploy.database.delete_policy if deploy.database else None)
+            if chosen_policy == 'drop' and not confirm_drop and deploy.database and deploy.database.state not in ('detected', 'deleted'):
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail='DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요. 정말 지우려면 한 번 더 확인하고 confirm_drop=true 를 함께 보내 주세요')
 
             service_arn, repository_name, previous_status=deploy.service_arn, deploy.repository_name, deploy.status
             db_state=await Database_Service.services_database_state(db, d_id)

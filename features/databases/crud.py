@@ -13,6 +13,15 @@ class Database_Crud:
         return result.scalars().first()
 
 
+    # 여러 배포의 DB 줄을 한 번에 조회 - 목록 화면이 배포마다 쿼리하지 않게
+    @staticmethod
+    async def crud_database_get_by_d_ids(db:AsyncSession, d_ids:list[int]) -> list[Deploy_Database]:
+        if not d_ids:
+            return []
+        result=await db.execute(select(Deploy_Database).where(Deploy_Database.d_id.in_(d_ids)))
+        return result.scalars().all()
+
+
     # DB 줄 만들기
     @staticmethod
     async def crud_database_create(db:AsyncSession, data:dict) -> Deploy_Database:

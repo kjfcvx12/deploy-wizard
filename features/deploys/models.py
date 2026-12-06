@@ -79,6 +79,9 @@ class Deploy(Base):
     # M7 RDS - 데이터베이스를 만들지 고른 값. NULL 이면 아직 묻지 않은 것. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
     db_mode: Mapped[Optional[str]] = mapped_column(String(10))
     # create|none
+    # 만들 때 고른 DB 삭제 방식 - DB 줄은 분석이 DB 를 감지할 때 생기므로 그때까지 여기에 둔다 (services_database_prepare 가 줄에 복사한다)
+    db_delete_policy: Mapped[Optional[str]] = mapped_column(String(10))
+    # snapshot|keep|drop
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

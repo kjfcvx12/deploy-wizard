@@ -82,19 +82,20 @@ async def test_database_record_parses_env_names_and_read_hides_internals(db):
     assert record.secret_arn == "arn:aws:secretsmanager:x" and record.security_group_id == "sg-1" and record.subnet_group_name == "sn-1"
 
     read=Database_Read.model_validate(row).model_dump()
-    assert set(read) == {"d_id", "engine", "state", "endpoint", "port", "delete_policy", "snapshot_id"}
-    assert read["endpoint"] == "e.example" and read["snapshot_id"] == "snap-1"
+    assert set(read) == {"d_id", "engine", "state", "endpoint", "port", "delete_policy", "snapshot_id", "env_names"}
+    assert read["endpoint"] == "e.example" and read["snapshot_id"] == "snap-1" and read["env_names"] == ["DB_HOST", "DB_PORT"]
 
 
 def test_database_choice_values():
-    assert Database_Choice(action="create").delete_policy == "snapshot"
-    assert Database_Choice(action="cancel", delete_policy="drop").delete_policy == "drop"
+    assert Database_Choice(mode="create").delete_policy is None
+    assert Database_Choice(mode="none").mode == "none"
+    assert Database_Choice(mode="cancel", delete_policy="drop").delete_policy == "drop"
 
     with pytest.raises(ValidationError):
-        Database_Choice(action="nope")
+        Database_Choice(mode="nope")
 
     with pytest.raises(ValidationError):
-        Database_Choice(action="create", delete_policy="forever")
+        Database_Choice(mode="create", delete_policy="forever")
 
 
 def test_progress_statuses_include_provisioning_db():

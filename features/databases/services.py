@@ -15,7 +15,7 @@ from shared.masking import mask_text
 from shared.settings import settings
 
 from features.databases.crud import Database_Crud
-from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint, Database_Record
+from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint, Database_Record, Database_Read
 from features.envvars.scheme import Env_Found
 from features.express.services import Express_Service
 
@@ -233,10 +233,11 @@ class Database_Service:
             # 주인은 배포 기록에서 읽는다 (deploys 가 이 파일을 임포트하므로 순환을 피해 함수 안에서 임포트한다)
             from features.deploys.services import Deploy_Service
 
-            u_id=(await Deploy_Service.services_deploy_get_owned(db, d_id, None)).u_id
+            deploy=await Deploy_Service.services_deploy_get_owned(db, d_id, None)
             names=Database_Service.services_database_names(d_id)
-            await Database_Crud.crud_database_create(db, {"d_id": d_id, "u_id": u_id, "identifier": names.identifier,
-                                                          "state": "detected", "delete_policy": "snapshot", **detected})
+            # 만들 때 고른 삭제 방식이 있으면 그것을, 없으면 snapshot
+            await Database_Crud.crud_database_create(db, {"d_id": d_id, "u_id": deploy.u_id, "identifier": names.identifier,
+                                                          "state": "detected", "delete_policy": deploy.db_delete_policy or "snapshot", **detected})
         else:
             await Database_Crud.crud_database_update(db, d_id, detected)
         await db.commit()
@@ -248,6 +249,21 @@ class Database_Service:
     async def services_database_state(db:AsyncSession, d_id:int) -> str | None:
         row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
         return row.state if row else None
+
+
+    # 배포들의 DB 응답 - d_id -> Database_Read (DB 줄이 없는 배포는 빠진다). 한 번의 쿼리로 읽는다
+    @staticmethod
+    async def services_database_read_many(db:AsyncSession, d_ids:list[int]) -> dict[int, Database_Read]:
+        rows=await Database_Crud.crud_database_get_by_d_ids(db, d_ids)
+        return {row.d_id: Database_Read.model_validate(row) for row in rows}
+
+
+    # 사용자가 고른 삭제 방식을 DB 줄에 적는다 (flush 까지 - 커밋은 부른 쪽). 줄이 없으면 아무것도 하지 않는다
+    @staticmethod
+    async def services_database_choose_policy(db:AsyncSession, d_id:int, policy:str) -> None:
+        if policy not in DB_DELETE_POLICIES:
+            raise ValueError("DB 삭제 방식이 올바르지 않아요 (snapshot·keep·drop 중 하나)")
+        await Database_Crud.crud_database_update(db, d_id, {"delete_policy": policy})
 
 
     # 지금 떠 있는 DB 의 컨테이너 주입값 (environment, secrets) - 읽기만 한다. 기록이 없거나 db_mode 가 create 가 아니거나 available 이 아니면 ({}, {})

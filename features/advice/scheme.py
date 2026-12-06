@@ -60,3 +60,5 @@ class Deploy_Advice(BaseModel):
     support_level: str
     app_dir: str
     commit_sha: str | None = None
+    # 감지한 DB 한 줄 (한국어) - PostgreSQL 이면 만들어 주겠다는 안내, 못 만드는 DB 면 이유, DB 를 안 쓰는 것으로 보이면 null
+    database: str | None = None
