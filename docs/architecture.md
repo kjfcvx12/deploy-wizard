@@ -171,6 +171,15 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 - **아직 없는 것**: 컨테이너 로그·ECS 이벤트 수집(AWS 호출 미검증), 운영 에이전트(`docs/app-web` D12, 읽기 도구 + 조치 도구 둘을 LLM이 고르는 루프), (로그인별 알림은 구현됨 - "로그인과 소유권"). 지금 원인 설명은 규칙 표뿐이다.
 - **미검증**: 같은 이미지로 서비스를 갱신하면 새 배포가 생기는 것은 확인했지만(2026-12-06) 그 배포로 건강하지 않던 작업이 정상이 되는지, 경보가 꺼진 상태에서 이미지 갱신으로 되돌리기가 성공하는지(`docs/aws-notes.md` "운영 복구"), 실제 SMTP 서버와 Expo 푸시 서버로의 발송. 시험은 전부 가짜(점검기·갱신기·잠자기·메일·푸시)로 돌렸다.
 
+## 월 사용량 요약 (`features/usage_reports`, 2026-12-06)
+
+매월 지난달에 서비스가 떠 있던 시간과 추정 금액을 알림(앱 안 줄 -> 메일 -> 푸시)으로 보낸다. 설계는 [`superpowers/specs/2026-12-06-usage-report-design.md`](./superpowers/specs/2026-12-06-usage-report-design.md).
+
+- **가동 구간 기록** (`features/deploys`가 가진다): 표 `deploy_run_periods`(`Deploy_Run_Period`: `d_id` 삭제 때 같이 지움, `u_id`, `started_at`, `ended_at`, `cpu`, `memory`). `Deploy_Crud.crud_deploy_update`의 훅이 `running_since`가 서는 순간 구간을 열고, 지는 순간 닫고, 서비스가 떠 있는 채로 사양(cpu·memory)이 바뀌면 닫고 새로 연다. 서버가 켜질 때 `lifespan()`이 `pipeline_recover()` 다음에 `services_deploy_run_periods_backfill`로 구간이 없는 기존 `running` 배포를 `running_since`부터 채운다. 합산(`services_deploy_run_periods_usage`)은 범위로 잘라 (배포, 사양)별 시간을 낸다.
+- **월 루프** (`Usage_Report_Service.services_usage_report_loop`, `main.py`가 `health_task` 다음에 띄우고 끌 때 cancel): `USAGE_REPORT_INTERVAL_SECONDS`(기본 3600)마다 `send_due`를 돌린다. 지난달은 UTC 달 경계(지난달 1일 0시 ~ 이번 달 1일 0시)다. 사용자마다 줄(서비스·사양·시간·추정 금액)을 만들고 가격 파일(`features/pricing`)을 한 번만 읽어 금액을 낸다 - 가격 파일을 못 읽거나 프리셋이 아닌 사양이면 그 줄은 금액 없이 시간만 보인다. 한 사용자가 실패해도 다음으로 넘어간다. `USAGE_REPORT_ENABLED=false`면 루프를 띄우지 않는다.
+- **발송**: 알림 종류 `usage_report`(**기본 꺼짐**, 사용자가 알림 설정에서 켠다). `Notification_Service.services_notification_send_report`가 마스킹한 제목·본문·푸시 줄로 `fan_out`을 부른다 (배포 번호 없음, 제목 `YYYY년 M월 사용량 요약`). 같은 달은 제목 + `u_id`로 중복을 막아 서버를 다시 켜도 한 번만 나간다. 누르면 배포 목록으로 간다.
+- **한계**: 추정일 뿐 실제 청구액이 아니다 (온디맨드 가격 목록 기준, 트래픽·ALB LCU·전송·로그 요금 제외). 기록은 기능을 켠 날부터이고 그 전 기간은 없다. 달 경계는 UTC 라서 한국 시간 기준 달과 9시간 어긋난다. 인증을 켰을 때 주인 없는 구간(`u_id` 없음)은 보내지 않는다. 실제 SMTP·실제 달 경계는 확인하지 않았다 ([`milestones.md`](./milestones.md) "월 사용량 요약").
+
 ## 비용 확인 (`features/pricing`)
 
 배포를 만들기 전에 "얼마가 드는가"를 보여 주고, 떠 있는 동안 예정한 시간을 넘기면 알린다. 화면은 웹 `ui/`에 있다 - `CostPanel`이 `/api/pricing/*`를 불러 그린다 (앱(Expo)에는 아직 없다). 계약은 [`api-spec.md`](./api-spec.md) "Pricing", 설계는 [`superpowers/specs/2026-11-16-cost-confirm-design.md`](./superpowers/specs/2026-11-16-cost-confirm-design.md).
