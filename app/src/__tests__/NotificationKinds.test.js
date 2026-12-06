@@ -16,9 +16,9 @@ const draw = async (props = {}) => {
 const tile = (label) => screen.getByRole('switch', { name: `${label} 알림` })
 
 describe('알림 종류 - 타일', () => {
-  test('7개 종류가 switch 로 그려지고 이름은 "<라벨> 알림" 이다', async () => {
+  test('8개 종류가 switch 로 그려지고 이름은 "<라벨> 알림" 이다', async () => {
     await draw()
-    expect(screen.getAllByRole('switch')).toHaveLength(7)
+    expect(screen.getAllByRole('switch')).toHaveLength(8)
     for (const label of LABELS) expect(tile(label)).toBeTruthy()
     expect(screen.getByRole('header', { name: '받을 알림' })).toBeTruthy()
   })

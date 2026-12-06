@@ -13,6 +13,7 @@ export const KIND_HINT = {
   deploy_failed: '배포가 실패했을 때',
   new_commit: '배포한 브랜치에 새 커밋이 올라왔을 때',
   plan_exceeded: '예정한 사용 시간을 넘기면 알려 줍니다 (자동으로 끄지 않습니다)',
+  usage_report: '매월 1일, 지난달에 켜 둔 시간과 추정 요금을 메일과 알림으로 보냅니다 (추정이며 실제 청구액과 다를 수 있습니다)',
 }
 
 // 서버 응답에서 화면 값을 읽는다 - 모르는 종류는 버리고 서버 순서(NOTIFICATION_KINDS)로 맞춘다
