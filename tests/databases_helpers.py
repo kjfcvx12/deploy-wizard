@@ -88,6 +88,105 @@ class Fake_Client:
         return {"DBInstances": [item]}
 
 
+# 멈춤·복원·삭제까지 흉내 내는 상태 가진 가짜 세션 (스냅샷·인스턴스 상태를 들고 있다)
+class Life_Aws(Fake_Aws):
+
+    def __init__(self, instance="available", snapshot_polls=2, snapshot_final="available", delete_polls=2, restore_polls=1, **kw):
+        super().__init__(**kw)
+        self.instance={"DBInstanceStatus": "available", "Endpoint": {"Address": "old.rds", "Port": 5432}} if instance == "available" else None
+        if instance == "deleting":
+            self.instance={"DBInstanceStatus": "deleting"}
+        self.snapshot_polls=snapshot_polls
+        self.snapshot_final=snapshot_final
+        self.delete_polls=delete_polls
+        self.restore_polls=restore_polls
+        self.restore_host="new.rds"
+        self.snapshots={}
+        self.status_at_delete=None
+        self.sg_failures=[]
+        self.sng_failures=[]
+        self.snapshot_delete_fail=set()
+        self.page_size=2
+
+    def client(self, name):
+        return Life_Client(self, name)
+
+    def add_snapshot(self, *ids):
+        for i in ids:
+            self.snapshots[i]={"polls": 0, "final": "available"}
+
+
+class Life_Client(Fake_Client):
+
+    def do_create_db_snapshot(self, **kw):
+        if self.aws.instance is None:
+            raise client_error("DBInstanceNotFound")
+        self.aws.snapshots[kw["DBSnapshotIdentifier"]]={"polls": self.aws.snapshot_polls, "final": self.aws.snapshot_final}
+        return {}
+
+    def do_describe_db_snapshots(self, **kw):
+        if "DBSnapshotIdentifier" in kw:
+            snap=self.aws.snapshots.get(kw["DBSnapshotIdentifier"])
+            if snap is None:
+                raise client_error("DBSnapshotNotFound")
+            status="creating" if snap["polls"] > 0 else snap["final"]
+            snap["polls"]=max(0, snap["polls"] - 1)
+            return {"DBSnapshots": [{"DBSnapshotIdentifier": kw["DBSnapshotIdentifier"], "Status": status}]}
+        ids=sorted(self.aws.snapshots)
+        start=int(kw.get("Marker") or 0)
+        page=ids[start:start + self.aws.page_size]
+        out={"DBSnapshots": [{"DBSnapshotIdentifier": i, "Status": "available"} for i in page]}
+        if start + self.aws.page_size < len(ids):
+            out["Marker"]=str(start + self.aws.page_size)
+        return out
+
+    def do_delete_db_snapshot(self, **kw):
+        if kw["DBSnapshotIdentifier"] in self.aws.snapshot_delete_fail:
+            raise client_error("InvalidDBSnapshotState")
+        self.aws.snapshots.pop(kw["DBSnapshotIdentifier"])
+        return {}
+
+    def do_delete_db_instance(self, **kw):
+        self.aws.status_at_delete={i: s["final"] if s["polls"] == 0 else "creating" for i, s in self.aws.snapshots.items()}
+        if not kw["SkipFinalSnapshot"]:
+            self.aws.snapshots[kw["FinalDBSnapshotIdentifier"]]={"polls": 0, "final": "available"}
+        self.aws.instance={"DBInstanceStatus": "deleting"}
+        return {}
+
+    def do_restore_db_instance_from_db_snapshot(self, **kw):
+        self.aws.instance={"DBInstanceStatus": "creating", "restoring": self.aws.restore_polls}
+        return {}
+
+    def do_describe_db_instances(self, **kw):
+        inst=self.aws.instance
+        if inst is None:
+            raise client_error("DBInstanceNotFound")
+        if inst["DBInstanceStatus"] == "deleting":
+            if self.aws.delete_polls <= 0:
+                self.aws.instance=None
+                raise client_error("DBInstanceNotFound")
+            self.aws.delete_polls-=1
+        if inst["DBInstanceStatus"] == "creating":
+            if inst["restoring"] <= 0:
+                self.aws.instance={"DBInstanceStatus": "available", "Endpoint": {"Address": self.aws.restore_host, "Port": 5432}}
+                return {"DBInstances": [self.aws.instance]}
+            inst["restoring"]-=1
+        return {"DBInstances": [{k: v for k, v in inst.items() if k != "restoring"}]}
+
+    def do_delete_security_group(self, **kw):
+        if self.aws.sg_failures:
+            raise self.aws.sg_failures.pop(0)
+        return {}
+
+    def do_delete_db_subnet_group(self, **kw):
+        if self.aws.sng_failures:
+            raise self.aws.sng_failures.pop(0)
+        return {}
+
+    def do_delete_secret(self, **kw):
+        return {}
+
+
 # 호출 이름으로 기록을 찾는다
 def calls_of(aws:Fake_Aws, method:str) -> list[dict]:
     return [kw for _, m, kw in aws.calls if m == method]
