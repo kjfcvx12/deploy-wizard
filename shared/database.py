@@ -39,6 +39,7 @@ ENSURE_COLUMNS={
     "github_installations": ["u_id", "claim_verified_at"],
     "connections": ["u_id"],
     "users": ["server_aws_allowed"],
+    "deploy_databases": ["need_json"],
 }
 
 # 기존 표에 뒤늦게 늘어난 인덱스 - 표 이름 -> [(인덱스 이름, 열들, unique)]. 이름은 create_all 이 index=True 로 짓는 것과 같게 (ix_<표>_<열>)

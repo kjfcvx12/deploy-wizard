@@ -36,6 +36,8 @@ class Deploy_Database(Base):
     endpoint: Mapped[Optional[str]] = mapped_column(String(255))
     port: Mapped[Optional[int]] = mapped_column()
     snapshot_id: Mapped[Optional[str]] = mapped_column(String(255))
+    # 감지한 Database_Need 전체 (JSON 문자열, 변수 이름만 - 값은 넣지 않는다). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    need_json: Mapped[Optional[str]] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

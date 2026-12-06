@@ -1,17 +1,23 @@
 import re
 import json
 import time
+import asyncio
+import tomllib
 import secrets
 import boto3
+from pathlib import Path
 from datetime import datetime, timezone
 from botocore.exceptions import ClientError, BotoCoreError
+from sqlalchemy.ext.asyncio import AsyncSession
 from typing import Callable, Literal
 
 from shared.masking import mask_text
 from shared.settings import settings
 
+from features.databases.crud import Database_Crud
 from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint, Database_Record
 from features.envvars.scheme import Env_Found
+from features.express.services import Express_Service
 
 
 DB_USERNAME='appuser'
@@ -56,7 +62,22 @@ OTHER_HINT_RES=[
 ]
 
 
+# 매니페스트 하나에서 읽는 최대 크기 (바이트) - 힌트는 의존성 이름만 필요하다
+DB_HINT_FILE_LIMIT=200 * 1024
+# 의존성 줄에서 이름이 끝나는 자리 (버전 조건·extras·환경 표식·URL 지정)
+REQUIREMENT_NAME_END_RE=re.compile(r'[<>=!~;\[\s@(,]')
+# pyproject.toml 을 읽지 못할 때 따옴표 안의 이름 후보를 건지는 정규식
+QUOTED_NAME_RE=re.compile(r'["\']([A-Za-z0-9][A-Za-z0-9_.\-]*)')
+# DB 가 이미 이 상태면 새로 만들 수 없다 (멈춤·복원·삭제 흐름이 맡는다)
+DB_NOT_CREATABLE_STATES={'snapshotted', 'snapshotting', 'restoring', 'deleting', 'deleted'}
+
+
 class Database_Error(Exception):
+    pass
+
+
+# 사용자가 DB 를 만들지 아직 고르지 않았다 - 파이프라인이 needs_input 으로 멈춘다
+class Database_Pending(Exception):
     pass
 
 
@@ -106,6 +127,188 @@ class Database_Service:
         if not missing:
             return Database_Need(engine='postgres', env_style='parts', env_names=list(parts.values()), parts=parts)
         return Database_Unsupported(reason=f"{', '.join(missing)} 변수가 없어요. 데이터베이스 주소(DATABASE_URL) 하나이거나 HOST·USER·PASSWORD·NAME 변수가 모두 있어야 자동으로 연결할 수 있어요.")
+
+
+    # 앱 루트의 매니페스트에서 의존성·드라이버 이름(소문자) 모으기 - 하위 폴더는 보지 않고, 읽지 못하는 파일은 건너뛴다
+    @staticmethod
+    def services_database_hints(app_path:Path) -> list[str]:
+        hints=[]
+
+        def add(name:str) -> None:
+            name=name.strip().lower()
+            if name and name not in hints:
+                hints.append(name)
+
+        def read(path:Path) -> str|None:
+            try:
+                with path.open("rb") as f:
+                    return f.read(DB_HINT_FILE_LIMIT).decode("utf-8", errors="replace")
+            except OSError:
+                return None
+
+        def add_requirement(line:str) -> None:
+            add(REQUIREMENT_NAME_END_RE.split(line.strip(), 1)[0])
+
+        try:
+            requirement_files=sorted(app_path.glob("requirements*.txt"))
+        except OSError:
+            requirement_files=[]
+        for path in requirement_files:
+            text=read(path)
+            for line in (text or "").splitlines():
+                line=line.split("#", 1)[0].strip()
+                if line and not line.startswith("-"):
+                    add_requirement(line)
+
+        text=read(app_path / "pyproject.toml")
+        if text is not None:
+            try:
+                data=tomllib.loads(text)
+                project=data.get("project") or {}
+                for line in project.get("dependencies") or []:
+                    add_requirement(str(line))
+                for lines in (project.get("optional-dependencies") or {}).values():
+                    for line in lines:
+                        add_requirement(str(line))
+                for name in (((data.get("tool") or {}).get("poetry") or {}).get("dependencies") or {}):
+                    if name != "python":
+                        add(name)
+            except (ValueError, TypeError, AttributeError):
+                for name in QUOTED_NAME_RE.findall(text):
+                    add(name)
+
+        text=read(app_path / "Pipfile")
+        if text is not None:
+            try:
+                data=tomllib.loads(text)
+                for section in ("packages", "dev-packages"):
+                    for name in data.get(section) or {}:
+                        add(name)
+            except (ValueError, TypeError):
+                pass
+
+        text=read(app_path / "package.json")
+        if text is not None:
+            try:
+                data=json.loads(text)
+                for section in ("dependencies", "devDependencies"):
+                    for name in (data.get(section) or {}) if isinstance(data, dict) else []:
+                        add(str(name))
+            except (ValueError, TypeError):
+                pass
+
+        return hints
+
+
+    # 분석 단계의 DB 감지 - PostgreSQL 이 필요하면 deploy_databases 에 detected 로 기록한다 (이미 있으면 감지 내용만 갱신하고 상태·이름표는 그대로)
+    # Database_Unsupported 와 None 은 아무것도 저장하지 않고 그대로 돌려준다. 커밋은 여기서 한다
+    @staticmethod
+    async def services_database_prepare(db:AsyncSession, d_id:int, found:list[Env_Found], hints:list[str],
+                                        u_id:int|None=None) -> Database_Need | Database_Unsupported | None:
+        need=Database_Service.services_database_detect(found, hints)
+        if not isinstance(need, Database_Need):
+            return need
+
+        detected={"engine": need.engine, "env_style": need.env_style, "env_names": json.dumps(need.env_names, ensure_ascii=False),
+                  "need_json": need.model_dump_json()}
+        if await Database_Crud.crud_database_get_by_d_id(db, d_id) is None:
+            names=Database_Service.services_database_names(d_id)
+            await Database_Crud.crud_database_create(db, {"d_id": d_id, "u_id": u_id, "identifier": names.identifier,
+                                                          "state": "detected", "delete_policy": "snapshot", **detected})
+        else:
+            await Database_Crud.crud_database_update(db, d_id, detected)
+        await db.commit()
+        return need
+
+
+    # 이 배포에 DB 기록이 있는가 - 파이프라인이 DB 단계를 보여 줄지 정한다
+    @staticmethod
+    async def services_database_exists(db:AsyncSession, d_id:int) -> bool:
+        return await Database_Crud.crud_database_get_by_d_id(db, d_id) is not None
+
+
+    # provisioning_db 단계 본체 - (environment, secrets, network) 를 돌려준다. DB 가 필요 없으면 빈 값
+    # db_mode 가 아직 비었으면 Database_Pending. 이미 available 이면 만들지 않고 주입값만 다시 만든다 (이어하기)
+    # Database_Error 는 그대로 올려 파이프라인이 단계를 실패로 만든다 (기록은 failed 로 바꾸고 아무것도 지우지 않는다)
+    @staticmethod
+    async def services_database_step(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None]) -> tuple[dict, dict, dict | None]:
+        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        if row is None or deploy.db_mode == 'none':
+            return {}, {}, None
+        if deploy.db_mode is None:
+            raise Database_Pending()
+        if deploy.db_mode != 'create':
+            raise Database_Error("DB 만들기 선택값이 올바르지 않아요 (create·none 중 하나)")
+        if not row.need_json:
+            raise Database_Error("DB 감지 기록이 없어요. 다시 배포하면 다시 감지해요")
+        need=Database_Need.model_validate_json(row.need_json)
+        names=Database_Service.services_database_names(deploy.d_id)
+
+        if row.state == 'available' and row.endpoint and row.secret_arn:
+            buffer_add("이미 만든 DB를 그대로 씁니다")
+            endpoint=Database_Endpoint(host=row.endpoint, port=row.port or DB_PORT)
+            security_group_id=row.security_group_id
+            secret_arn=row.secret_arn
+        else:
+            if row.state in DB_NOT_CREATABLE_STATES:
+                raise Database_Error(f"이 DB는 지금 상태({row.state})라 새로 만들 수 없어요. 멈춘 배포는 [다시 켜기]로 복원해요")
+            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'creating'})
+            await db.commit()
+            known={}
+            try:
+                handles=await asyncio.to_thread(Database_Service.services_database_provision, session, names, buffer_add, known)
+                await Database_Crud.crud_database_update(db, deploy.d_id, handles.model_dump(exclude={"identifier"}))
+                await db.commit()
+                buffer_add("DB가 준비되길 기다립니다 (보통 5~10분 걸려요)")
+                endpoint=await asyncio.to_thread(Database_Service.services_database_wait_available, session, handles.identifier, buffer_add)
+                await asyncio.to_thread(Database_Service.services_database_publish_url, session, handles.secret_arn, need, endpoint,
+                                        on_progress=buffer_add)
+                if DB_NETWORK_STRATEGY == 'custom_sg':
+                    await asyncio.to_thread(Database_Service.services_database_allow_from, session, handles.security_group_id,
+                                            handles.security_group_id, endpoint.port)
+                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "endpoint": endpoint.host, "port": endpoint.port})
+                await db.commit()
+            except Exception:
+                # 중간에 알게 된 이름표는 남기고 상태만 failed 로 - 지우지 않는다
+                await db.rollback()
+                await Database_Crud.crud_database_update(db, deploy.d_id, {**known, "state": 'failed'})
+                await db.commit()
+                raise
+            security_group_id=handles.security_group_id
+            secret_arn=handles.secret_arn
+            buffer_add("DB를 쓸 수 있어요")
+
+        environment, secrets_ref=Database_Service.services_database_inject(need, secret_arn, endpoint.host, endpoint.port)
+        network=None
+        if DB_NETWORK_STRATEGY == 'custom_sg':
+            if not security_group_id:
+                raise Database_Error("DB 보안그룹 기록이 없어요. AWS 콘솔의 보안그룹을 확인해 주세요")
+            network=Database_Service.services_database_task_sg_params(
+                Database_Handles(security_group_id=security_group_id, subnet_group_name=row.subnet_group_name or names.subnet_group,
+                                 secret_arn=secret_arn, identifier=names.identifier))
+        return environment, secrets_ref, network
+
+
+    # read_service_sg 전략 - 서비스가 생긴 뒤 작업 보안그룹을 읽어 DB 보안그룹이 그 그룹에서 오는 연결을 받게 한다. 허용한 그룹 수를 돌려준다
+    # 작업 보안그룹을 읽지 못하면 경고만 남기고 실패로 만들지 않는다 (이미 허용돼 있을 수 있다)
+    @staticmethod
+    async def services_database_allow_task_sg(db:AsyncSession, session:boto3.Session, deploy, service_arn:str,
+                                              buffer_add:Callable[..., None]) -> int:
+        if DB_NETWORK_STRATEGY != 'read_service_sg' or deploy.db_mode != 'create':
+            return 0
+        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        if row is None or row.state != 'available' or not row.security_group_id:
+            return 0
+
+        groups=await asyncio.to_thread(Express_Service.services_express_task_security_groups, session, service_arn)
+        if not groups:
+            buffer_add("작업 보안그룹을 읽지 못해 DB 접속 허용을 못 했어요. 앱이 DB에 연결하지 못하면 AWS 콘솔에서 DB 보안그룹이 서비스 보안그룹의 5432 연결을 받게 해 주세요", 'warn')
+            return 0
+
+        for group in groups:
+            await asyncio.to_thread(Database_Service.services_database_allow_from, session, row.security_group_id, group, row.port or DB_PORT)
+        buffer_add(f"DB가 서비스의 연결을 받도록 허용했어요 (보안그룹 {len(groups)}개)")
+        return len(groups)
 
 
     # 배포 하나의 DB 자원 이름 - 같은 번호면 언제나 같은 이름
@@ -206,8 +409,10 @@ class Database_Service:
 
 
     # DB 만들기 - 서브넷 그룹, 보안그룹(들어오는 규칙 없음), 비밀, DB 순서. 이미 있는 것은 다시 쓴다 (실패한 시도를 이어서 할 수 있게)
+    # known 을 주면 각 이름표를 알게 되는 대로 채운다 - 중간에 실패해도 부른 쪽이 기록해 둘 수 있게
     @staticmethod
-    def services_database_provision(session:boto3.Session, names:Database_Names, on_progress:Callable[[str], None]) -> Database_Handles:
+    def services_database_provision(session:boto3.Session, names:Database_Names, on_progress:Callable[[str], None],
+                                    known:dict[str, str]|None=None) -> Database_Handles:
         tags=[{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]
         password=secrets.token_urlsafe(24)
         try:
@@ -217,7 +422,11 @@ class Database_Service:
             secretsmanager=session.client("secretsmanager")
 
             Database_Service.services_database_ensure_subnet_group(rds, names, subnet_ids, tags, on_progress)
+            if known is not None:
+                known["subnet_group_name"]=names.subnet_group
             security_group_id=Database_Service.services_database_ensure_security_group(ec2, names, vpc_id, tags, on_progress)
+            if known is not None:
+                known["security_group_id"]=security_group_id
 
             on_progress("DB 접속 정보를 비밀 저장소에 보관합니다")
             try:
@@ -229,6 +438,8 @@ class Database_Service:
                 secret_arn=secretsmanager.describe_secret(SecretId=names.secret_name)["ARN"]
                 password=Database_Service.services_database_read_secret(secretsmanager, secret_arn, names.secret_name)["password"]
                 on_progress("이전에 만든 비밀을 다시 씁니다")
+            if known is not None:
+                known["secret_arn"]=secret_arn
 
             on_progress("PostgreSQL DB 를 만듭니다 (작은 단일 인스턴스, 외부 공개 없음, 저장 암호화)")
             try:
