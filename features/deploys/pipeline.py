@@ -28,10 +28,10 @@ from features.notifications.services import Notification_Service
 # 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> 배포
 # 자동으로 하는 것은 되돌리기 하나. 실패하면 멈추고, 원인을 설명하고, 묻는다 (기획서 03장)
 
-PROGRESS_STATUSES=['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'deploying', 'deleting']
+PROGRESS_STATUSES=['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting']
 # 이어하기에서 실패 지점 앞뒤를 가르는 순서 (다시 배포는 처음부터가 아니라 여기서부터)
-STEP_ORDER=['cloning', 'analyzing', 'generating', 'building', 'pushing', 'deploying']
-STEP_LABELS={'cloning': '클론', 'analyzing': '판별', 'generating': 'Dockerfile', 'building': '빌드', 'pushing': '푸시', 'deploying': '배포'}
+STEP_ORDER=['cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying']
+STEP_LABELS={'cloning': '클론', 'analyzing': '판별', 'generating': 'Dockerfile', 'building': '빌드', 'pushing': '푸시', 'provisioning_db': 'DB 준비', 'deploying': '배포'}
 
 
 # 로그 버퍼 - git·docker 출력은 작업 스레드에서 오므로 모아 두었다가 비동기로 DB에 쓴다
@@ -198,6 +198,10 @@ class Deploy_Pipeline:
             image_tag=f"deploy-wizard-{d_id}:{deploy.commit_sha[:7]}"
             exists=await asyncio.to_thread(Build_Service.services_build_image_exists, image_tag)
             return 'pushing' if exists else 'building'
+
+        # 이미지까지 올린 뒤 DB 준비에서 멈춘 배포는 DB 준비부터 (배포로 건너뛰면 DB 가 빠진다)
+        if deploy.error_step == 'provisioning_db':
+            return 'provisioning_db'
 
         return 'deploying'
 

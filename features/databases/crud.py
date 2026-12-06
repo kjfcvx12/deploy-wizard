@@ -1,0 +1,37 @@
+from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.future import select
+
+from features.databases.models import Deploy_Database
+
+
+class Database_Crud:
+
+    # 배포의 DB 한 건 조회
+    @staticmethod
+    async def crud_database_get_by_d_id(db:AsyncSession, d_id:int) -> Deploy_Database | None:
+        result=await db.execute(select(Deploy_Database).where(Deploy_Database.d_id == d_id))
+        return result.scalars().first()
+
+
+    # DB 줄 만들기
+    @staticmethod
+    async def crud_database_create(db:AsyncSession, data:dict) -> Deploy_Database:
+        db_database=Deploy_Database(**data)
+        db.add(db_database)
+        await db.flush()
+        return db_database
+
+
+    # DB 줄 갱신 - 없으면 None
+    @staticmethod
+    async def crud_database_update(db:AsyncSession, d_id:int, data:dict) -> Deploy_Database | None:
+        db_database=await Database_Crud.crud_database_get_by_d_id(db, d_id)
+
+        if db_database:
+
+            for key, value in data.items():
+                setattr(db_database, key, value)
+
+            await db.flush()
+
+        return db_database

@@ -1,0 +1,50 @@
+import json
+
+from pydantic import BaseModel, ConfigDict, field_validator
+from typing import Literal
+
+
+# 서비스 안쪽 값 - AWS 를 부르는 스레드에는 ORM 객체 대신 이것을 넘긴다. 밖으로 내보내지 않는다
+class Database_Record(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
+
+    d_db_id: int
+    d_id: int
+    u_id: int | None = None
+    engine: str
+    env_style: str
+    env_names: list[str]
+    identifier: str
+    state: str
+    delete_policy: str
+    security_group_id: str | None = None
+    subnet_group_name: str | None = None
+    secret_arn: str | None = None
+    endpoint: str | None = None
+    port: int | None = None
+    snapshot_id: str | None = None
+
+    # DB 열은 JSON 문자열 - 목록으로 읽는다
+    @field_validator("env_names", mode="before")
+    @classmethod
+    def validator_env_names(cls, value):
+        return json.loads(value) if isinstance(value, str) else value
+
+
+# 화면·API 응답 - 식별자·시크릿·보안 그룹 같은 안쪽 값은 싣지 않는다
+class Database_Read(BaseModel):
+    model_config=ConfigDict(from_attributes=True)
+
+    d_id: int
+    engine: str
+    state: str
+    endpoint: str | None = None
+    port: int | None = None
+    delete_policy: str
+    snapshot_id: str | None = None
+
+
+# 사용자가 고르는 것 - 만들기/취소, 삭제할 때 DB 를 어떻게 할지
+class Database_Choice(BaseModel):
+    action: Literal['create', 'cancel']
+    delete_policy: Literal['snapshot', 'keep', 'drop'] = 'snapshot'

@@ -12,6 +12,7 @@ from shared.migrate import migrate_db_path, migrate_plaintext_count_file, MESSAG
 from features.accounts import models as account_models
 from features.notifications import models as notification_models
 from features.auth import models as auth_models
+from features.databases import models as database_models
 
 from features.express.services import Express_Service
 

@@ -23,7 +23,7 @@ class Deploy(Base):
     app_dir: Mapped[Optional[str]] = mapped_column(String(255))
 
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='queued')
-    # queued|cloning|analyzing|generating|building|pushing|needs_input|deploying|running|failed|stopped|deleting|deleted
+    # queued|cloning|analyzing|generating|building|pushing|provisioning_db|needs_input|deploying|running|failed|stopped|deleting|deleted
 
     dockerfile: Mapped[Optional[str]] = mapped_column(Text)
     dockerfile_source: Mapped[Optional[str]] = mapped_column(String(20))
@@ -75,6 +75,10 @@ class Deploy(Base):
     # running 이 된 시각 (UTC) - 비어 있을 때만 채우고, 멈춤·삭제·서비스 없는 실패 때 비운다 (살아 있는 서비스의 재배포·복구는 이어서 센다)
     running_since: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
     plan_notified_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
+
+    # M7 RDS - 데이터베이스를 만들지 고른 값. NULL 이면 아직 묻지 않은 것. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    db_mode: Mapped[Optional[str]] = mapped_column(String(10))
+    # create|none
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

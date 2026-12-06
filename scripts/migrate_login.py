@@ -26,6 +26,7 @@ from features.health import models as health_models
 from features.incidents import models as incident_models
 from features.notifications import models as notification_models
 from features.auth import models as auth_models
+from features.databases import models as database_models
 
 # 로그인 이전 (로그인 계획 Task 8) - 옛 data/wizard.db 를 잃지 않고 옮긴다. 순서는 README "로그인 이전" 절
 # 기본은 보기만 한다. --yes 일 때만 쓰고, 쓰기 전에는 언제나 검사한 백업(data/backups/wizard-YYYYmmdd-HHMMSS.db)을 먼저 만든다

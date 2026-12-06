@@ -14,7 +14,7 @@ from features.mcp.guard import (
 
 # AWS 리소스가 있거나 곧 생길 상태 (deleting 은 지우는 중이라 아직 남아 있어 센다) - 파이프라인 상태와 테스트로 맞춘다
 LIVE_STATUSES=frozenset({
-    "queued", "cloning", "analyzing", "generating", "building", "pushing", "deploying", "deleting",
+    "queued", "cloning", "analyzing", "generating", "building", "pushing", "provisioning_db", "deploying", "deleting",
     "running", "needs_input",
 })
 # wait_for_deploy 가 기다리다 멈추는 상태

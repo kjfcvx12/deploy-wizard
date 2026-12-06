@@ -6,6 +6,7 @@ export const STEPS = [
   { key: 'generating', label: 'Dockerfile' },
   { key: 'building', label: '빌드' },
   { key: 'pushing', label: '푸시' },
+  { key: 'provisioning_db', label: 'DB 준비' },
   { key: 'deploying', label: '배포' },
   { key: 'running', label: '완료' },
 ]
@@ -17,6 +18,7 @@ export const STATUS_LABEL = {
   generating: 'Dockerfile 생성 중',
   building: '빌드 중',
   pushing: '푸시 중',
+  provisioning_db: 'DB 준비 중',
   needs_input: '입력 필요',
   deploying: '배포 중',
   running: '정상',
@@ -26,13 +28,13 @@ export const STATUS_LABEL = {
   deleted: '삭제됨',
 }
 
-export const PROGRESS = ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'deploying', 'deleting']
+export const PROGRESS = ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting']
 
 // 진행 중인 상태인지 (needs_input 은 사용자를 기다리는 중이라 진행 중이 아니다)
 export const isProgress = (status) => PROGRESS.includes(status)
 
 // 환경변수 목록이 생기는 단계부터 상세 화면에 환경변수 카드를 보여 준다
-const ENV_CARD_STATUSES = ['analyzing', 'generating', 'building', 'pushing', 'needs_input', 'deploying', 'running', 'failed', 'stopped']
+const ENV_CARD_STATUSES = ['analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'needs_input', 'deploying', 'running', 'failed', 'stopped']
 
 export const showsEnvCard = (status) => ENV_CARD_STATUSES.includes(status)
 
