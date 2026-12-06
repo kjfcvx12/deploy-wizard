@@ -110,3 +110,33 @@ async def test_explain_rule_docker_unreachable_matches(monkeypatch, error_msg):
 
     assert result.source == "rule"
     assert result.summary == "Docker가 실행 중이 아닙니다."
+
+
+# 앱이 켜지자마자 죽어 Express 가 되돌릴 버전도 없이 실패한 경우 (2026-12-06 장애 시험 D2·D4) - 일반 배포 실패 안내가 아니라 앱 로그를 보라고 한다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_msg, log_tail", [
+    ("배포 실패 (ROLLBACK_FAILED) :No rollback candidate was found to run the rollback.",
+     "Error: boom\n    at Object.<anonymous> (/app/server.js:2:7)"),
+    ("배포 실패 (STOPPED) :Essential container in task exited", ""),
+    ("배포 실패 (ROLLBACK_SUCCESSFUL) :ECS deployment circuit breaker: tasks failed to start.", ""),
+])
+async def test_explain_rule_app_crash_on_start(monkeypatch, error_msg, log_tail):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+
+    result=await Explain_Service.services_explain_error("deploying", error_msg, log_tail)
+
+    assert result.source == "rule"
+    assert result.summary == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
+
+
+# 배포 단계 실패의 로그 꼬리는 앱이 직접 쓴 글이다 - 앱이 쓴 AccessDenied 때문에 AWS 권한 문제로 해설하면 안 된다 (코드 검토 2026-12-06)
+@pytest.mark.asyncio
+async def test_explain_deploying_prefers_error_message_over_app_log():
+    result=await Explain_Service.services_explain_error(
+        "deploying",
+        "배포 실패 (ROLLBACK_FAILED) :No rollback candidate was found to run the rollback.",
+        "Error: AccessDenied: User is not authorized to perform s3:GetObject\n    at Object.<anonymous> (/app/server.js:2:7)")
+
+    assert result.source == "rule"
+    assert result.summary == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
+

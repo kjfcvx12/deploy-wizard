@@ -249,6 +249,36 @@ class Express_Service:
         return None
 
 
+    # 앱 컨테이너 로그 꼬리 - 가장 최근에 뜬 작업 스트림의 마지막 limit 줄(오래된 것부터). 읽기만 한다, 못 읽으면 빈 목록
+    # 로그 위치는 activeConfigurations[0].primaryContainer.awsLogsConfiguration.logGroup, 스트림은 ecs/Main/<작업 id> (2026-12-06 실제 확인)
+    @staticmethod
+    def services_express_app_log_tail(session:boto3.Session, service_arn:str, limit:int=30) -> list[str]:
+        try:
+            service=session.client("ecs").describe_express_gateway_service(serviceArn=service_arn).get("service") or {}
+            configs=service.get("activeConfigurations") or []
+            logs_config=((configs[0].get("primaryContainer") or {}).get("awsLogsConfiguration") or {}) if configs else {}
+            log_group=logs_config.get("logGroup")
+            if not log_group:
+                return []
+
+            logs=session.client("logs")
+            streams=logs.describe_log_streams(logGroupName=log_group, orderBy="LastEventTime",
+                                              descending=True, limit=5).get("logStreams") or []
+            if not streams:
+                return []
+
+            # 가장 나중에 만들어진 스트림 = 가장 최근에 뜬 작업. 실패한 재배포에서는 옛 작업이 아직 로그를 쓰고 있어 마지막 기록 순이 맞지 않다
+            newest=max(streams, key=lambda stream: stream.get("creationTime") or 0)
+            events=logs.get_log_events(logGroupName=log_group, logStreamName=newest["logStreamName"],
+                                       limit=limit, startFromHead=False).get("events") or []
+
+        except (ClientError, BotoCoreError) as e:
+            logger.warning("앱 로그 읽기 실패, 건너뛴다 (%s) :%s", service_arn, e)
+            return []
+
+        return [(event.get("message") or "").rstrip() for event in events]
+
+
     # 서비스 삭제 - 반드시 사용자가 요청했을 때만 부른다 (기획서 03장)
     @staticmethod
     def services_express_delete(session:boto3.Session, service_arn:str) -> None:

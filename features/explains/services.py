@@ -109,11 +109,22 @@ EXPLAIN_RULES=[
      "컨테이너는 떴지만 로드밸런서가 보낸 확인 요청에 200으로 답하지 못했습니다. 포트가 다르거나, 127.0.0.1에만 바인딩했거나, 시작할 때 DB 연결에 실패해 앱이 죽었을 수 있습니다.",
      ["서버가 0.0.0.0 에 바인딩하는지 확인합니다.", "앱이 듣는 포트와 배포에 쓴 포트가 같은지 확인합니다.", "시작할 때 필요한 환경변수·DB가 있는지 CloudWatch 로그에서 확인합니다."]),
 
+    # 앱이 켜지자마자 죽어 되돌릴 버전도 없이 실패 (2026-12-06 장애 시험 D2·D4) - 환경변수·헬스체크 규칙 뒤, 시간 초과 규칙 앞
+    # 헬스체크 실패도 circuit breaker 로 끝날 수 있어 헬스체크 규칙이 먼저 본다
+    (re.compile(r"No rollback candidate|Essential container in task exited|circuit breaker", re.I),
+     "앱이 켜지자마자 종료되어 배포하지 못했습니다.",
+     "컨테이너가 시작한 직후 오류로 끝났습니다. 배포 로그의 '앱 로그' 마지막 오류 줄이 실제 원인입니다 (예외, 모듈·파일 없음, 필수 환경변수 없음 등).",
+     ["배포 로그에서 '앱 로그'의 마지막 오류 줄을 확인합니다.", "내 컴퓨터에서 같은 시작 명령으로 실행해 같은 오류가 나는지 확인합니다.", "고친 뒤 [다시 배포]를 누릅니다."]),
+
     (re.compile(r"시간 초과|timed? ?out", re.I),
      "시간 안에 끝나지 않았습니다.",
      "정해 둔 대기 시간을 넘겼습니다. 빌드가 원래 오래 걸리는 언어이거나, 네트워크가 느리거나, 배포가 진행되지 못하고 멈춰 있습니다.",
      ["다시 배포해 봅니다.", "빌드가 원래 오래 걸린다면 .env의 BUILD_TIMEOUT 값을 늘립니다."]),
 ]
+
+
+# 앱 자체의 원인을 가리키는 규칙이 시작하는 자리 - 필요한 환경변수 규칙부터 (그 앞은 AWS·Docker·Git·패키지 설치 오류)
+APP_RULES_START=next(i for i, rule in enumerate(EXPLAIN_RULES) if rule[1] == "필요한 환경변수가 설정되지 않았습니다.")
 
 
 class Explain_Service:
@@ -123,7 +134,14 @@ class Explain_Service:
     async def services_explain_error(step:str, error_msg:str, log_tail:str="") -> Explain_Result:
         text=mask_text(f"{error_msg}\n{log_tail}")
 
-        by_rule=Explain_Service.services_explain_by_rule(text)
+        # 배포 단계의 로그 꼬리는 앱이 직접 쓴 글이다 - 앱이 낸 AccessDenied 등이 AWS 권한·자격 규칙에 걸리지 않게,
+        # 앱 원인 규칙(환경변수부터)보다 앞선 규칙은 오류 문구만 보고 나머지는 로그 꼬리까지 본다
+        if step == "deploying":
+            by_rule=Explain_Service.services_explain_by_rule(mask_text(error_msg), EXPLAIN_RULES[:APP_RULES_START])
+            by_rule=by_rule or Explain_Service.services_explain_by_rule(text, EXPLAIN_RULES[APP_RULES_START:])
+        else:
+            by_rule=Explain_Service.services_explain_by_rule(text)
+
         if by_rule:
             return by_rule
 
@@ -153,8 +171,8 @@ class Explain_Service:
 
     # 규칙 기반 해설
     @staticmethod
-    def services_explain_by_rule(text:str) -> Explain_Result|None:
-        for pattern, summary, cause, actions in EXPLAIN_RULES:
+    def services_explain_by_rule(text:str, rules:list|None=None) -> Explain_Result|None:
+        for pattern, summary, cause, actions in (EXPLAIN_RULES if rules is None else rules):
             if pattern.search(text):
                 return Explain_Result(summary=summary, cause=cause, actions=actions, source="rule")
         return None

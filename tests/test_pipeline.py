@@ -625,3 +625,131 @@ async def test_pipeline_ordinary_build_error_still_self_fixes(client, monkeypatc
     assert builds == [True, True]
     assert body["fix_count"] == 1
     assert body["error_step"] == "pushing"
+
+
+# 배포 단계에서 실패하면 앱 컨테이너 로그 꼬리를 읽어 배포 로그와 해설 입력에 붙인다 - 토큰은 가린다 (M5, 2026-12-06 장애 시험 D2·D4)
+APP_CRASH_ERROR="배포 실패 (ROLLBACK_FAILED) :No rollback candidate was found to run the rollback."
+FAKE_TOKEN="ghp_" + "A1b2C3d4E5" * 4
+
+
+def stub_deploying_failure(monkeypatch, tail:list[str]):
+    seen={"tail_calls": [], "explain": []}
+
+    def fake_wait(*_a, **_kw):
+        raise pipeline_module.Express_Error(APP_CRASH_ERROR)
+
+    def fake_tail(session, service_arn, limit=30):
+        seen["tail_calls"].append(service_arn)
+        return list(tail)
+
+    real_explain=pipeline_module.Explain_Service.services_explain_error
+
+    async def spy_explain(step, error_msg, log_tail=""):
+        seen["explain"].append(log_tail)
+        return await real_explain(step, error_msg, log_tail)
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_write", staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_update", staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_create",
+                        staticmethod(lambda *a, **kw: Express_Status(service_arn="arn:svc", service_name="dw-r-1")))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_wait", staticmethod(fake_wait))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_app_log_tail", staticmethod(fake_tail))
+    monkeypatch.setattr(pipeline_module.Explain_Service, "services_explain_error", staticmethod(spy_explain))
+    return seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("service_arn", ["arn:svc", None])
+async def test_pipeline_deploying_failure_attaches_masked_app_log(client, monkeypatch, service_arn):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    await stub_progress(d_id, **{**LIVE_FIELDS, "service_arn": service_arn, "status": "queued"})
+    seen=stub_deploying_failure(monkeypatch, [
+        f"token {FAKE_TOKEN}",
+        "Error: boom",
+        "    at Object.<anonymous> (/app/server.js:2:7)",
+    ])
+
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    logs=(await client.get(f"/api/deploys/{d_id}/logs")).json()
+    messages=[log["message"] for log in logs]
+
+    assert seen["tail_calls"] == ["arn:svc"]
+    assert body["status"] == "failed" and body["error_step"] == "deploying"
+    assert any(log["level"] == "warn" and log["message"] == "앱 로그 (마지막 3줄)" for log in logs)
+    assert any(log["level"] == "info" and "/app/server.js:2:7" in log["message"] for log in logs)
+    assert "token ****" in messages
+    assert all(FAKE_TOKEN not in message for message in messages)
+
+    explain_input=seen["explain"][0]
+    assert "/app/server.js:2:7" in explain_input and "token ****" in explain_input
+    assert FAKE_TOKEN not in explain_input
+    assert body["explain"]["summary"] == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
+
+
+# 로그 꼬리가 비면(설정 없음·권한 없음) 머리 줄을 남기지 않고 예전처럼 실패만 처리한다
+@pytest.mark.asyncio
+async def test_pipeline_deploying_failure_without_app_log_adds_no_header(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    await stub_progress(d_id, **{**LIVE_FIELDS, "status": "queued"})
+    seen=stub_deploying_failure(monkeypatch, [])
+
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    logs=(await client.get(f"/api/deploys/{d_id}/logs")).json()
+
+    assert body["status"] == "failed"
+    assert not any(log["message"].startswith("앱 로그") for log in logs)
+    assert seen["explain"] == [""]
+
+
+# 로그 읽기가 예상 밖 오류로 죽어도 원래 배포 오류가 그대로 남는다
+@pytest.mark.asyncio
+async def test_pipeline_deploying_failure_keeps_error_when_app_log_breaks(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+    await stub_progress(d_id, **{**LIVE_FIELDS, "status": "queued"})
+    stub_deploying_failure(monkeypatch, [])
+
+    def broken_tail(*_a, **_kw):
+        raise KeyError("logStreamName")
+
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_app_log_tail", staticmethod(broken_tail))
+
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert body["status"] == "failed" and body["error_msg"] == APP_CRASH_ERROR
+
+
+# 멈췄다 다시 켤 때(배포 단계부터) 올려 둔 이미지가 ECR 에서 사라졌으면 레포부터 다시 만든다 (2026-12-06 O4)
+@pytest.mark.asyncio
+async def test_pipeline_start_from_deploying_reclones_when_ecr_image_gone(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+
+    await stub_progress(d_id, status="stopped", commit_sha="a" * 40, language="python", support_level="official", app_dir=".",
+                        dockerfile="FROM python:3.12\n", dockerfile_source="template_rule",
+                        port=8000, health_check_path="/",
+                        image_uri="111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:abc1234",
+                        repository_name="deploy-wizard/r-1")
+
+    class Cloned(Exception):
+        pass
+
+    def clone(*_a, **_kw):
+        raise Cloned()
+
+    checked=[]
+    monkeypatch.setattr(pipeline_module.Repo_Service, "services_repo_clone", staticmethod(clone))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_registry_has_image",
+                        staticmethod(lambda session, repo, tag: checked.append((repo, tag)) or False))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+
+    await Deploy_Pipeline.pipeline_run(d_id, 'deploying')
+
+    assert checked == [("deploy-wizard/r-1", "abc1234")]
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert body["status"] == "failed"
+    assert body["error_step"] == "cloning"
