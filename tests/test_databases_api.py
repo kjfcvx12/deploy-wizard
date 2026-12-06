@@ -201,6 +201,20 @@ async def test_database_answer_restores_state_when_pipeline_busy(client, monkeyp
     assert deploy.status == "needs_input" and deploy.db_mode is None
 
 
+# 이전에 고른 값(db_mode·정책)이 있었으면 되돌릴 때 그 값으로 돌아간다 (None 으로 지우지 않는다)
+@pytest.mark.asyncio
+async def test_database_answer_busy_restores_previous_choice(client, monkeypatch):
+    d_id=await make(client, status="needs_input", db_mode="create", db_delete_policy="keep")
+    await make_row(d_id)
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_start", staticmethod(lambda d_id, start_step=None: False))
+
+    response=await client.post(f"/api/deploys/{d_id}/database", json={"mode": "none", "delete_policy": "drop"})
+
+    assert response.status_code == 409
+    deploy=await get_deploy(d_id)
+    assert deploy.status == "needs_input" and deploy.db_mode == "create" and deploy.db_delete_policy == "keep"
+
+
 # 취소는 failed 가 아니라 stopped - 안내 한 줄을 로그에 남기고 DB 는 만들지 않는다
 @pytest.mark.asyncio
 async def test_database_answer_cancel_stops_deploy_without_failing(client):
@@ -212,7 +226,7 @@ async def test_database_answer_cancel_stops_deploy_without_failing(client):
     assert response.status_code == 200, response.text
     body=response.json()
     assert body["deploy"]["status"] == "stopped" and body["deploy"]["error_msg"] is None and body["deploy"]["error_step"] is None
-    assert "다시 켜기" in body["message"]
+    assert "다시 켜기" in body["message"] and "DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요)" in body["message"]
     assert client.started == []
     deploy=await get_deploy(d_id)
     assert deploy.status == "stopped" and deploy.db_mode is None
@@ -220,6 +234,28 @@ async def test_database_answer_cancel_stops_deploy_without_failing(client):
     assert (await get_row(d_id)).delete_policy == "snapshot" and (await get_row(d_id)).state == "detected"
     logs=await get_logs(d_id)
     assert any(l.level == "info" and l.message == "DB 선택을 취소해 배포를 멈췄어요" for l in logs)
+
+
+# 다시 배포하다 DB 를 묻는 중이면 옛 서비스가 아직 떠 있다 - 취소해도 멈추지 않고 running 으로 돌려 옛 이미지가 계속 서비스한다
+@pytest.mark.asyncio
+async def test_database_answer_cancel_with_live_service_returns_to_running(client):
+    arn="arn:aws:ecs:ap-northeast-2:1:service/x"
+    d_id=await make(client, status="needs_input", service_arn=arn, endpoint="https://x.example", image_uri="img", repository_name="repo")
+    await make_row(d_id)
+
+    response=await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})
+
+    assert response.status_code == 200, response.text
+    body=response.json()
+    assert body["deploy"]["status"] == "running" and body["deploy"]["service_arn"] == arn and body["deploy"]["endpoint"] == "https://x.example"
+    assert "기존 서비스" in body["message"] and "계속" in body["message"] and "요금이 나가는 것은 없어요" not in body["message"]
+    assert client.started == []
+    deploy=await get_deploy(d_id)
+    assert deploy.status == "running" and deploy.service_arn == arn and deploy.db_mode is None and deploy.error_msg is None
+    assert (await get_row(d_id)).state == "detected"
+    assert any(l.level == "info" and l.message == "DB 선택을 취소해 기존 서비스를 그대로 두었어요" for l in await get_logs(d_id))
+    # running 이니 [멈춤]으로 내릴 수 있다 (여기서는 상태만 확인)
+    assert (await client.get(f"/api/deploys/{d_id}")).json()["status"] == "running"
 
 
 # 취소 뒤 [다시 켜기]는 DB 를 다시 묻는다 (배포 단계로 건너뛰어 DB 없이 뜨지 않는다)
@@ -344,6 +380,23 @@ async def test_delete_requires_second_confirm_for_drop(client, monkeypatch):
     assert response.status_code == 200, response.text
     assert seen == ["drop"] and response.json()["database"]["snapshot_id"] is None
     assert (await get_deploy(d_id)).status == "deleted"
+
+
+# 안쪽 호출도 confirm_drop 을 안 주면 drop 을 막는다 (기본값은 닫힘)
+@pytest.mark.asyncio
+async def test_delete_service_confirm_drop_defaults_closed(client, monkeypatch):
+    from fastapi import HTTPException
+
+    seen=wire_delete(monkeypatch)
+    d_id=await make(client, status="stopped")
+    await make_row(d_id, state="snapshotted", delete_policy="drop")
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException) as exc_info:
+            await Deploy_Service.services_deploy_delete(db, d_id)
+        assert exc_info.value.status_code == 400
+        result=await Deploy_Service.services_deploy_delete(db, d_id, confirm_drop=True)
+    assert seen == [None] and result["database"]["policy"] == "snapshot"
 
 
 # 지울 DB 가 없으면 drop 이어도 확인이 필요 없다
@@ -524,3 +577,24 @@ async def test_advice_database_line_explains_unsupported_and_absent(tmp_path):
 
     assert "MySQL" in unsupported.database and "만들 수 없어요" in unsupported.database
     assert absent.database is None
+
+
+@pytest.mark.asyncio
+async def test_advice_needs_database_agrees_with_database_line(tmp_path):
+    from features.advice.services import Advice_Service
+
+    pg=tmp_path / "pg"
+    pg.mkdir()
+    app='import os\nURL=os.environ["DATABASE_URL"]\n'
+    make_repo(pg, {"requirements.txt": "flask\npsycopg2-binary\n", "app.py": app})
+    mysql=tmp_path / "mysql"
+    mysql.mkdir()
+    make_repo(mysql, {"requirements.txt": "flask\npymysql\n", "app.py": app})
+
+    supported=await Advice_Service.services_advice_inspect(pg, "abc1234")
+    unsupported=await Advice_Service.services_advice_inspect(mysql, "abc1234")
+
+    need=next(n for n in supported.needs if n.kind == "database")
+    assert need.supported is True and need.message == "마법사가 PostgreSQL을 만들어 줍니다"
+    need=next(n for n in unsupported.needs if n.kind == "database")
+    assert need.supported is False and "MySQL" in need.message and "만들 수 있어요" in need.message

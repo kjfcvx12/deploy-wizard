@@ -332,8 +332,8 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 ```
 
 - `mode`: `create` DB 를 만든다 / `none` DB 없이 배포한다 / `cancel` 취소한다. `delete_policy`(선택, `snapshot`|`keep`|`drop`): 보내면 기록하고(`database.delete_policy`·`db_delete_policy`) 안 보내면 만들 때 고른 값·기록된 값 그대로. 본문이 이 밖이면 422.
-- `create`·`none`: `db_mode` 를 적고 `queued` 로 바꿔 `provisioning_db` 단계부터 다시 돌린다 (`none` 이면 그 단계는 건너뛴다). 켬 모드 AWS 묶음 검사에 걸리면 409 (상태 그대로), 이전 작업이 아직 정리 중이면 409 `잠시 후 다시 눌러 주세요 ...` (`needs_input` 으로 되돌리고 고른 값도 되돌린다).
-- `cancel`: 배포를 `failed` 가 아니라 **`stopped`** 로 멈춘다 (`error_msg` 없음, DB 는 만들지 않는다). 배포 로그에 `info` 한 줄 `DB 선택을 취소해 배포를 멈췄어요`. 이미지는 남으니 [다시 켜기]를 누르면 DB 를 다시 묻는다.
+- `create`·`none`: `db_mode` 를 적고 `queued` 로 바꿔 `provisioning_db` 단계부터 다시 돌린다 (`none` 이면 그 단계는 건너뛴다). 켬 모드 AWS 묶음 검사에 걸리면 409 (상태 그대로), 이전 작업이 아직 정리 중이면 409 `잠시 후 다시 눌러 주세요 ...` (`needs_input` 으로 되돌리고 `db_mode`·`db_delete_policy` 도 이전 값으로 되돌린다).
+- `cancel`: 배포를 `failed` 로 만들지 않고 DB 는 만들지 않는다. **떠 있는 서비스(`service_arn`)가 없으면 `stopped`** (배포 로그 `info` `DB 선택을 취소해 배포를 멈췄어요`, 안내 "DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요)", 이미지는 남으니 [다시 켜기]가 DB 를 다시 묻는다). **서비스가 있으면 `running` 으로 돌려** 옛 이미지가 계속 서비스하게 한다 (다시 배포하다 DB 를 물은 경우 - `stopped` 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 로그 `DB 선택을 취소해 기존 서비스를 그대로 두었어요`, 안내에 기존 서비스가 계속 실행되고 요금도 계속 난다고 적는다). 둘 다 `error_msg` 는 없다.
 - 응답 `Deploy_Database_Answer`: `{ "deploy": Deploy_Read, "message": "사용자에게 보일 안내 한 줄" }`.
 - 다른 사람의 배포·없는 배포는 404, 로그인 없이는 401.
 
@@ -473,7 +473,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | `tier` | `small` `medium` `large`. 정적 사이트 → small, 무거운 라이브러리(torch, pandas, puppeteer 등) → large, DB·캐시·워커 라이브러리나 의존성 40개 초과 → medium, 나머지 small (정적 사이트 판정이 먼저) |
 | `confidence` | `high` `medium` `low`. 의존성 파일을 못 읽었거나 종류를 모르는 환경변수가 2개 이상이면 low, 1개이거나 실험 지원 언어면 medium, 나머지 high |
 | `needs[].kind` | `database` `cache` `worker` `env_vars` `disk_write` `static_site`. `supported: false`는 마법사가 아직 만들어 주지 못하는 것 (`message`로 이유). `env_vars`는 `count`가 있고 1개 이상일 때만 나온다 |
-| `database` | 감지한 DB 한 줄(한국어). PostgreSQL 이면 `RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, ...)` (금액 숫자는 아직 없다), 다른 DB 이거나 연결 정보를 못 찾으면 `DB를 자동으로 만들 수 없어요 - <이유>`, DB 를 안 쓰는 것으로 보이면 `null`. 규칙만 쓴다. (`needs[]` 의 `database` 줄은 라이브러리 신호라 그대로 `supported: false` 로 남는다 - 만들 수 있는지는 이 `database` 가 정한다) |
+| `database` | 감지한 DB 한 줄(한국어). PostgreSQL 이면 `RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, ...)` (금액 숫자는 아직 없다), 다른 DB 이거나 연결 정보를 못 찾으면 `DB를 자동으로 만들 수 없어요 - <이유>`, DB 를 안 쓰는 것으로 보이면 `null`. 규칙만 쓴다. (`needs[]` 의 `database` 항목은 이 감지에 맞춘다: PostgreSQL 이면 `supported: true` + `마법사가 PostgreSQL을 만들어 줍니다`, 다른 DB 면 `supported: false` + 같은 이유. 감지 없이 DB 라이브러리만 보이면 기존 `supported: false` 그대로) |
 | `cpu` `memory` | **항상 `null`.** Express Mode가 허용하는 CPU·메모리 조합을 실제 배포로 확인하기 전이다 (결정 D10) |
 | `cost` | AWS 공개 가격 파일에서 읽은 단가로 **기본 사양(0.25 vCPU / 0.5 GB)** 의 온디맨드 추정치를 응답 직전에 채운다. 분석 결과 캐시에는 넣지 않고 매 요청마다 다시 계산한다(가격이 바뀌어도 낡은 값이 나가지 않게). `monthly_min` = `monthly_max` = 한 달(730시간) 금액, `hourly_usd` = 시간당, `components[]` = `{name, hourly_usd, note}`(Fargate·ALB), `not_included[]` = 빠진 요금(LCU·데이터 전송·로그·ECR), `arm64_hourly_usd` = ARM64일 때 시간당(가격이 없으면 `null`), `spec_label`·`spec_is_default` = 어떤 사양으로 계산했는지. **가격을 못 얻으면** 숫자와 `basis_date`·`hourly_usd`·`arm64_hourly_usd`·`spec_label`·`spec_is_default`는 `null`, `components`·`not_included`는 `[]`이고 `note`만 채운다 |
 

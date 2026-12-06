@@ -431,7 +431,7 @@ async def test_delete_applies_policy_snapshot_keep_drop(client, monkeypatch, pol
     await make_db(d_id)
 
     async with AsyncSessionLocal() as db:
-        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy=policy)
+        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy=policy, confirm_drop=True)
 
     database=result["database"]
     assert database["policy"] == policy
@@ -457,7 +457,7 @@ async def test_delete_uses_row_policy_when_argument_missing(client, monkeypatch)
     await make_db(d_id, delete_policy="drop")
 
     async with AsyncSessionLocal() as db:
-        result=await Deploy_Service.services_deploy_delete(db, d_id)
+        result=await Deploy_Service.services_deploy_delete(db, d_id, confirm_drop=True)
 
     assert result["database"]["policy"] == "drop"
 
@@ -471,7 +471,7 @@ async def test_delete_rejects_unknown_policy_before_touching_aws(client, monkeyp
 
     async with AsyncSessionLocal() as db:
         with pytest.raises(HTTPException) as e:
-            await Deploy_Service.services_deploy_delete(db, d_id, db_policy="burn")
+            await Deploy_Service.services_deploy_delete(db, d_id, db_policy="burn", confirm_drop=True)
 
     assert e.value.status_code == 400 and aws.calls == []
     assert (await get_status(client, d_id))["status"] == "running"
@@ -488,7 +488,7 @@ async def test_delete_on_stopped_deploy_with_snapshotted_db_applies_policy(clien
     await make_db(d_id, state="snapshotted", snapshot_id=stop_id)
 
     async with AsyncSessionLocal() as db:
-        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy=policy)
+        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy=policy, confirm_drop=True)
 
     assert result["database"]["policy"] == policy and calls_of(aws, "delete_db_instance") == []
     if policy == "drop":
@@ -507,7 +507,7 @@ async def test_delete_retry_after_db_error_succeeds(client, monkeypatch):
 
     async with AsyncSessionLocal() as db:
         with pytest.raises(HTTPException) as e:
-            await Deploy_Service.services_deploy_delete(db, d_id, db_policy="snapshot")
+            await Deploy_Service.services_deploy_delete(db, d_id, db_policy="snapshot", confirm_drop=True)
 
     # 서비스·이미지는 이미 지웠으니 그대로 기록하고, 배포는 삭제로 표시하지 않는다 (다시 눌러 이어 간다)
     assert e.value.status_code == 500 and "스택 업데이트" in e.value.detail
@@ -517,7 +517,7 @@ async def test_delete_retry_after_db_error_succeeds(client, monkeypatch):
 
     aws.fail={}
     async with AsyncSessionLocal() as db:
-        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy="snapshot")
+        result=await Deploy_Service.services_deploy_delete(db, d_id, db_policy="snapshot", confirm_drop=True)
 
     assert result["database"]["policy"] == "snapshot"
     assert [m for _, m, _ in calls].count("delete_express_gateway_service") == 1
@@ -534,7 +534,7 @@ async def test_delete_with_detected_only_row_does_not_call_aws(client, monkeypat
     await make_db(d_id, state="detected", endpoint=None, port=None, security_group_id=None, subnet_group_name=None, secret_arn=None)
 
     async with AsyncSessionLocal() as db:
-        result=await Deploy_Service.services_deploy_delete(db, d_id)
+        result=await Deploy_Service.services_deploy_delete(db, d_id, confirm_drop=True)
 
     assert "database" not in result and aws.calls == []
 

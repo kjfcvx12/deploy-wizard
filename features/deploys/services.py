@@ -459,7 +459,8 @@ class Deploy_Service:
                                 detail=f"배포 멈춤 실패 :{mask_text(str(e))}")
 
 
-    # DB 선택 - needs_input 이고 감지만 된(detected) DB 가 있을 때만. create·none 은 DB 단계부터 이어 돌리고, cancel 은 failed 가 아니라 stopped 로 멈춘다
+    # DB 선택 - needs_input 이고 감지만 된(detected) DB 가 있을 때만. create·none 은 DB 단계부터 이어 돌리고, cancel 은 failed 가 아니라 멈춘다
+    # cancel: 떠 있는 서비스(service_arn)가 있으면(다시 배포하다 물은 경우) 멈추지 않고 running 으로 돌려 옛 이미지가 계속 서비스하게 한다 - 서비스 없이 stopped 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 없으면 stopped
     # delete_policy 를 같이 보내면 기록한다 (안 보내면 만들 때 고른 값·기록된 값 그대로). 사용자가 버튼을 눌렀을 때만
     @staticmethod
     async def services_deploy_database_answer(db:AsyncSession, d_id:int, choice:Database_Choice, u_id:int|None=None) -> Deploy_Database_Answer:
@@ -475,16 +476,20 @@ class Deploy_Service:
                                     detail='고를 DB가 없습니다 (이 배포에서 DB가 필요하다고 찾지 못했거나 이미 만들었습니다)')
 
             if choice.mode == 'cancel':
-                update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped"})
-                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "provisioning_db", "level": "info", "message": "DB 선택을 취소해 배포를 멈췄어요"}])
+                has_service=bool(deploy.service_arn)
+                log_message="DB 선택을 취소해 기존 서비스를 그대로 두었어요" if has_service else "DB 선택을 취소해 배포를 멈췄어요"
+                update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running" if has_service else "stopped"})
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "provisioning_db", "level": "info", "message": log_message}])
                 await db.commit()
                 await db.refresh(update_deploy)
                 update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
-                return Deploy_Database_Answer(deploy=update_deploy, message="DB 선택을 취소해 배포를 멈췄어요. 요금이 나가는 것은 없어요. 마음이 바뀌면 [다시 켜기]를 눌러 DB를 다시 고르세요")
+                message=("DB 선택을 취소했어요. 기존 서비스는 그대로 계속 실행되고 요금도 계속 나가요. 새 버전에 DB가 필요하면 [다시 배포]로 DB를 다시 고르세요" if has_service
+                         else "DB 선택을 취소해 배포를 멈췄어요. DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요). 마음이 바뀌면 [다시 켜기]를 눌러 DB를 다시 고르세요")
+                return Deploy_Database_Answer(deploy=update_deploy, message=message)
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
-            previous_policy=deploy.db_delete_policy
+            previous_policy, previous_mode=deploy.db_delete_policy, deploy.db_mode
             update_data={"db_mode": choice.mode, "status": "queued"}
             if choice.delete_policy is not None:
                 update_data["db_delete_policy"]=choice.delete_policy
@@ -495,9 +500,9 @@ class Deploy_Service:
             await db.commit()
             await db.refresh(update_deploy)
 
-            # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 입력 대기로 되돌린다 (고른 값도 되돌려 다시 물어본다)
+            # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 입력 대기로 되돌린다 (이전에 고른 값(db_mode·정책)으로 되돌린다)
             if not Deploy_Pipeline.pipeline_start(d_id, 'provisioning_db'):
-                await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "needs_input", "db_mode": None, "db_delete_policy": previous_policy})
+                await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "needs_input", "db_mode": previous_mode, "db_delete_policy": previous_policy})
                 await db.commit()
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
@@ -719,10 +724,10 @@ class Deploy_Service:
 
 
     # 배포 삭제 - AWS 리소스 정리. 사용자가 확인한 뒤에만 부른다. db_policy 는 DB 를 어떻게 할지 (snapshot·keep·drop, 없으면 기록된 값)
-    # 지울 DB 가 있는데 drop(스냅샷 없이 영구 삭제)이면 confirm_drop 으로 두 번째 확인을 받았음을 밝혀야 한다 - API 라우터는 기본 False 로 부른다 (안쪽 호출은 기본 True)
+    # 지울 DB 가 있는데 drop(스냅샷 없이 영구 삭제)이면 confirm_drop 으로 두 번째 확인을 받았음을 밝혀야 한다 - 기본은 False(닫힘) - 안쪽 호출도 drop 을 지우려면 True 를 직접 준다
     # 서비스·이미지를 지운 뒤 DB 를 처리하고, DB 처리가 실패하면 지운 것만 기록하고 배포는 삭제로 표시하지 않는다 - 같은 요청을 다시 하면 이어서 지운다
     @staticmethod
-    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None, confirm_drop: bool = True) -> dict:
+    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None, confirm_drop: bool = False) -> dict:
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
 
