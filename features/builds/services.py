@@ -1,6 +1,8 @@
 import base64
 import os
 import re
+import shutil
+import uuid
 import boto3
 from pathlib import Path
 from typing import Callable
@@ -54,6 +56,12 @@ class Build_Service:
             return result["repository"]["repositoryUri"]
 
 
+    # 푸시 한 번이 쓸 docker 설정 폴더 - 동시에 도는 푸시끼리 config.json 을 같이 쓰면 저장이 충돌한다 (2026-12-06 D7)
+    @staticmethod
+    def services_build_new_config_dir() -> Path:
+        return settings.docker_auth_path / uuid.uuid4().hex
+
+
     # 그 폴더에 docker 자격 증명 도우미(docker-credential-*)가 있는지
     @staticmethod
     def services_build_has_credential_helper(directory:str) -> bool:
@@ -65,8 +73,8 @@ class Build_Service:
 
     # 로그인·푸시용 docker 환경 -전용 설정 폴더를 쓴다. 전역 자격 증명 저장소(Windows의 desktop)는 ECR 토큰이 길어 저장에 실패한다
     @staticmethod
-    def services_build_docker_env() -> dict[str, str]:
-        config_dir=settings.docker_auth_path
+    def services_build_docker_env(config_dir:Path|None=None) -> dict[str, str]:
+        config_dir=config_dir or Build_Service.services_build_new_config_dir()
         config_dir.mkdir(parents=True, exist_ok=True)
         (config_dir / "config.json").write_text('{"auths": {}}', encoding="utf-8")
 
@@ -113,13 +121,17 @@ class Build_Service:
     def services_build_push(session:boto3.Session, image_tag:str, repository_name:str, version:str,
                             on_line:Callable[[str], None]|None=None) -> str:
         repository_uri=Build_Service.services_build_ensure_repository(session, repository_name)
-        env=Build_Service.services_build_docker_env()
-        Build_Service.services_build_login(session, env)
-
+        config_dir=Build_Service.services_build_new_config_dir()
         image_uri=f"{repository_uri}:{version}"
 
-        proc_run(["docker", "tag", image_tag, image_uri], timeout=60, env=env)
-        proc_run(["docker", "push", image_uri], timeout=1800, on_line=on_line, env=env)
+        # 로그인 정보가 평문으로 남는 폴더라 성공·실패와 관계없이 지운다
+        try:
+            env=Build_Service.services_build_docker_env(config_dir)
+            Build_Service.services_build_login(session, env)
+            proc_run(["docker", "tag", image_tag, image_uri], timeout=60, env=env)
+            proc_run(["docker", "push", image_uri], timeout=1800, on_line=on_line, env=env)
+        finally:
+            shutil.rmtree(config_dir, ignore_errors=True)
 
         return image_uri
 

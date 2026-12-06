@@ -41,13 +41,44 @@ def docker_calls(monkeypatch, tmp_path):
 
 
 # 전용 설정 폴더에는 자격 증명 저장소(credsStore)가 없고, 엔진 주소가 넘어간다
-def test_build_docker_env_isolates_config_and_keeps_host(docker_calls):
-    env=Build_Service.services_build_docker_env()
+def test_build_docker_env_isolates_config_and_keeps_host(docker_calls, tmp_path):
+    config_dir=tmp_path / "one"
+    env=Build_Service.services_build_docker_env(config_dir)
 
-    config=json.loads((builds_module.settings.docker_auth_path / "config.json").read_text(encoding="utf-8"))
+    config=json.loads((config_dir / "config.json").read_text(encoding="utf-8"))
     assert "credsStore" not in config
-    assert env["DOCKER_CONFIG"] == str(builds_module.settings.docker_auth_path)
+    assert env["DOCKER_CONFIG"] == str(config_dir)
     assert env["DOCKER_HOST"] == "npipe:////./pipe/dockerDesktopLinuxEngine"
+
+
+# 동시에 도는 푸시끼리 설정 파일을 같이 쓰면 "error saving credentials ... Access is denied" (2026-12-06 D7) - 푸시마다 다른 폴더를 쓰고 끝나면 지운다
+def test_build_push_uses_own_config_dir_and_removes_it(docker_calls):
+    Build_Service.services_build_push(Fake_Session(), "img:1", "r", "v1")
+    Build_Service.services_build_push(Fake_Session(), "img:2", "r", "v2")
+
+    dirs=[c["env"]["DOCKER_CONFIG"] for c in docker_calls if c["args"][:2] == ["docker", "login"]]
+    assert len(set(dirs)) == 2
+    assert all(os.path.dirname(d) == str(builds_module.settings.docker_auth_path) for d in dirs)
+    assert not any(os.path.exists(d) for d in dirs)
+
+
+# 푸시가 실패해도 자격 증명이 든 폴더는 지운다
+def test_build_push_failure_still_removes_config_dir(docker_calls, monkeypatch):
+    seen=[]
+
+    def fail_on_push(args, cwd=None, timeout=600, on_line=None, stdin_text=None, env=None):
+        if args[:2] == ["docker", "push"]:
+            seen.append(env["DOCKER_CONFIG"])
+            raise Proc_Error("명령 실패 (exit 1) :docker push", "denied")
+        return ""
+
+    monkeypatch.setattr(builds_module, "proc_run", fail_on_push)
+    monkeypatch.setenv("DOCKER_HOST", "tcp://example:2375")
+
+    with pytest.raises(Proc_Error):
+        Build_Service.services_build_push(Fake_Session(), "img:1", "r", "v1")
+
+    assert seen and not os.path.exists(seen[0])
 
 
 # 자격 증명 도우미가 든 폴더는 PATH 에서 빠지고, 나머지 폴더는 그대로다
@@ -81,7 +112,7 @@ def test_build_push_uses_isolated_env_and_stdin_password(docker_calls):
     assert uri.endswith("/r:v1")
     docker_only=[c for c in docker_calls if c["args"][:2] != ["docker", "context"]]
     assert [c["args"][1] for c in docker_only] == ["login", "tag", "push"]
-    assert all(c["env"]["DOCKER_CONFIG"] == str(builds_module.settings.docker_auth_path) for c in docker_only)
+    assert len({c["env"]["DOCKER_CONFIG"] for c in docker_only}) == 1
     assert docker_only[0]["stdin"] == "secret-pw"
     assert all("secret-pw" not in " ".join(c["args"]) for c in docker_calls)
 
