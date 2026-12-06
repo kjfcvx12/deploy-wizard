@@ -22,6 +22,8 @@ class Life_Aws(Fake_Aws):
     def __init__(self, instance="available", snapshot_polls=2, snapshot_final="available", delete_polls=2, restore_polls=1, **kw):
         super().__init__(**kw)
         self.instance={"DBInstanceStatus": "available", "Endpoint": {"Address": "old.rds", "Port": 5432}} if instance == "available" else None
+        if instance == "deleting":
+            self.instance={"DBInstanceStatus": "deleting"}
         self.snapshot_polls=snapshot_polls
         self.snapshot_final=snapshot_final
         self.delete_polls=delete_polls
@@ -257,7 +259,8 @@ def test_stop_without_group_ids_looks_up_security_group_by_name():
 
     Database_Service.services_database_stop(aws, make_record(security_group_id=None, subnet_group_name=None), lambda m: None, now=NOW)
 
-    assert calls_of(aws, "describe_security_groups")[0]["Filters"] == [{"Name": "group-name", "Values": [NAMES.sg_name]}]
+    assert calls_of(aws, "describe_security_groups")[0]["Filters"] == [{"Name": "group-name", "Values": [NAMES.sg_name]},
+                                                                      {"Name": "tag:managed-by", "Values": ["deploy-wizard"]}]
     assert calls_of(aws, "delete_security_group") == [{"GroupId": "sg-existing"}]
     assert calls_of(aws, "delete_db_subnet_group") == [{"DBSubnetGroupName": NAMES.subnet_group}]
 
@@ -524,3 +527,104 @@ def test_delete_db_failure_raises_and_leaves_groups():
         Database_Service.services_database_delete(aws, make_record(), NAMES, "snapshot", lambda m: None, now=NOW)
 
     assert calls_of(aws, "delete_security_group") == []
+
+
+# ---------- 재시도·이름 규칙·keep 목록 실패 (리뷰 1회차) ----------
+
+def test_delete_snapshot_retry_while_instance_deleting_keeps_track_of_final_snapshot():
+    aws=seeded(instance="deleting")
+    aws.add_snapshot("dw-final-7-20261206090000")
+
+    result=Database_Service.services_database_delete(aws, make_record(snapshot_id=None), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert calls_of(aws, "delete_db_instance") == []
+    assert "dw-final-7-20261206090000" in result["kept"] and "dw-stop-7-20261201000000" in result["kept"]
+    assert result["snapshot_id"] == "dw-final-7-20261206090000"
+    assert NAMES.identifier in result["deleted"] and aws.instance is None
+
+
+def test_delete_snapshot_after_instance_gone_reports_final_snapshot_even_without_record_snapshot():
+    aws=seeded(instance=None)
+    aws.add_snapshot("dw-final-7-20261206090000")
+
+    result=Database_Service.services_database_delete(aws, make_record(state="deleting", snapshot_id=None), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert calls_of(aws, "delete_db_instance") == []
+    assert result["snapshot_id"] == "dw-final-7-20261206090000"
+    assert "dw-final-7-20261206090000" in result["kept"]
+
+
+def test_delete_keep_lists_final_snapshots_too_and_does_not_call_delete_on_deleting_instance():
+    aws=seeded(instance="deleting")
+    aws.add_snapshot("dw-final-7-20261206090000")
+
+    result=Database_Service.services_database_delete(aws, make_record(snapshot_id=None), NAMES, "keep", lambda m: None, now=NOW)
+
+    assert calls_of(aws, "delete_db_instance") == [] and calls_of(aws, "delete_db_snapshot") == []
+    assert "dw-final-7-20261206090000" in result["kept"] and "dw-final-7-20261001000000" in result["kept"]
+    assert result["snapshot_id"] == "dw-final-7-20261206090000"
+    assert result["deleted"] == []
+
+
+def test_delete_keep_with_gone_instance_still_reports_final_snapshot():
+    aws=seeded(instance=None)
+    aws.add_snapshot("dw-final-7-20261206090000")
+
+    result=Database_Service.services_database_delete(aws, make_record(snapshot_id=None), NAMES, "keep", lambda m: None, now=NOW)
+
+    assert "dw-final-7-20261206090000" in result["kept"]
+    assert result["snapshot_id"] == "dw-final-7-20261206090000"
+
+
+def test_delete_keep_warns_and_returns_when_snapshot_listing_fails():
+    aws=seeded(fail={"describe_db_snapshots": client_error("InternalFailure")})
+    messages, progress=collector()
+
+    result=Database_Service.services_database_delete(aws, make_record(snapshot_id="dw-stop-7-1"), NAMES, "keep", progress, now=NOW)
+
+    assert any(m.startswith("경고") for m in messages)
+    assert result["snapshot_id"] == "dw-stop-7-1" and NAMES.secret_name in result["kept"] and NAMES.identifier in result["kept"]
+    for method in ("delete_db_instance", "delete_db_snapshot", "delete_secret", "delete_security_group"):
+        assert calls_of(aws, method) == []
+
+
+def test_delete_drop_stays_strict_when_snapshot_listing_fails():
+    aws=seeded(instance=None, fail={"describe_db_snapshots": client_error("InternalFailure")})
+
+    with pytest.raises(Database_Error):
+        Database_Service.services_database_delete(aws, make_record(state="snapshotted"), NAMES, "drop", lambda m: None, now=NOW)
+
+    assert calls_of(aws, "delete_secret") == [] and calls_of(aws, "delete_db_snapshot") == []
+
+
+FOREIGN=[dict(identifier="prod-db"), dict(subnet_group_name="prod-subnets")]
+
+
+@pytest.mark.parametrize("over", FOREIGN)
+def test_stop_refuses_foreign_names_without_any_call(over):
+    aws=Life_Aws()
+
+    with pytest.raises(Database_Error, match="이름 규칙이 아니라 건드리지 않아요"):
+        Database_Service.services_database_stop(aws, make_record(**over), lambda m: None, now=NOW)
+
+    assert aws.calls == []
+
+
+@pytest.mark.parametrize("over", FOREIGN)
+@pytest.mark.parametrize("policy", ["snapshot", "keep", "drop"])
+def test_delete_refuses_foreign_names_without_any_call(over, policy):
+    aws=seeded()
+
+    with pytest.raises(Database_Error, match="이름 규칙이 아니라 건드리지 않아요"):
+        Database_Service.services_database_delete(aws, make_record(**over), NAMES, policy, lambda m: None, now=NOW)
+
+    assert aws.calls == []
+
+
+def test_restore_refuses_foreign_identifier_without_any_call():
+    aws=Life_Aws(instance=None)
+
+    with pytest.raises(Database_Error, match="이름 규칙이 아니라 건드리지 않아요"):
+        Database_Service.services_database_restore(aws, make_record(identifier="prod-db", snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert aws.calls == []

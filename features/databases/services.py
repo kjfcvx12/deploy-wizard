@@ -331,17 +331,34 @@ class Database_Service:
         return (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H%M%S")
 
 
-    # 이 식별자의 DB 가 아직 있는가 - 못 찾으면 없음, 한도(스로틀)는 오류로 올린다
+    # 이 식별자의 DB 상태 - 못 찾으면 None, 한도(스로틀) 같은 다른 오류는 Database_Error
     @staticmethod
-    def services_database_instance_exists(rds, identifier:str) -> bool:
+    def services_database_instance_status(rds, identifier:str) -> str|None:
         try:
-            return bool(rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"])
+            instances=rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"]
         except ClientError as e:
             if e.response["Error"]["Code"] == "DBInstanceNotFound":
-                return False
+                return None
             raise Database_Service.services_database_aws_error(e) from None
         except BotoCoreError as e:
             raise Database_Service.services_database_aws_error(e) from None
+        return instances[0]["DBInstanceStatus"] if instances else None
+
+
+    # 기록의 이름이 마법사 이름 규칙(dw-db-<번호>)이 아니면 건드리지 않는다 - 남의 DB·그룹을 잘못 지우지 않게
+    @staticmethod
+    def services_database_check_owned(record:Database_Record, names:Database_Names) -> None:
+        if record.identifier != names.identifier or (record.subnet_group_name and record.subnet_group_name != names.subnet_group):
+            raise Database_Error("이 DB는 마법사가 만든 이름 규칙이 아니라 건드리지 않아요")
+
+
+    # 스냅샷 식별자 중 가장 최근 것 - 이름 끝의 UTC 시각 글자로 비교하고, 같으면 최종 스냅샷을 앞세운다
+    @staticmethod
+    def services_database_newest_snapshot(ids:list[str], names:Database_Names) -> str|None:
+        def key(i:str):
+            final=i.startswith(names.final_snapshot_prefix)
+            return (i[len(names.final_snapshot_prefix if final else names.stop_snapshot_prefix):], final)
+        return max(ids, key=key) if ids else None
 
 
     # 수동 스냅샷 중 접두어로 시작하는 식별자 목록 (Marker 로 끝까지 읽는다)
@@ -450,14 +467,15 @@ class Database_Service:
 
     # DB 보안그룹·서브넷 그룹 지우기(DB 가 사라진 뒤) - 보안그룹 id 를 모르면 이름으로 찾는다. 이번에 지운 이름을 돌려준다
     @staticmethod
-    def services_database_remove_groups(session:boto3.Session, names:Database_Names, security_group_id:str|None, subnet_group_name:str|None,
+    def services_database_remove_groups(session:boto3.Session, names:Database_Names, security_group_id:str|None,
                                         on_progress:Callable[[str], None]) -> list[str]:
         removed=[]
         rds=session.client("rds")
         ec2=session.client("ec2")
         if not security_group_id:
             try:
-                found=ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [names.sg_name]}])["SecurityGroups"]
+                found=ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [names.sg_name]},
+                                                            {"Name": f"tag:{settings.managed_tag_key}", "Values": [settings.managed_tag_value]}])["SecurityGroups"]
                 security_group_id=found[0]["GroupId"] if found else None
             except (ClientError, BotoCoreError):
                 on_progress("경고: 보안그룹을 찾지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
@@ -465,7 +483,7 @@ class Database_Service:
                 lambda: ec2.delete_security_group(GroupId=security_group_id), "DB 보안그룹", on_progress):
             removed.append(names.sg_name)
         if Database_Service.services_database_delete_quietly(
-                lambda: rds.delete_db_subnet_group(DBSubnetGroupName=subnet_group_name or names.subnet_group), "DB 서브넷 그룹", on_progress):
+                lambda: rds.delete_db_subnet_group(DBSubnetGroupName=names.subnet_group), "DB 서브넷 그룹", on_progress):
             removed.append(names.subnet_group)
         return removed
 
@@ -475,6 +493,7 @@ class Database_Service:
     def services_database_stop(session:boto3.Session, record:Database_Record, on_progress:Callable[[str], None],
                                now:datetime|None=None) -> str:
         names=Database_Service.services_database_names(record.d_id)
+        Database_Service.services_database_check_owned(record, names)
         tags=[{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]
         snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
         rds=session.client("rds")
@@ -500,7 +519,7 @@ class Database_Service:
             raise Database_Service.services_database_aws_error(e) from None
         Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
 
-        Database_Service.services_database_remove_groups(session, names, record.security_group_id, record.subnet_group_name, on_progress)
+        Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
         return snapshot_id
 
 
@@ -509,6 +528,7 @@ class Database_Service:
     @staticmethod
     def services_database_restore(session:boto3.Session, record:Database_Record, names:Database_Names, on_progress:Callable[[str], None],
                                   url_style_need:Database_Need|None=None) -> tuple[Database_Handles, Database_Endpoint]:
+        Database_Service.services_database_check_owned(record, names)
         if not record.snapshot_id:
             raise Database_Error("복원할 스냅샷 기록이 없어요. AWS 콘솔의 RDS 스냅샷에서 확인해 주세요")
         if not record.secret_arn:
@@ -574,29 +594,39 @@ class Database_Service:
                                  on_progress:Callable[[str], None], now:datetime|None=None) -> dict:
         if policy not in ("snapshot", "keep", "drop"):
             raise Database_Error("DB 삭제 방식이 올바르지 않아요 (snapshot·keep·drop 중 하나)")
+        Database_Service.services_database_check_owned(record, names)
         rds=session.client("rds")
         deleted=[]
         kept=[]
-        snapshot_id=record.snapshot_id
+        own_prefixes=(names.stop_snapshot_prefix, names.final_snapshot_prefix)
 
-        exists=Database_Service.services_database_instance_exists(rds, names.identifier)
-        stop_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix,))
+        status=Database_Service.services_database_instance_status(rds, names.identifier)
+        exists=status is not None
 
         if policy == "keep":
             on_progress("DB·스냅샷·비밀을 그대로 둡니다")
+            try:
+                own_ids=Database_Service.services_database_list_snapshots(rds, own_prefixes)
+            except Database_Error:
+                own_ids=[]
+                on_progress("경고: 남아 있는 스냅샷 목록을 읽지 못했어요. 아무것도 지우지 않았으니 AWS 콘솔의 RDS 에서 확인해 주세요")
             if exists:
                 kept+=[names.identifier, names.sg_name, names.subnet_group]
-            return {"policy": policy, "deleted": deleted, "kept": kept + stop_ids + [names.secret_name], "snapshot_id": snapshot_id}
+            snapshot_id=Database_Service.services_database_newest_snapshot(own_ids, names) or record.snapshot_id
+            return {"policy": policy, "deleted": deleted, "kept": kept + own_ids + [names.secret_name], "snapshot_id": snapshot_id}
 
+        own_ids=[]
+        if policy == "snapshot":
+            own_ids=Database_Service.services_database_list_snapshots(rds, own_prefixes)
+        final_id=None
         try:
-            if exists:
+            # 이미 지우는 중(deleting)이면 다시 지우라고 하지 않고 끝나기만 기다린다 - 이전 시도의 최종 스냅샷은 목록에 이미 있다
+            if exists and status != "deleting":
                 if policy == "snapshot":
                     final_id=f"{names.final_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
                     on_progress("최종 스냅샷을 남기고 DB 를 지웁니다")
                     rds.delete_db_instance(DBInstanceIdentifier=names.identifier, SkipFinalSnapshot=False,
                                            FinalDBSnapshotIdentifier=final_id, DeleteAutomatedBackups=True)
-                    snapshot_id=final_id
-                    kept.append(final_id)
                 else:
                     on_progress("DB 를 지웁니다 (스냅샷 없이)")
                     rds.delete_db_instance(DBInstanceIdentifier=names.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
@@ -606,11 +636,13 @@ class Database_Service:
             Database_Service.services_database_wait_gone(session, names.identifier, on_progress)
             deleted.append(names.identifier)
 
-        deleted+=Database_Service.services_database_remove_groups(session, names, record.security_group_id, record.subnet_group_name, on_progress)
+        deleted+=Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
 
         if policy == "snapshot":
-            kept+=stop_ids + [names.secret_name]
-            return {"policy": policy, "deleted": deleted, "kept": kept, "snapshot_id": snapshot_id}
+            if final_id:
+                own_ids.append(final_id)
+            snapshot_id=final_id or Database_Service.services_database_newest_snapshot(own_ids, names) or record.snapshot_id
+            return {"policy": policy, "deleted": deleted, "kept": own_ids + [names.secret_name], "snapshot_id": snapshot_id}
 
         # drop - 멈춤·최종 스냅샷을 모두 지우고 비밀도 지운다
         all_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix, names.final_snapshot_prefix))
