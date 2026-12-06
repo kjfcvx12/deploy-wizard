@@ -31,6 +31,7 @@ from features.auth import router as auth
 from features.deploys import router as deploys
 from features.envvars import router as envvars
 from features.deploys.pipeline import Deploy_Pipeline
+from features.deploys.services import Deploy_Service
 from features.accounts import router as accounts
 from features.watches import router as watches
 from features.incidents import router as incidents
@@ -70,6 +71,13 @@ async def lifespan(app:FastAPI):
 
     # 서버가 꺼지면서 끊긴 배포를 실패로 돌려놓는다
     await Deploy_Pipeline.pipeline_recover()
+
+    # 기록 기능 이전부터 떠 있던 배포의 가동 구간을 채운다 (월 사용량 요약) - 실패해도 서버 시작은 막지 않는다
+    try:
+        async with AsyncSessionLocal() as db:
+            await Deploy_Service.services_deploy_run_periods_backfill(db)
+    except Exception as e:
+        logger.warning("가동 구간 채우기 실패 : %s", mask_text(str(e))[:200])
 
     # 서버가 꺼지면서 끊긴 자동 복구·인시던트 처리를 정리한다 (D1) - 실패해도 서버 시작은 막지 않는다
     try:
