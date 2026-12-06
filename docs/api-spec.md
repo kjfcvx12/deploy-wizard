@@ -694,7 +694,7 @@ Hard rule 3 의 자동 조치는 두 가지뿐이다. **재시작**(서비스를
 
 - `after` 는 `n_id` 커서(1 이상, 아니면 422) - 그보다 오래된 것부터 최신순 100건. `unread=true` 면 읽지 않은 것만. 없는 `n_id`(또는 앱 안 알림이 아닌 줄)는 404 `해당 id의 알림이 없습니다`.
 - `expo_token` 은 `^(Exponent|Expo)PushToken\[.+\]$` 형식, `platform` 은 `android` 만 (아니면 422. 허용 값은 `features/notifications/scheme.py` 의 `SUPPORTED_PUSH_PLATFORMS`, iOS 는 2026-11-16 에 뺐다). 없는(또는 남의) `p_d_id` 는 404 `해당 id의 기기가 없습니다`.
-- 설정은 사용자마다(인증 끔이면 `id=1`) 한 줄이고 처음 읽을 때 기본값(메일 켬, 푸시 켬, 일곱 종류 모두)으로 만든다. PATCH 본문에 모르는 항목이나 모르는 `kinds` 값이 있으면 422.
+- 설정은 사용자마다(인증 끔이면 `id=1`) 한 줄이고 처음 읽을 때 기본값(메일 켬, 푸시 켬, 기본 일곱 종류)으로 만든다. 유효한 종류는 여덟 가지이고 `usage_report`(월 사용량 요약)는 **기본 꺼짐**이다 - 새 설정에도, 옛 설정에도 자동으로 더하지 않고 사용자가 `kinds` 에 넣어 PATCH 해야 켜진다. PATCH 본문에 모르는 항목이나 모르는 `kinds` 값이 있으면 422.
 
 ### `Notification_Read`
 ```json
@@ -711,7 +711,7 @@ Hard rule 3 의 자동 조치는 두 가지뿐이다. **재시작**(서비스를
 ```json
 { "notify_email": true, "notify_push": false, "kinds": ["incident_opened", "incident_recovered", "incident_needs_action", "deploy_succeeded", "deploy_failed", "new_commit", "plan_exceeded"] }
 ```
-PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/false, `kinds` 는 위 일곱 가지 중 일부).
+PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/false, `kinds` 는 유효한 여덟 가지 중 일부 - 위 예시는 기본값이고 `usage_report` 는 들어 있지 않다).
 
 옛 설정 보정: `plan_exceeded` 가 생기기 전에 저장된 설정(내부 `kinds_version` 이 비어 있음)을 처음 읽을 때, 목록이 예전 기본 여섯 가지와 같으면 `plan_exceeded` 를 더해 일곱 가지로 바꾼다 (한 번만). 일부 종류를 일부러 끈 목록은 그대로 둔다. `kinds` 를 PATCH 하면 그 선택이 최종이라 이후 여섯 가지만 보내 `plan_exceeded` 를 끄면 다시 켜지지 않는다. `kinds_version` 은 응답에 나오지 않는다.
 
@@ -726,6 +726,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | `deploy_failed` | 파이프라인이 `failed` 로 멈췄을 때 |
 | `new_commit` | 자동 재배포가 꺼진 배포에서 새 커밋을 처음 봤을 때 (커밋마다 한 번) |
 | `plan_exceeded` | `running` 배포가 예정한 사용 시간(`planned_hours`)을 `running_since` 부터 넘겼을 때 (감시 루프가 1분마다 점검, 알림만 - 멈추거나 지우지 않는다). 시작 기록이 새로 생기거나 예정 시간을 바꾸면 다시 알린다 |
+| `usage_report` | 월 사용량 요약 (기본 꺼짐 - 켠 사용자에게만). 배포와 상관없는 알림이라 `d_id`·`i_id` 가 없고, 같은 제목은 사용자당 채널마다 한 번만 보낸다. 메일 제목은 `[배포 마법사] {제목}` |
 
 - 종류가 설정에서 꺼져 있으면 아무것도 만들지 않는다. 켜져 있으면 `inapp` 줄을 항상 남기고, `notify_email` 이 켜져 있고 `MAIL_HOST`·`MAIL_TO` 가 있으면 `email` 줄, `notify_push` 가 켜져 있고 등록된 기기가 있으면 `push` 줄을 남긴다 (`queued` -> `sent|failed`, 실패 이유는 마스킹한 `error`). 메일 설정이 없으면 줄도 남기지 않는다.
 - 인시던트 알림은 (인시던트, `kind`, 채널)마다 한 줄 - 같은 알림을 다시 보내려 해도 건너뛴다. `new_commit` 은 (배포, 커밋, 채널)마다 한 줄.
