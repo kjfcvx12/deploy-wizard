@@ -122,7 +122,7 @@ class Settings(BaseSettings):
     # 검증 창 안에서 이만큼 연속으로 정상이면 해결로 본다
     recovery_verify_ok_count:int=Field(3, alias="RECOVERY_VERIFY_OK_COUNT")
     # Express Mode 배포 경보가 켜져 있으면 꺼지길 이 시간까지 기다렸다 복구 배포를 보낸다 (켜진 채 보내면 AWS 가 취소한다)
-    recovery_alarm_wait_seconds:int=Field(600, alias="RECOVERY_ALARM_WAIT_SECONDS")
+    recovery_alarm_wait_seconds:int=Field(900, alias="RECOVERY_ALARM_WAIT_SECONDS")
     # 배포 경보 상태를 다시 읽는 간격
     recovery_alarm_poll_seconds:int=Field(30, alias="RECOVERY_ALARM_POLL_SECONDS")
     # 경보는 오류보다 몇 분 늦게 켜진다 - 복구 배포를 보낸 뒤 경보로 취소되면 꺼지길 기다렸다 다시 보내는 횟수
