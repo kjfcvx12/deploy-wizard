@@ -609,3 +609,24 @@ def test_restore_error_before_request_is_not_marked_restore_requested():
         Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
 
     assert e.value.restore_requested is False and calls_of(aws, "restore_db_instance_from_db_snapshot") == []
+
+
+def test_stop_delete_call_botocore_error_is_marked_delete_requested():
+    from botocore.exceptions import ReadTimeoutError
+    aws=Life_Aws(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True and e.value.snapshot_id.startswith("dw-stop-7-")
+
+
+def test_stop_delete_call_server_error_is_marked_delete_requested():
+    from botocore.exceptions import ClientError
+    error=ClientError({"Error": {"Code": "InternalFailure", "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": 500}}, "DeleteDBInstance")
+    aws=Life_Aws(fail={"delete_db_instance": error})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True

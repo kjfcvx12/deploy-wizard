@@ -279,7 +279,8 @@ class Database_Service:
     @staticmethod
     async def services_database_step(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None],
                                       info:dict|None=None) -> tuple[dict, dict, dict | None]:
-        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        d_id=deploy.d_id
+        row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
         if row is None or deploy.db_mode == 'none':
             return {}, {}, None
         if deploy.db_mode is None:
@@ -289,7 +290,7 @@ class Database_Service:
         if not row.need_json:
             raise Database_Error("DB 감지 기록이 없어요. 다시 배포하면 다시 감지해요")
         need=Database_Need.model_validate_json(row.need_json)
-        names=Database_Service.services_database_names(deploy.d_id)
+        names=Database_Service.services_database_names(d_id)
 
         if row.state == 'available' and row.endpoint and row.secret_arn:
             buffer_add("이미 만든 DB를 그대로 씁니다")
@@ -306,12 +307,12 @@ class Database_Service:
         else:
             if row.state in DB_NOT_CREATABLE_STATES:
                 raise Database_Error(f"이 DB는 지금 상태({row.state})라 새로 만들 수 없어요. 멈춘 배포는 [다시 켜기]로 복원해요")
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'creating'})
+            await Database_Crud.crud_database_update(db, d_id, {"state": 'creating'})
             await db.commit()
             known={}
             try:
                 handles=await asyncio.to_thread(Database_Service.services_database_provision, session, names, buffer_add, known)
-                await Database_Crud.crud_database_update(db, deploy.d_id, handles.model_dump(exclude={"identifier"}))
+                await Database_Crud.crud_database_update(db, d_id, handles.model_dump(exclude={"identifier"}))
                 await db.commit()
                 buffer_add("DB가 준비되길 기다립니다 (보통 5~10분 걸려요)")
                 endpoint=await asyncio.to_thread(Database_Service.services_database_wait_available, session, handles.identifier, buffer_add)
@@ -320,12 +321,12 @@ class Database_Service:
                 if DB_NETWORK_STRATEGY == 'custom_sg':
                     await asyncio.to_thread(Database_Service.services_database_allow_from, session, handles.security_group_id,
                                             handles.security_group_id, endpoint.port)
-                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "endpoint": endpoint.host, "port": endpoint.port})
+                await Database_Crud.crud_database_update(db, d_id, {"state": 'available', "endpoint": endpoint.host, "port": endpoint.port})
                 await db.commit()
             except Exception:
                 # 중간에 알게 된 이름표는 남기고 상태만 failed 로 - 지우지 않는다
                 await db.rollback()
-                await Database_Crud.crud_database_update(db, deploy.d_id, {**known, "state": 'failed'})
+                await Database_Crud.crud_database_update(db, d_id, {**known, "state": 'failed'})
                 await db.commit()
                 raise
             security_group_id=handles.security_group_id
@@ -818,8 +819,17 @@ class Database_Service:
         on_progress("스냅샷이 준비됐어요. DB 를 지웁니다")
         try:
             rds.delete_db_instance(DBInstanceIdentifier=record.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
-        except (ClientError, BotoCoreError) as e:
-            raise Database_Service.services_database_aws_error(e) from None
+        except ClientError as e:
+            error=Database_Service.services_database_aws_error(e)
+            # 서버 쪽 오류(5xx)는 삭제를 받아 놓고 응답만 못 준 것일 수 있다 - 깨끗한 거절(4xx)만 삭제 요청이 안 간 것으로 본다
+            if e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
+                error.snapshot_id, error.delete_requested=snapshot_id, True
+            raise error from None
+        except BotoCoreError as e:
+            # 읽기 시간 초과 같은 모호한 실패 - 삭제가 받아들여졌을 수 있다. 스냅샷은 available 이라 안전하다
+            error=Database_Service.services_database_aws_error(e)
+            error.snapshot_id, error.delete_requested=snapshot_id, True
+            raise error from None
         try:
             Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
         except Database_Error as e:
@@ -982,22 +992,25 @@ class Database_Service:
 
     # 멈춤 - available 인 DB(또는 끊긴 멈춤을 이어갈 snapshotting)만. 스냅샷 이름을 AWS 를 부르기 전에 기록해 두고(snapshotting), 스냅샷 -> DB 삭제가 끝나면 snapshotted. 스냅샷 id (할 일이 없으면 None)
     # 이름을 먼저 기록하므로 서버가 꺼져도 snapshotting 으로 남아 같은 이름으로 이어서 끝낼 수 있다 (여기서 Exception 을 넓게 잡지 않는다)
-    # Database_Error: DB 삭제 요청 전이면 DB 가 살아 있으니 available (이번 스냅샷 이름은 기록에서 뺀다 - 남은 스냅샷은 다음 정리가 맡는다),
+    # Database_Error: 처음 하는 멈춤이 DB 삭제 요청 전에 실패하면 DB 가 살아 있으니 available (이번 스냅샷 이름은 기록에서 뺀다 - 남은 스냅샷은 다음 정리가 맡는다),
+    # 이어서 하던 멈춤(snapshotting + 기록된 이름)의 실패는 이름을 지우지 않고 snapshotting 그대로 둔다,
     # 삭제 요청이 받아들여진 뒤면 DB 는 곧 사라지고 스냅샷은 안전하니 snapshotted 로 스냅샷 id 와 함께 남긴다. 어느 쪽이든 다시 올린다
     @staticmethod
     async def services_database_stop_for_deploy(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None]|None=None) -> str | None:
-        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        d_id=deploy.d_id
+        row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
         if row is None or row.state not in DB_STOPPABLE_STATES:
             return None
-        names=Database_Service.services_database_names(deploy.d_id)
+        names=Database_Service.services_database_names(d_id)
         on_progress=buffer_add or (lambda message, level='info': None)
 
         # 끊긴 멈춤은 기록해 둔 이름으로 잇는다. 이름이 없으면 새로 짓는다
-        if row.state == 'snapshotting' and row.snapshot_id:
+        resumed=row.state == 'snapshotting' and bool(row.snapshot_id)
+        if resumed:
             snapshot_id=row.snapshot_id
         else:
             snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp()}"
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotting', "snapshot_id": snapshot_id})
+            await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotting', "snapshot_id": snapshot_id})
             await db.commit()
         record=Database_Record.model_validate(row).model_copy(update={"state": 'snapshotting', "snapshot_id": snapshot_id})
 
@@ -1006,32 +1019,35 @@ class Database_Service:
         except Database_Error as e:
             await db.rollback()
             if e.delete_requested:
-                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotted', "snapshot_id": e.snapshot_id or snapshot_id})
-            else:
-                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "snapshot_id": None})
+                await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotted', "snapshot_id": e.snapshot_id or snapshot_id})
+            elif not resumed:
+                await Database_Crud.crud_database_update(db, d_id, {"state": 'available', "snapshot_id": None})
+            # 이어서 하던 멈춤의 실패는 기록을 그대로 둔다 - DB 가 이미 지워지는 중일 수 있어 snapshotting(이름 포함)으로 남겨야 다시 이어갈 수 있다
             await db.commit()
             raise
-        await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotted', "snapshot_id": snapshot_id})
+        await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotted', "snapshot_id": snapshot_id})
         await db.commit()
         return snapshot_id
 
 
     # 다시 켜기 - snapshotted(또는 복원하다 끊긴 restoring)인 DB 를 스냅샷에서 복원해 available 로. (새 접속 정보, 새 이름표, 복원에 쓴 스냅샷 id)
-    # 복원 요청이 받아들여지기 전에 실패하면 snapshotted 로, 받아들여진 뒤에 실패하면 DB 가 만들어지는 중이니 restoring 으로 남겨 다시 켜기가 이어서 기다리게 한다 (스냅샷은 어느 쪽이든 그대로)
+    # 처음 복원이 요청이 받아들여지기 전에 실패하면 snapshotted 로, 받아들여진 뒤에 실패하거나 이미 restoring 으로 들어왔으면(앞선 시도의 DB 가 살아 있을 수 있다) restoring 으로 남겨 다시 켜기가 이어서 기다리게 한다 (스냅샷은 어느 쪽이든 그대로)
     # 이전 스냅샷 정리는 여기서 하지 않는다 (서비스가 running 이 된 뒤 prune_after_running)
     @staticmethod
     async def services_database_restore_for_deploy(db:AsyncSession, session:boto3.Session, deploy,
                                                    buffer_add:Callable[..., None]) -> tuple[Database_Handles, Database_Endpoint, str]:
-        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        d_id=deploy.d_id
+        row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
         if row is None or row.state not in DB_RESTORABLE_STATES:
             raise Database_Error("복원할 멈춘 DB가 없어요")
         record=Database_Record.model_validate(row)
         need=Database_Need.model_validate_json(row.need_json) if row.need_json else None
         url_style_need=need if need is not None and need.env_style == 'url' else None
-        names=Database_Service.services_database_names(deploy.d_id)
+        names=Database_Service.services_database_names(d_id)
         restored_id=row.snapshot_id
+        entered_restoring=row.state == 'restoring'
 
-        await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'restoring'})
+        await Database_Crud.crud_database_update(db, d_id, {"state": 'restoring'})
         await db.commit()
         requested=False
         try:
@@ -1042,10 +1058,10 @@ class Database_Service:
                                         handles.security_group_id, endpoint.port)
         except Database_Error as e:
             await db.rollback()
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'restoring' if requested or e.restore_requested else 'snapshotted'})
+            await Database_Crud.crud_database_update(db, d_id, {"state": 'restoring' if entered_restoring or requested or e.restore_requested else 'snapshotted'})
             await db.commit()
             raise
-        await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "security_group_id": handles.security_group_id,
+        await Database_Crud.crud_database_update(db, d_id, {"state": 'available', "security_group_id": handles.security_group_id,
                                                                    "subnet_group_name": handles.subnet_group_name, "endpoint": endpoint.host,
                                                                    "port": endpoint.port})
         await db.commit()
@@ -1067,12 +1083,13 @@ class Database_Service:
         if not restored_snapshot_id:
             buffer_add("복원에 쓴 스냅샷을 알 수 없어 이전 스냅샷 정리를 건너뜁니다", 'warn')
             return 0
+        d_id=deploy.d_id
         try:
-            row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+            row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
             if row is None or row.state != 'available':
                 buffer_add("DB가 아직 쓸 수 있는 상태가 아니라 이전 스냅샷 정리를 건너뜁니다", 'warn')
                 return 0
-            names=Database_Service.services_database_names(deploy.d_id)
+            names=Database_Service.services_database_names(d_id)
             return await asyncio.to_thread(Database_Service.services_database_prune_stop_snapshots, session, names, restored_snapshot_id, buffer_add)
         except Exception as e:
             buffer_add(f"이전 스냅샷 정리를 건너뜁니다 :{mask_text(str(e))[:200]}", 'warn')
@@ -1084,32 +1101,33 @@ class Database_Service:
     @staticmethod
     async def services_database_delete_for_deploy(db:AsyncSession, session:boto3.Session, deploy, policy:str|None=None,
                                                   buffer_add:Callable[..., None]|None=None) -> dict | None:
-        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        d_id=deploy.d_id
+        row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
         chosen=policy or (row.delete_policy if row else None) or 'snapshot'
         if chosen not in DB_DELETE_POLICIES:
             raise ValueError("DB 삭제 방식이 올바르지 않아요 (snapshot·keep·drop 중 하나)")
         if row is None or row.state == 'deleted':
             return None
         if row.state == 'detected':
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'deleted', "delete_policy": chosen})
+            await Database_Crud.crud_database_update(db, d_id, {"state": 'deleted', "delete_policy": chosen})
             await db.commit()
             return None
 
         previous=row.state
         record=Database_Record.model_validate(row)
-        names=Database_Service.services_database_names(deploy.d_id)
+        names=Database_Service.services_database_names(d_id)
         on_progress=buffer_add or (lambda message, level='info': None)
 
-        await Database_Crud.crud_database_update(db, deploy.d_id, {"delete_policy": chosen, **({} if chosen == 'keep' else {"state": 'deleting'})})
+        await Database_Crud.crud_database_update(db, d_id, {"delete_policy": chosen, **({} if chosen == 'keep' else {"state": 'deleting'})})
         await db.commit()
         try:
             result=await asyncio.to_thread(Database_Service.services_database_delete, session, record, names, chosen, on_progress)
         except Exception:
             await db.rollback()
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": previous})
+            await Database_Crud.crud_database_update(db, d_id, {"state": previous})
             await db.commit()
             raise
         if chosen != 'keep':
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'deleted', "snapshot_id": result["snapshot_id"]})
+            await Database_Crud.crud_database_update(db, d_id, {"state": 'deleted', "snapshot_id": result["snapshot_id"]})
             await db.commit()
         return result

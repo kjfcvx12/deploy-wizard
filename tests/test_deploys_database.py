@@ -4,6 +4,8 @@ import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 from fastapi import HTTPException
 
+from botocore.exceptions import ReadTimeoutError, ClientError
+
 from databases_helpers import Life_Aws, Fake_Time, client_error, calls_of
 from test_pipeline_database import stub_boundaries, set_built, get_logs, get_status, IMAGE_URI, SECRET_ARN, URL_NEED
 
@@ -626,7 +628,7 @@ async def test_start_is_refused_while_db_stop_is_unfinished(client, monkeypatch)
 
     response=await client.post(f"/api/deploys/{d_id}/start")
 
-    assert response.status_code == 409 and "[멈춤]" in response.json()["detail"]
+    assert response.status_code == 409 and "작업 종료" in response.json()["detail"] and "[멈춤]" not in response.json()["detail"]
     # 만들 때의 시작 한 번뿐 - 다시 켜기는 파이프라인을 시작하지 않았다
     assert len(client.started) == 1
 
@@ -744,6 +746,9 @@ async def test_session_end_image_purge_failure_still_stops_database(client, monk
 
     assert len(report["failed"]) == 1 and "ecr down" in report["failed"][0]
     assert len(report["databases"]) == 1 and (await get_row(d_id)).state == "snapshotted"
+    # 이미지 정리가 실패해도 서비스를 내린 기록은 되돌려지지 않는다
+    body=await get_status(client, d_id)
+    assert body["status"] == "stopped" and body["service_arn"] is None and body["image_uri"]
 
 
 @pytest.mark.asyncio
@@ -763,3 +768,67 @@ async def test_session_end_service_delete_failure_leaves_database_alone(client, 
 
     assert len(report["failed"]) == 1 and report["databases"] == []
     assert aws.calls == [] and (await get_row(d_id)).state == "available"
+
+
+# ---------- 고친 것 2차 ----------
+
+# 이어서 하던 멈춤이 상태 확인 단계에서 실패해도 기록된 이름을 지우지 않는다 - DB 가 이미 지워졌을 수 있다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("method", ["describe_db_instances", "describe_db_snapshots"])
+async def test_resumed_stop_failing_on_status_check_keeps_snapshotting_and_id(client, monkeypatch, method):
+    aws=Life_Aws(instance=None, fail={method: client_error("ThrottlingException", "slow")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    stop_id=f"dw-stop-{d_id}-20261207000000"
+    aws.add_snapshot(stop_id)
+    await make_db(d_id, state="snapshotting", snapshot_id=stop_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException) as failure:
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    # 실패 뒤 기록 갱신이 세션 롤백 때문에 깨지면 안 된다 (원인은 AWS 오류 그대로 보인다)
+    assert "greenlet" not in failure.value.detail and "AWS 오류" in failure.value.detail
+    row=await get_row(d_id)
+    assert row.state == "snapshotting" and row.snapshot_id == stop_id
+
+    aws.fail={}
+    async with AsyncSessionLocal() as db:
+        result=await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    assert result["snapshot_id"] == stop_id and calls_of(aws, "create_db_snapshot") == []
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id == stop_id
+
+
+# DB 삭제 호출이 모호하게 실패(읽기 시간 초과)하면 삭제가 받아들여졌을 수 있다 - snapshotted + 스냅샷 id
+@pytest.mark.asyncio
+async def test_stop_delete_call_timeout_marks_snapshotted_with_id(client, monkeypatch):
+    aws=Life_Aws(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException):
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id in aws.snapshots and row.snapshot_id.startswith(f"dw-stop-{d_id}-")
+
+
+# 이미 restoring 으로 들어온 행은 요청 전에 실패해도 restoring 을 유지한다 (앞선 시도의 DB 가 살아 있을 수 있다)
+@pytest.mark.asyncio
+async def test_restoring_row_retry_failing_before_request_stays_restoring(client, monkeypatch):
+    aws=Life_Aws(fail={"create_db_subnet_group": client_error("InternalFailure", "boom")})
+    wire(monkeypatch, aws)
+    aws.instance={"DBInstanceStatus": "creating", "restoring": 5}
+    d_id=await make(client, **{**RUNNING, "status": "queued", "service_arn": None, "endpoint": None})
+    await make_db(d_id, state="restoring", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+    stub_boundaries(monkeypatch, session=aws)
+
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    assert (await get_status(client, d_id))["status"] == "failed"
+    assert (await get_row(d_id)).state == "restoring"
+    assert calls_of(aws, "restore_db_instance_from_db_snapshot") == []

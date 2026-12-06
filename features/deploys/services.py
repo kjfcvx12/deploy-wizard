@@ -514,7 +514,7 @@ class Deploy_Service:
             # DB 를 멈추다 끊겼으면 먼저 그 멈춤을 끝내야 한다 - 스냅샷이 끝나지 않은 DB 를 복원할 수 없다
             if deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) == 'snapshotting':
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
-                                    detail='DB를 멈추던 중이었어요. [멈춤]을 다시 눌러 DB 멈춤을 끝낸 뒤 다시 켜 주세요')
+                                    detail='DB 멈춤이 끝나지 않았어요. 작업 종료를 실행하면 이어서 멈춥니다')
 
             # 이미지가 남아 있으면 배포 단계부터(멈춘 DB 가 있으면 DB 복원부터), 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
             db_stopped=deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) in DB_RESTORABLE_STATES
@@ -590,6 +590,11 @@ class Deploy_Service:
                     if deploy.status == 'running':
                         update_data["status"]='stopped'
                     report["stopped"].append(name)
+                    # 서비스를 내린 기록은 이미지 정리보다 먼저 커밋한다 - 이미지 정리가 실패해도 되돌려지지 않게
+                    if not dry_run:
+                        await Deploy_Crud.crud_deploy_update(db, d_id, update_data)
+                        await db.commit()
+                        update_data={}
 
                 if purge:
                     if not dry_run:
