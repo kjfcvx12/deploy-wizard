@@ -123,6 +123,10 @@ EXPLAIN_RULES=[
 ]
 
 
+# 앱 자체의 원인을 가리키는 규칙이 시작하는 자리 - 필요한 환경변수 규칙부터 (그 앞은 AWS·Docker·Git·패키지 설치 오류)
+APP_RULES_START=next(i for i, rule in enumerate(EXPLAIN_RULES) if rule[1] == "필요한 환경변수가 설정되지 않았습니다.")
+
+
 class Explain_Service:
 
     # 에러 해설 - 규칙에 걸리면 LLM을 부르지 않는다. 규칙에도 없으면 시그니처 캐시를 본다
@@ -130,7 +134,14 @@ class Explain_Service:
     async def services_explain_error(step:str, error_msg:str, log_tail:str="") -> Explain_Result:
         text=mask_text(f"{error_msg}\n{log_tail}")
 
-        by_rule=Explain_Service.services_explain_by_rule(text)
+        # 배포 단계의 로그 꼬리는 앱이 직접 쓴 글이다 - 앱이 낸 AccessDenied 등이 AWS 권한·자격 규칙에 걸리지 않게,
+        # 앱 원인 규칙(환경변수부터)보다 앞선 규칙은 오류 문구만 보고 나머지는 로그 꼬리까지 본다
+        if step == "deploying":
+            by_rule=Explain_Service.services_explain_by_rule(mask_text(error_msg), EXPLAIN_RULES[:APP_RULES_START])
+            by_rule=by_rule or Explain_Service.services_explain_by_rule(text, EXPLAIN_RULES[APP_RULES_START:])
+        else:
+            by_rule=Explain_Service.services_explain_by_rule(text)
+
         if by_rule:
             return by_rule
 
@@ -160,8 +171,8 @@ class Explain_Service:
 
     # 규칙 기반 해설
     @staticmethod
-    def services_explain_by_rule(text:str) -> Explain_Result|None:
-        for pattern, summary, cause, actions in EXPLAIN_RULES:
+    def services_explain_by_rule(text:str, rules:list|None=None) -> Explain_Result|None:
+        for pattern, summary, cause, actions in (EXPLAIN_RULES if rules is None else rules):
             if pattern.search(text):
                 return Explain_Result(summary=summary, cause=cause, actions=actions, source="rule")
         return None

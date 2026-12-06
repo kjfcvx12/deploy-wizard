@@ -384,3 +384,34 @@ async def test_recovery_stops_after_retry_is_also_cancelled(db, notified, monkey
     assert rows[0].detail == ALARM_ROLLED_BACK_DETAIL
     assert (await fresh_incident(i_id)).status == 'needs_action'
     assert d_id not in Health_Service.paused_d_ids
+
+
+# 다시 보내기 전에 경보가 끝내 안 꺼져 멈춰도 첫 갱신은 AWS 가 취소했다 - "기록 미반영" 표식을 붙이면 이후 자동 복구가 막힌다
+@pytest.mark.asyncio
+async def test_recovery_retry_halt_after_cancel_leaves_no_unrecorded_mark(db, notified, monkeypatch):
+    from features.incidents.recovery import UNRECORDED_DETAIL
+
+    monkeypatch.setattr(settings, "recovery_alarm_retries", 1)
+    monkeypatch.setattr(settings, "recovery_alarm_poll_seconds", 30)
+    monkeypatch.setattr(settings, "recovery_alarm_wait_seconds", 60)
+    d_id=await make_deploy(db)
+    i_id=await make_incident(db, d_id, kind='bad_release')
+    fakes=Fakes(healthy_images=(PREV_IMAGE,))
+    kwargs=fakes.kwargs()
+    reader=Alarm_Reader(fakes, ["OK", "ALARM"], d_id)
+    kwargs["alarm_reader"]=reader
+
+    def cancelled_waiter(session, service_arn, on_progress=None, since=None):
+        fakes.waits.append(service_arn)
+        raise Express_Error("배포 실패 (ROLLBACK_SUCCESSFUL) :Service deployment rolled back because of one or more active alarms.")
+
+    kwargs["waiter"]=cancelled_waiter
+
+    await Recovery_Service.services_recovery_start(db, i_id, **kwargs)
+
+    assert len(fakes.updates) == 1
+    rows=await action_rows(i_id)
+    assert [(row.action, row.result) for row in rows] == [('rollback', 'failed')]
+    assert rows[0].detail == ALARM_BLOCKED_DETAIL
+    assert not rows[0].detail.startswith(UNRECORDED_DETAIL)
+    assert (await fresh_incident(i_id)).status == 'needs_action'

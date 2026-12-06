@@ -216,7 +216,6 @@ class Recovery_Service:
                     # 경보는 오류보다 몇 분 늦게 켜진다 - 보낼 때 꺼져 있어도 대기 중에 켜져 AWS 가 취소할 수 있다. 그때만 꺼지길 다시 기다렸다 보낸다
                     for attempt in range(max(settings.recovery_alarm_retries, 0) + 1):
                         rolled_back=False
-                        update_rejected=False
                         detail=None
 
                         halt=await Recovery_Service.services_recovery_wait_alarm(session, service_arn, alarm_reader, sleeper)
@@ -233,6 +232,8 @@ class Recovery_Service:
                         since=datetime.now(timezone.utc)
                         update=updater or Express_Service.services_express_update
                         update_attempted=True
+                        # 이번 갱신이 거절됐는지는 이번 시도 기준 - 앞 시도가 취소된 채로 다음 시도가 멈추면 앞 시도의 값(적용 안 됨)을 그대로 둔다
+                        update_rejected=False
                         try:
                             await asyncio.to_thread(update, session, service_arn, image_uri, port, path, environment=environment)
                         except Exception as e:

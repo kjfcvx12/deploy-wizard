@@ -249,7 +249,7 @@ class Express_Service:
         return None
 
 
-    # 앱 컨테이너 로그 꼬리 - 가장 최근 스트림의 마지막 limit 줄(오래된 것부터). 읽기만 한다, 못 읽으면 빈 목록
+    # 앱 컨테이너 로그 꼬리 - 가장 최근에 뜬 작업 스트림의 마지막 limit 줄(오래된 것부터). 읽기만 한다, 못 읽으면 빈 목록
     # 로그 위치는 activeConfigurations[0].primaryContainer.awsLogsConfiguration.logGroup, 스트림은 ecs/Main/<작업 id> (2026-12-06 실제 확인)
     @staticmethod
     def services_express_app_log_tail(session:boto3.Session, service_arn:str, limit:int=30) -> list[str]:
@@ -263,11 +263,13 @@ class Express_Service:
 
             logs=session.client("logs")
             streams=logs.describe_log_streams(logGroupName=log_group, orderBy="LastEventTime",
-                                              descending=True, limit=1).get("logStreams") or []
+                                              descending=True, limit=5).get("logStreams") or []
             if not streams:
                 return []
 
-            events=logs.get_log_events(logGroupName=log_group, logStreamName=streams[0]["logStreamName"],
+            # 가장 나중에 만들어진 스트림 = 가장 최근에 뜬 작업. 실패한 재배포에서는 옛 작업이 아직 로그를 쓰고 있어 마지막 기록 순이 맞지 않다
+            newest=max(streams, key=lambda stream: stream.get("creationTime") or 0)
+            events=logs.get_log_events(logGroupName=log_group, logStreamName=newest["logStreamName"],
                                        limit=limit, startFromHead=False).get("events") or []
 
         except (ClientError, BotoCoreError) as e:

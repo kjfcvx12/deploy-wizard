@@ -127,3 +127,16 @@ async def test_explain_rule_app_crash_on_start(monkeypatch, error_msg, log_tail)
 
     assert result.source == "rule"
     assert result.summary == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
+
+
+# 배포 단계 실패의 로그 꼬리는 앱이 직접 쓴 글이다 - 앱이 쓴 AccessDenied 때문에 AWS 권한 문제로 해설하면 안 된다 (코드 검토 2026-12-06)
+@pytest.mark.asyncio
+async def test_explain_deploying_prefers_error_message_over_app_log():
+    result=await Explain_Service.services_explain_error(
+        "deploying",
+        "배포 실패 (ROLLBACK_FAILED) :No rollback candidate was found to run the rollback.",
+        "Error: AccessDenied: User is not authorized to perform s3:GetObject\n    at Object.<anonymous> (/app/server.js:2:7)")
+
+    assert result.source == "rule"
+    assert result.summary == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
+
