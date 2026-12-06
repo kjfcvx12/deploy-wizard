@@ -17,12 +17,14 @@ ROLE_RES={
     'password': re.compile(r'^(?:(?:DB|DATABASE|POSTGRES|POSTGRESQL|PG)_?)?(?:PASSWORD|PASS|PASSWD|PWD)$'),
 }
 ROLE_ORDER=('host', 'port', 'user', 'name', 'password')
+# 만든 DB 의 사용자·DB 이름은 우리가 정한 값이라 앱이 받는 변수가 모두 있어야 한다 (포트는 선택)
+REQUIRED_ROLES=(('host', 'DB 주소(HOST)'), ('user', 'DB 사용자(USER)'), ('name', 'DB 이름(NAME)'), ('password', 'DB 비밀번호(PASSWORD)'))
 URL_NAME_RE=re.compile(r'(?:^|_)(?:URL|URI|DSN)(?:$|_)')
 # 힌트(드라이버·패키지 이름)가 가리키는 엔진 - 짧은 낱말은 낱말 경계로만 맞춘다
 POSTGRES_HINT_RE=re.compile(r'psycopg|postgres|(?<![a-z0-9])pg(?![a-z0-9])|asyncpg')
 OTHER_HINT_RES=[
     ('MySQL', re.compile(r'mysql|mariadb')),
-    ('MongoDB', re.compile(r'mongo|(?<![a-z0-9])motor(?![a-z0-9])')),
+    ('MongoDB', re.compile(r'mongodb|mongoose|pymongo|mongoengine|(?<![a-z0-9])motor(?![a-z0-9])')),
 ]
 
 
@@ -68,9 +70,10 @@ class Database_Service:
                 if ROLE_RES[role].match(n.upper()) and n not in parts.values():
                     parts[role]=n
                     break
-        if 'host' in parts and 'password' in parts:
+        missing=[label for role, label in REQUIRED_ROLES if role not in parts]
+        if not missing:
             return Database_Need(engine='postgres', env_style='parts', env_names=list(parts.values()), parts=parts)
-        return Database_Unsupported(reason="데이터베이스 접속 정보를 어떤 변수로 받는지 알 수 없어요. 주소(DATABASE_URL) 하나이거나 HOST·USER·PASSWORD·NAME 꼴이어야 자동으로 연결할 수 있어요.")
+        return Database_Unsupported(reason=f"{', '.join(missing)} 변수가 없어요. 데이터베이스 주소(DATABASE_URL) 하나이거나 HOST·USER·PASSWORD·NAME 변수가 모두 있어야 자동으로 연결할 수 있어요.")
 
 
     # 배포 하나의 DB 자원 이름 - 같은 번호면 언제나 같은 이름

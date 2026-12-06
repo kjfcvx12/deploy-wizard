@@ -48,6 +48,34 @@ def test_detect_parts_postgres_prefix_without_port():
     assert need.parts["name"] == "POSTGRES_DB" and need.parts["password"] == "POSTGRES_PASSWORD"
 
 
+def test_detect_parts_without_name_is_unsupported():
+    result=Database_Service.services_database_detect(
+        [found("DB_HOST", 'database'), found("DB_USER", 'database'), found("DB_PASSWORD", 'secret')], ["psycopg"])
+
+    assert isinstance(result, Database_Unsupported)
+    assert "DB 이름" in result.reason and "DB 사용자" not in result.reason
+
+
+def test_detect_parts_without_user_is_unsupported():
+    result=Database_Service.services_database_detect(
+        [found("DB_HOST", 'database'), found("DB_NAME", 'database'), found("DB_PASSWORD", 'secret')], ["psycopg"])
+
+    assert isinstance(result, Database_Unsupported)
+    assert "DB 사용자" in result.reason
+
+
+def test_detect_hints_are_case_insensitive():
+    need=Database_Service.services_database_detect([found("DATABASE_URL", 'database')], ["Psycopg2"])
+
+    assert isinstance(need, Database_Need)
+
+
+def test_detect_mongo_sanitize_alone_is_not_mongo():
+    result=Database_Service.services_database_detect([found("DATABASE_URL", 'database')], ["mongo-sanitize", "pg"])
+
+    assert isinstance(result, Database_Need)
+
+
 def test_detect_parts_needs_password_variable():
     result=Database_Service.services_database_detect([found("DB_HOST", 'database'), found("DB_USER", 'database')], ["psycopg"])
 
@@ -103,7 +131,6 @@ def test_inject_url_style_has_no_plain_password():
 
     assert environment == {}
     assert secrets == {"DATABASE_URL": "arn:aws:secretsmanager:ap-northeast-2:1:secret:x:url::"}
-    assert not any("password" in v.lower() or "://" in v for v in environment.values())
 
 
 def test_inject_parts_style_splits_plain_and_secret():
@@ -117,12 +144,13 @@ def test_inject_parts_style_splits_plain_and_secret():
     assert not any("password" in v.lower() or "://" in v for v in environment.values())
 
 
-def test_inject_parts_only_present_roles():
-    need=Database_Need(engine='postgres', env_style='parts', env_names=["PGHOST", "PGPASSWORD"], parts={"host": "PGHOST", "password": "PGPASSWORD"})
+def test_inject_parts_without_port_skips_port():
+    need=Database_Need(engine='postgres', env_style='parts', env_names=["PGHOST", "PGUSER", "PGDATABASE", "PGPASSWORD"],
+                       parts={"host": "PGHOST", "user": "PGUSER", "name": "PGDATABASE", "password": "PGPASSWORD"})
 
     environment, secrets=Database_Service.services_database_inject(need, "arn:x", "h", 5432, db_name="other", username="u2")
 
-    assert environment == {"PGHOST": "h"}
+    assert environment == {"PGHOST": "h", "PGUSER": "u2", "PGDATABASE": "other"}
     assert secrets == {"PGPASSWORD": "arn:x:password::"}
 
 
