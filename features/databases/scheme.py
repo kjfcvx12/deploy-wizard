@@ -48,3 +48,25 @@ class Database_Read(BaseModel):
 class Database_Choice(BaseModel):
     action: Literal['create', 'cancel']
     delete_policy: Literal['snapshot', 'keep', 'drop'] = 'snapshot'
+
+
+# 앱이 PostgreSQL 을 필요로 한다는 감지 결과 - url 은 변수 하나, parts 는 역할(host·port·user·name·password) -> 변수 이름
+class Database_Need(BaseModel):
+    engine: Literal['postgres']
+    env_style: Literal['url', 'parts']
+    env_names: list[str]
+    parts: dict[str, str] | None = None
+
+
+# 데이터베이스가 필요해 보이지만 자동으로 만들 수 없을 때 - 이유는 사용자에게 보이는 한국어 글
+class Database_Unsupported(BaseModel):
+    reason: str
+
+
+# 배포 하나의 DB 자원 이름 규칙 - 정리할 때 같은 이름으로 다시 찾는다
+class Database_Names(BaseModel):
+    identifier: str
+    sg_name: str
+    subnet_group: str
+    secret_name: str
+    stop_snapshot_prefix: str
