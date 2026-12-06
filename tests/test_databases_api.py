@@ -19,6 +19,11 @@ from features.deploys.models import Deploy
 from features.deploys.pipeline import Deploy_Pipeline
 from features.deploys.services import Deploy_Service
 from features.envvars.scheme import Env_Found
+from features.incidents.recovery import Recovery_Service
+from features.incidents.models import Incident
+
+from recovery_helpers import notified, aws_session, Fakes  # noqa: F401 - 시험 도구(fixture)
+from test_pipeline_database import stub_boundaries
 
 # DB 선택·삭제 방식·DB 멈춤 다시 시도 API, 응답에 비밀이 없는지 (가짜 파이프라인·가짜 AWS 경계, 실제 호출 없음)
 
@@ -238,7 +243,7 @@ async def test_database_answer_cancel_stops_deploy_without_failing(client):
 
 # 다시 배포하다 DB 를 묻는 중이면 옛 서비스가 아직 떠 있다 - 취소해도 멈추지 않고 running 으로 돌려 옛 이미지가 계속 서비스한다
 @pytest.mark.asyncio
-async def test_database_answer_cancel_with_live_service_returns_to_running(client):
+async def test_database_answer_cancel_with_live_service_without_snapshot_keeps_running_and_warns(client):
     arn="arn:aws:ecs:ap-northeast-2:1:service/x"
     d_id=await make(client, status="needs_input", service_arn=arn, endpoint="https://x.example", image_uri="img", repository_name="repo")
     await make_row(d_id)
@@ -253,9 +258,11 @@ async def test_database_answer_cancel_with_live_service_returns_to_running(clien
     deploy=await get_deploy(d_id)
     assert deploy.status == "running" and deploy.service_arn == arn and deploy.db_mode is None and deploy.error_msg is None
     assert (await get_row(d_id)).state == "detected"
-    assert any(l.level == "info" and l.message == "DB 선택을 취소해 기존 서비스를 그대로 두었어요" for l in await get_logs(d_id))
-    # running 이니 [멈춤]으로 내릴 수 있다 (여기서는 상태만 확인)
-    assert (await client.get(f"/api/deploys/{d_id}")).json()["status"] == "running"
+    logs=await get_logs(d_id)
+    assert any(l.level == "info" and l.message == "DB 선택을 취소해 기존 서비스를 그대로 두었어요" for l in logs)
+    # 서비스가 쓰는 값을 남겨 둔 것이 없으면 기록을 되돌릴 수 없다 - 기록 그대로 두고 알린다
+    assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in logs)
+    assert deploy.image_uri == "img"
 
 
 # 취소 뒤 [다시 켜기]는 DB 를 다시 묻는다 (배포 단계로 건너뛰어 DB 없이 뜨지 않는다)
@@ -598,3 +605,120 @@ async def test_advice_needs_database_agrees_with_database_line(tmp_path):
     assert need.supported is True and need.message == "마법사가 PostgreSQL을 만들어 줍니다"
     need=next(n for n in unsupported.needs if n.kind == "database")
     assert need.supported is False and "MySQL" in need.message and "만들 수 있어요" in need.message
+
+
+# ---------- 다시 배포하다 DB 를 묻는 중 취소 - 서비스가 쓰는 값으로 기록을 되돌린다 ----------
+
+ARN="arn:aws:ecs:ap-northeast-2:1:service/x"
+OLD_IMAGE="111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:ooooooo"
+OLD={"commit_sha": "b" * 40, "image_uri": OLD_IMAGE, "repository_name": "deploy-wizard/r-1", "port": 3000, "health_check_path": "/old",
+     "dockerfile": "FROM old\n", "dockerfile_source": "repo", "language": "node", "support_level": "experimental", "app_dir": "web", "fix_count": 1}
+
+
+# 서비스가 떠 있는 배포를 다시 배포해 DB 질문에서 멈춘 상태까지 파이프라인을 실제로 돌린다 (가짜 경계) - 돌리기 전 열 값을 돌려준다
+async def redeploy_until_db_question(client, monkeypatch, **fields) -> int:
+    stub_boundaries(monkeypatch, DB_FOUND, ["psycopg"])
+    d_id=await make(client, status="queued", service_arn=ARN, service_name="dw-r-1", endpoint="https://x.example", **{**OLD, **fields})
+    await Deploy_Pipeline.pipeline_run(d_id)
+    return d_id
+
+
+@pytest.mark.asyncio
+async def test_cancel_with_live_service_restores_what_the_service_runs(client, monkeypatch):
+    d_id=await redeploy_until_db_question(client, monkeypatch)
+
+    # 시나리오 확인 - 질문에서 멈췄고 기록은 새 빌드 값으로 덮였다 (서비스는 아직 옛 이미지)
+    paused=await get_deploy(d_id)
+    assert paused.status == "needs_input" and paused.commit_sha == "a" * 40 and paused.image_uri != OLD_IMAGE and paused.port == 8000
+    assert paused.live_snapshot and (await get_row(d_id)).state == "detected"
+
+    response=await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})
+
+    assert response.status_code == 200, response.text
+    body=response.json()["deploy"]
+    assert body["status"] == "running" and body["service_arn"] == ARN
+    deploy=await get_deploy(d_id)
+    for name, value in OLD.items():
+        assert getattr(deploy, name) == value, name
+    assert deploy.live_snapshot is None and deploy.status == "running" and deploy.error_step is None and deploy.endpoint == "https://x.example"
+
+
+# 취소한 뒤 자동 복구의 재시작은 서비스가 쓰는 옛 이미지·포트·헬스 경로 그대로 보낸다 (검증 안 된 새 이미지를 올리지 않는다)
+@pytest.mark.asyncio
+async def test_recovery_restart_after_cancel_uses_the_old_image(client, monkeypatch, notified, aws_session):
+    d_id=await redeploy_until_db_question(client, monkeypatch)
+    stub_boundaries  # 파이프라인 가짜는 이미 끼워져 있다
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+
+    async with AsyncSessionLocal() as db:
+        incident=Incident(d_id=d_id, kind="unhealthy", status="open", summary="문제")
+        db.add(incident)
+        await db.commit()
+        i_id=incident.i_id
+    fakes=Fakes(healthy_images=(OLD_IMAGE,))
+
+    async with AsyncSessionLocal() as db:
+        await Recovery_Service.services_recovery_start(db, i_id, **fakes.kwargs())
+
+    assert fakes.updates and all(update[2] == OLD_IMAGE and update[3] == 3000 and update[4] == "/old" for update in fakes.updates)
+
+
+# 서비스를 남긴 실패였으면 취소가 running 으로 바꾸지 않고 실패 그대로 되돌린다
+@pytest.mark.asyncio
+async def test_cancel_returns_failed_deploy_with_service_to_failed(client, monkeypatch):
+    d_id=await redeploy_until_db_question(client, monkeypatch, error_step="analyzing", error_msg="이전 실패 메시지")
+
+    paused=await get_deploy(d_id)
+    assert paused.status == "needs_input" and paused.error_step is None
+
+    response=await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})
+
+    assert response.status_code == 200, response.text
+    deploy=await get_deploy(d_id)
+    assert deploy.status == "failed" and deploy.error_step == "analyzing" and deploy.error_msg == "이전 실패 메시지"
+    assert deploy.service_arn == ARN and deploy.image_uri == OLD_IMAGE and deploy.commit_sha == "b" * 40
+
+
+# DB 질문 뒤 이어서 도는 실행이 snapshot 을 새 값으로 덮지 않는다 (같은 서비스면 처음 값 그대로)
+@pytest.mark.asyncio
+async def test_resumed_run_keeps_first_snapshot_and_success_clears_it(client, monkeypatch):
+    import json as jsonlib
+
+    d_id=await redeploy_until_db_question(client, monkeypatch)
+    first=jsonlib.loads((await get_deploy(d_id)).live_snapshot)
+    assert first["image_uri"] == OLD_IMAGE and first["commit_sha"] == "b" * 40 and first["status_before"] == "running"
+
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"db_mode": "none", "status": "queued"})
+        await db.commit()
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    deploy=await get_deploy(d_id)
+    assert deploy.status == "running" and deploy.live_snapshot is None
+
+
+# 서비스를 내리면(멈춤) 낡은 snapshot 을 남기지 않는다
+@pytest.mark.asyncio
+async def test_stop_clears_live_snapshot(client, monkeypatch):
+    async def fake_session(db, deploy, cleanup=False):
+        return object()
+
+    monkeypatch.setattr(Deploy_Service, "services_deploy_session", staticmethod(fake_session))
+    monkeypatch.setattr(deploys_module.Express_Service, "services_express_delete", staticmethod(lambda session, arn: None))
+    d_id=await make(client, status="running", service_arn=ARN, live_snapshot='{"service_arn": "' + ARN + '", "status_before": "running"}')
+
+    assert (await client.post(f"/api/deploys/{d_id}/stop")).status_code == 200
+    assert (await get_deploy(d_id)).live_snapshot is None
+
+
+# 정리 중이라 못 시작해 되돌릴 때 DB 줄의 삭제 방식도 이전 값으로 돌아간다
+@pytest.mark.asyncio
+async def test_database_answer_busy_restores_row_policy(client, monkeypatch):
+    d_id=await make(client, status="needs_input", db_delete_policy="keep")
+    await make_row(d_id, delete_policy="keep")
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_start", staticmethod(lambda d_id, start_step=None: False))
+
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "create", "delete_policy": "drop"})).status_code == 409
+
+    assert (await get_row(d_id)).delete_policy == "keep"
+    assert (await get_deploy(d_id)).db_delete_policy == "keep"

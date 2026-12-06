@@ -1,4 +1,5 @@
 import asyncio
+import json
 import logging
 import math
 import httpx
@@ -13,7 +14,7 @@ from shared.settings import settings
 from features.deploys.crud import Deploy_Crud
 from features.deploys.models import Deploy
 from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update, Deploy_Run_Usage, Deploy_Database_Answer
-from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES
+from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES, LIVE_SNAPSHOT_FIELDS
 
 from features.repos.services import Repo_Service
 from features.repos.scheme import Repo_Remote
@@ -438,7 +439,7 @@ class Deploy_Service:
                 await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
                                                                    for level, message in log_rows])
 
-            update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None})
+            update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None, "live_snapshot": None})
 
             await db.commit()
             await db.refresh(update_deploy)
@@ -459,8 +460,22 @@ class Deploy_Service:
                                 detail=f"배포 멈춤 실패 :{mask_text(str(e))}")
 
 
+    # 파이프라인이 남긴 서비스 현재 값 읽기 - 지금 서비스(service_arn)에 대한 것일 때만, 아니면 None
+    @staticmethod
+    def services_deploy_live_snapshot(deploy:Deploy) -> dict | None:
+        try:
+            snapshot=json.loads(deploy.live_snapshot) if deploy.live_snapshot else None
+        except ValueError:
+            return None
+        if not isinstance(snapshot, dict) or snapshot.get("service_arn") != deploy.service_arn or snapshot.get("status_before") not in ('running', 'failed'):
+            return None
+        return snapshot
+
+
     # DB 선택 - needs_input 이고 감지만 된(detected) DB 가 있을 때만. create·none 은 DB 단계부터 이어 돌리고, cancel 은 failed 가 아니라 멈춘다
-    # cancel: 떠 있는 서비스(service_arn)가 있으면(다시 배포하다 물은 경우) 멈추지 않고 running 으로 돌려 옛 이미지가 계속 서비스하게 한다 - 서비스 없이 stopped 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 없으면 stopped
+    # cancel: 떠 있는 서비스(service_arn)가 있으면(다시 배포하다 물은 경우) 멈추지 않는다 - 서비스 없이 stopped 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 없으면 stopped
+    # 다시 배포하다 물으면 파이프라인이 이미 기록(commit_sha·image_uri·port·dockerfile 등)을 새 빌드 값으로 덮었는데 서비스는 옛 이미지 그대로다 - 파이프라인이 시작 때 남긴 live_snapshot 으로 서비스가 쓰는 값을 되돌리고
+    # 다시 배포 전 상태(running, 서비스를 남긴 실패였으면 failed)로 둔다. 그래야 자동 복구·되돌리기·화면이 서비스가 실제로 쓰는 이미지를 본다. 값이 없으면(이 기능 전에 시작한 실행) 그대로 두고 warn 을 남긴다
     # delete_policy 를 같이 보내면 기록한다 (안 보내면 만들 때 고른 값·기록된 값 그대로). 사용자가 버튼을 눌렀을 때만
     @staticmethod
     async def services_deploy_database_answer(db:AsyncSession, d_id:int, choice:Database_Choice, u_id:int|None=None) -> Deploy_Database_Answer:
@@ -477,9 +492,19 @@ class Deploy_Service:
 
             if choice.mode == 'cancel':
                 has_service=bool(deploy.service_arn)
-                log_message="DB 선택을 취소해 기존 서비스를 그대로 두었어요" if has_service else "DB 선택을 취소해 배포를 멈췄어요"
-                update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "running" if has_service else "stopped"})
-                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "provisioning_db", "level": "info", "message": log_message}])
+                log_rows=[]
+                if has_service:
+                    snapshot=Deploy_Service.services_deploy_live_snapshot(deploy)
+                    update_data={name: snapshot[name] for name in LIVE_SNAPSHOT_FIELDS if name in snapshot} if snapshot else {}
+                    update_data.update({"status": snapshot["status_before"] if snapshot else "running", "live_snapshot": None})
+                    log_rows.append(("info", "DB 선택을 취소해 기존 서비스를 그대로 두었어요"))
+                    if not snapshot:
+                        log_rows.append(("warn", "기존 서비스가 쓰는 이미지·설정을 따로 남겨 두지 못해 기록을 되돌리지 못했어요. 서비스는 옛 이미지 그대로이니 [다시 배포]로 기록을 맞춰 주세요"))
+                else:
+                    update_data={"status": "stopped"}
+                    log_rows.append(("info", "DB 선택을 취소해 배포를 멈췄어요"))
+                update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, update_data)
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "provisioning_db", "level": level, "message": message} for level, message in log_rows])
                 await db.commit()
                 await db.refresh(update_deploy)
                 update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
@@ -490,6 +515,7 @@ class Deploy_Service:
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
             previous_policy, previous_mode=deploy.db_delete_policy, deploy.db_mode
+            previous_row_policy=deploy.database.delete_policy if deploy.database else None
             update_data={"db_mode": choice.mode, "status": "queued"}
             if choice.delete_policy is not None:
                 update_data["db_delete_policy"]=choice.delete_policy
@@ -503,6 +529,8 @@ class Deploy_Service:
             # 이전 작업이 아직 정리 중이면 시작되지 않는다 - queued 로 굳지 않게 입력 대기로 되돌린다 (이전에 고른 값(db_mode·정책)으로 되돌린다)
             if not Deploy_Pipeline.pipeline_start(d_id, 'provisioning_db'):
                 await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "needs_input", "db_mode": previous_mode, "db_delete_policy": previous_policy})
+                if previous_row_policy:
+                    await Database_Service.services_database_choose_policy(db, d_id, previous_row_policy)
                 await db.commit()
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
@@ -666,7 +694,7 @@ class Deploy_Service:
                         await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
 
                     service_ok=True
-                    update_data.update({"service_arn": None, "endpoint": None, "running_since": None})
+                    update_data.update({"service_arn": None, "endpoint": None, "running_since": None, "live_snapshot": None})
                     if deploy.status == 'running':
                         update_data["status"]='stopped'
                     report["stopped"].append(name)
@@ -764,7 +792,7 @@ class Deploy_Service:
 
             gone={"endpoint": None, "running_since": None}
             if service_arn:
-                gone.update({"service_arn": None, "service_name": None})
+                gone.update({"service_arn": None, "service_name": None, "live_snapshot": None})
             if repository_name:
                 gone.update({"repository_name": None, "image_uri": None})
 

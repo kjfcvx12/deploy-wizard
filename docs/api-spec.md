@@ -333,7 +333,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 
 - `mode`: `create` DB 를 만든다 / `none` DB 없이 배포한다 / `cancel` 취소한다. `delete_policy`(선택, `snapshot`|`keep`|`drop`): 보내면 기록하고(`database.delete_policy`·`db_delete_policy`) 안 보내면 만들 때 고른 값·기록된 값 그대로. 본문이 이 밖이면 422.
 - `create`·`none`: `db_mode` 를 적고 `queued` 로 바꿔 `provisioning_db` 단계부터 다시 돌린다 (`none` 이면 그 단계는 건너뛴다). 켬 모드 AWS 묶음 검사에 걸리면 409 (상태 그대로), 이전 작업이 아직 정리 중이면 409 `잠시 후 다시 눌러 주세요 ...` (`needs_input` 으로 되돌리고 `db_mode`·`db_delete_policy` 도 이전 값으로 되돌린다).
-- `cancel`: 배포를 `failed` 로 만들지 않고 DB 는 만들지 않는다. **떠 있는 서비스(`service_arn`)가 없으면 `stopped`** (배포 로그 `info` `DB 선택을 취소해 배포를 멈췄어요`, 안내 "DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요)", 이미지는 남으니 [다시 켜기]가 DB 를 다시 묻는다). **서비스가 있으면 `running` 으로 돌려** 옛 이미지가 계속 서비스하게 한다 (다시 배포하다 DB 를 물은 경우 - `stopped` 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 로그 `DB 선택을 취소해 기존 서비스를 그대로 두었어요`, 안내에 기존 서비스가 계속 실행되고 요금도 계속 난다고 적는다). 둘 다 `error_msg` 는 없다.
+- `cancel`: 배포를 `failed` 로 만들지 않고 DB 는 만들지 않는다. **떠 있는 서비스(`service_arn`)가 없으면 `stopped`** (배포 로그 `info` `DB 선택을 취소해 배포를 멈췄어요`, 안내 "DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요)", 이미지는 남으니 [다시 켜기]가 DB 를 다시 묻는다). **서비스가 있으면 멈추지 않고** 다시 배포 전 상태(`running`, 서비스를 남긴 실패였으면 `failed` + 그때의 `error_step`·`error_msg`)로 돌려 옛 이미지가 계속 서비스하게 한다 (다시 배포하다 DB 를 물은 경우 - `stopped` 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 파이프라인이 이미 덮어 쓴 `commit_sha`·`image_uri`·`port`·`health_check_path`·`dockerfile`·`dockerfile_source` 등은 다시 배포를 시작할 때 `deploys.live_snapshot`(내부용, 응답에 없음)에 남겨 둔 서비스의 현재 값으로 되돌린다 - 그래야 자동 복구 재시작·되돌리기가 서비스가 실제로 쓰는 이미지를 쓴다. 남겨 둔 값이 없으면 기록은 그대로 두고 `warn` 로그를 남긴다. 로그 `DB 선택을 취소해 기존 서비스를 그대로 두었어요`, 안내에 기존 서비스가 계속 실행되고 요금도 계속 난다고 적는다). 둘 다 `error_msg` 는 없다.
 - 응답 `Deploy_Database_Answer`: `{ "deploy": Deploy_Read, "message": "사용자에게 보일 안내 한 줄" }`.
 - 다른 사람의 배포·없는 배포는 404, 로그인 없이는 401.
 

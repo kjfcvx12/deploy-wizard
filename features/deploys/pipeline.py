@@ -1,4 +1,5 @@
 import asyncio
+import json
 import threading
 from datetime import datetime, timezone
 
@@ -33,6 +34,9 @@ from features.notifications.services import Notification_Service
 PROGRESS_STATUSES=['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting']
 # 이어하기에서 실패 지점 앞뒤를 가르는 순서 (다시 배포는 처음부터가 아니라 여기서부터)
 STEP_ORDER=['cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying']
+# 살아 있는 서비스가 있는 배포를 다시 돌릴 때, 파이프라인이 서비스 배포 전에 덮어쓰는 열 - 서비스가 실제로 쓰는 값을 deploys.live_snapshot 에 먼저 남겨 둔다 (DB 선택 취소가 되돌린다)
+LIVE_SNAPSHOT_FIELDS=('commit_sha', 'image_uri', 'repository_name', 'port', 'health_check_path', 'dockerfile', 'dockerfile_source', 'fix_count',
+                      'language', 'support_level', 'app_dir', 'error_step', 'error_msg', 'explain')
 STEP_LABELS={'cloning': '클론', 'analyzing': '판별', 'generating': 'Dockerfile', 'building': '빌드', 'pushing': '푸시', 'provisioning_db': 'DB 준비', 'deploying': '배포'}
 
 
@@ -96,6 +100,23 @@ class Deploy_Pipeline:
     @staticmethod
     def pipeline_now() -> datetime:
         return datetime.now(timezone.utc).replace(tzinfo=None)
+
+
+    # 서비스가 지금 쓰는 값 남기기 - 서비스가 있는 배포를 다시 돌리기 시작할 때, 어떤 열도 덮기 전에 한 번. 같은 서비스에 대한 값이 이미 있으면(이어서 도는 실행) 새로 쓰지 않는다
+    # 다시 돌리기 전 상태는 error_step 이 있으면 failed(서비스를 남긴 실패), 없으면 running
+    @staticmethod
+    async def pipeline_snapshot_live(d_id:int, deploy) -> None:
+        try:
+            existing=json.loads(deploy.live_snapshot) if deploy.live_snapshot else None
+        except ValueError:
+            existing=None
+        if existing and existing.get("service_arn") == deploy.service_arn:
+            return
+
+        data={name: getattr(deploy, name) for name in LIVE_SNAPSHOT_FIELDS}
+        data["service_arn"]=deploy.service_arn
+        data["status_before"]='failed' if deploy.error_step else 'running'
+        await Deploy_Pipeline.pipeline_update(d_id, live_snapshot=json.dumps(data, ensure_ascii=False))
 
 
     # 상태·필드 저장 - 단계마다 짧은 세션을 따로 연다
@@ -254,6 +275,10 @@ class Deploy_Pipeline:
                 buffer.buffer_add("올려 둔 이미지가 레지스트리에 없어 레포부터 다시 만듭니다", 'warn')
                 resume='cloning'
                 resume_index=0
+
+        # 아래에서 기록이 새 빌드 값으로 바뀌므로, 떠 있는 서비스가 쓰는 값을 먼저 남긴다 (서비스는 배포 단계에 가서야 바뀐다)
+        if service_arn:
+            await Deploy_Pipeline.pipeline_snapshot_live(d_id, deploy)
 
         await Deploy_Pipeline.pipeline_update(d_id, error_step=None, error_msg=None, explain=None)
 
@@ -460,7 +485,7 @@ class Deploy_Pipeline:
         buffer.step='running'
         buffer.buffer_add(f"배포 완료 :{status.endpoint}", 'cmd')
         # running_since 가 비어 있을 때(처음 뜸, 멈춘 뒤 다시 켬)만 지금 시각으로 채우고 알림 기록도 비워 새로 센다. 살아 있는 서비스의 재배포는 시간을 이어서 센다
-        running_fields={"status": 'running', "endpoint": status.endpoint}
+        running_fields={"status": 'running', "endpoint": status.endpoint, "live_snapshot": None}
         if deploy.running_since is None:
             running_fields.update({"running_since": Deploy_Pipeline.pipeline_now(), "plan_notified_at": None})
         await Deploy_Pipeline.pipeline_update(d_id, **running_fields)
