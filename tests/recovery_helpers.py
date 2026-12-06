@@ -58,6 +58,8 @@ class Fakes:
 
     def __init__(self, fail_update=None, healthy_images=None, ok_sequence=None):
         self.updates=[]
+        # 갱신마다 받은 비밀 참조 (DB 가 없는 배포는 secrets 인자를 아예 받지 않아 빈 값)
+        self.update_secrets=[]
         self.waits=[]
         self.sleeps=[]
         self.checked=[]
@@ -68,8 +70,10 @@ class Fakes:
         self.healthy_images=healthy_images
         self.ok_sequence=list(ok_sequence) if ok_sequence is not None else None
 
-    def updater(self, session, service_arn, image_uri, port, health_check_path="/", environment=None):
+    def updater(self, session, service_arn, image_uri, port, health_check_path="/", environment=None, **extra):
         self.updates.append((session, service_arn, image_uri, port, health_check_path, environment))
+        self.update_secrets.append(extra.get("secrets"))
+        assert set(extra) <= {"secrets"}
         if self.fail_update is not None:
             raise self.fail_update
 

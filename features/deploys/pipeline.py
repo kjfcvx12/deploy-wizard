@@ -381,11 +381,13 @@ class Deploy_Pipeline:
         # 이미 만든 DB 는 건너뛰고 접속 값만 다시 만든다 (이어하기·다시 배포·멈춘 뒤 다시 켜기)
         db_environment, db_secrets, db_network={}, {}, None
         async with AsyncSessionLocal() as db:
-            has_db=deploy.db_mode != 'none' and await Database_Service.services_database_exists(db, d_id)
+            db_state=await Database_Service.services_database_state(db, d_id)
+        has_db=db_state is not None and deploy.db_mode != 'none'
 
         if has_db:
             buffer.step='provisioning_db'
-            if resume_index <= 5:
+            # 만들어 둔 DB(available)를 다시 쓸 때만 조용히 - 만들 일이 있으면 배포부터 이어 해도 단계를 알린다 (DB 가 'deploying' 아래서 몰래 만들어지지 않게)
+            if resume_index <= 5 or (deploy.db_mode == 'create' and db_state != 'available'):
                 await Deploy_Pipeline.pipeline_step(buffer, 'provisioning_db', "DB를 준비합니다")
 
             try:
@@ -403,10 +405,12 @@ class Deploy_Pipeline:
             missing=await Env_Service.services_env_pending_names(db, d_id)
             environment=await Env_Service.services_env_runtime_dict(db, d_id)
 
-        # DB 가 채우는 변수는 값이 비어 있어도 묻지 않고, 사용자가 같은 이름에 넣은 값은 DB 값이 이긴다 (같은 이름을 environment 와 secrets 에 같이 보내면 안 된다)
+        # DB 가 채우는 변수는 값이 비어 있어도 묻지 않고, 사용자가 같은 이름에 넣은 값은 DB 값이 이긴다 (합치는 규칙은 자동 복구와 같다)
         db_names=set(db_environment) | set(db_secrets)
         missing=[name for name in missing if name not in db_names]
-        environment={**{k: v for k, v in environment.items() if k not in db_names}, **db_environment} or None
+        environment, dropped=Database_Service.services_database_merge_environment(environment, db_environment, db_secrets)
+        for name in dropped:
+            buffer.buffer_add(f"{name}은 DB 값으로 채웁니다 (입력한 값은 쓰지 않아요)")
         secrets=db_secrets or None
 
         if missing and not service_arn:

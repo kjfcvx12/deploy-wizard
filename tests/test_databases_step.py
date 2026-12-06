@@ -6,7 +6,9 @@ from types import SimpleNamespace
 from databases_helpers import Fake_Aws, client_error, calls_of, collector
 
 from shared.database import Base, async_engine, AsyncSessionLocal
+from shared.settings import settings
 
+from features.accounts import models as account_models  # noqa: F401 - deploys 의 FK 가 가리키는 표를 create_all 이 알게 한다
 from features.deploys.models import Deploy
 from features.databases import models as database_models  # noqa: F401 - Base.metadata 가 deploy_databases 를 알게 한다
 from features.databases import services as db_module
@@ -262,9 +264,16 @@ async def test_allow_task_sg_warns_when_none_readable_and_does_not_fail(db, monk
     aws=Fake_Aws()
     monkeypatch.setattr(Express_Service, "services_express_task_security_groups", staticmethod(lambda s, arn: []))
     lines=[]
+    sleeps=[]
 
-    assert await Database_Service.services_database_allow_task_sg(db, aws, deploy, "arn:svc", lambda m, level="info": lines.append((level, m))) == 0
+    async def sleeper(seconds):
+        sleeps.append(seconds)
 
+    assert await Database_Service.services_database_allow_task_sg(
+        db, aws, deploy, "arn:svc", lambda m, level="info": lines.append((level, m)), sleeper) == 0
+
+    # 여섯 번 읽어 보고(사이에 다섯 번 쉼) 그래도 없으면 경고만 남긴다
+    assert len(sleeps) == db_module.DB_TASK_SG_TRIES - 1 and set(sleeps) == {settings.deploy_poll_seconds}
     assert aws.calls == []
     assert any(level == "warn" and "작업 보안그룹을 읽지 못해 DB 접속 허용을 못 했어요" in m for level, m in lines)
     assert (await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)).state == "available"
@@ -283,3 +292,59 @@ async def test_allow_task_sg_is_noop_for_other_modes_and_strategies(db, monkeypa
     monkeypatch.setattr(db_module, "DB_NETWORK_STRATEGY", "custom_sg")
     assert await Database_Service.services_database_allow_task_sg(db, aws, created, "arn:svc", lambda m: None) == 0
     assert aws.calls == []
+
+
+@pytest.mark.asyncio
+async def test_allow_task_sg_rereads_until_groups_appear(db, monkeypatch):
+    deploy=await make_deploy(db, db_mode="create")
+    await make_row(db, deploy.d_id, state="available", security_group_id="sg-db")
+    aws=Fake_Aws()
+    answers=[[], [], ["sg-t1"]]
+    monkeypatch.setattr(Express_Service, "services_express_task_security_groups", staticmethod(lambda s, arn: answers.pop(0)))
+    sleeps=[]
+
+    async def sleeper(seconds):
+        sleeps.append(seconds)
+
+    count=await Database_Service.services_database_allow_task_sg(db, aws, deploy, "arn:svc", lambda m, level="info": None, sleeper)
+
+    assert count == 1 and len(sleeps) == 2
+    assert [r["GroupId"] for r in calls_of(aws, "authorize_security_group_ingress")] == ["sg-db"]
+
+
+@pytest.mark.asyncio
+async def test_runtime_values_are_read_only_references_for_available_db(db):
+    deploy=await make_deploy(db, db_mode="create")
+    await make_row(db, deploy.d_id, PARTS_NEED, state="available", endpoint="h.example", port=5433, secret_arn="arn:s")
+
+    environment, secrets=await Database_Service.services_database_runtime_values(db, deploy)
+
+    assert environment == {"DB_HOST": "h.example", "DB_USER": "appuser", "DB_NAME": "appdb"}
+    assert secrets == {"DB_PASSWORD": "arn:s:password::"}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("db_mode,state", [("create", "creating"), ("create", "failed"), ("create", "snapshotted"), ("none", "available"), (None, "available")])
+async def test_runtime_values_empty_unless_available_and_created(db, db_mode, state):
+    deploy=await make_deploy(db, db_mode=db_mode)
+    await make_row(db, deploy.d_id, state=state, endpoint="h.example", secret_arn="arn:s")
+
+    assert await Database_Service.services_database_runtime_values(db, deploy) == ({}, {})
+
+
+@pytest.mark.asyncio
+async def test_runtime_values_empty_without_row(db):
+    deploy=await make_deploy(db, db_mode="create")
+
+    assert await Database_Service.services_database_runtime_values(db, deploy) == ({}, {})
+
+
+def test_merge_environment_drops_user_values_the_db_fills():
+    merged, dropped=Database_Service.services_database_merge_environment(
+        {"LOG_LEVEL": "info", "DATABASE_URL": "postgres://manual", "DB_HOST": "old"}, {"DB_HOST": "new"}, {"DATABASE_URL": "arn:s:url::"})
+
+    assert merged == {"LOG_LEVEL": "info", "DB_HOST": "new"}
+    assert sorted(dropped) == ["DATABASE_URL", "DB_HOST"]
+    assert Database_Service.services_database_merge_environment({}, {}, {}) == (None, [])
+    assert Database_Service.services_database_merge_environment({"A": "1"}, {}, {}) == ({"A": "1"}, [])
+

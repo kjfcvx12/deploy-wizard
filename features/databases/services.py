@@ -70,6 +70,8 @@ REQUIREMENT_NAME_END_RE=re.compile(r'[<>=!~;\[\s@(,]')
 QUOTED_NAME_RE=re.compile(r'["\']([A-Za-z0-9][A-Za-z0-9_.\-]*)')
 # DB 가 이미 이 상태면 새로 만들 수 없다 (멈춤·복원·삭제 흐름이 맡는다)
 DB_NOT_CREATABLE_STATES={'snapshotted', 'snapshotting', 'restoring', 'deleting', 'deleted'}
+# 서비스를 만든 직후엔 describe 의 activeConfigurations 가 비어 있을 수 있다 - 작업 보안그룹을 이만큼 다시 읽어 본다 (간격은 settings.deploy_poll_seconds)
+DB_TASK_SG_TRIES=6
 
 
 class Database_Error(Exception):
@@ -134,11 +136,13 @@ class Database_Service:
     def services_database_hints(app_path:Path) -> list[str]:
         hints=[]
 
+        # 이름 하나를 소문자로 모은다 (빈 이름·중복은 건너뜀)
         def add(name:str) -> None:
             name=name.strip().lower()
             if name and name not in hints:
                 hints.append(name)
 
+        # 파일을 최대 크기만큼만 읽는다 - 못 읽으면 None
         def read(path:Path) -> str|None:
             try:
                 with path.open("rb") as f:
@@ -146,6 +150,7 @@ class Database_Service:
             except OSError:
                 return None
 
+        # 의존성 한 줄에서 패키지 이름만 떼어 모은다
         def add_requirement(line:str) -> None:
             add(REQUIREMENT_NAME_END_RE.split(line.strip(), 1)[0])
 
@@ -221,10 +226,35 @@ class Database_Service:
         return need
 
 
-    # 이 배포에 DB 기록이 있는가 - 파이프라인이 DB 단계를 보여 줄지 정한다
+    # 이 배포의 DB 기록 상태 - 기록이 없으면 None. 파이프라인이 DB 단계를 보여 줄지 정한다
     @staticmethod
-    async def services_database_exists(db:AsyncSession, d_id:int) -> bool:
-        return await Database_Crud.crud_database_get_by_d_id(db, d_id) is not None
+    async def services_database_state(db:AsyncSession, d_id:int) -> str | None:
+        row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
+        return row.state if row else None
+
+
+    # 지금 떠 있는 DB 의 컨테이너 주입값 (environment, secrets) - 읽기만 한다. 기록이 없거나 db_mode 가 create 가 아니거나 available 이 아니면 ({}, {})
+    # 서비스 갱신은 primaryContainer 를 통째로 바꾸므로 갱신하는 곳(파이프라인·자동 복구)이 이 값을 다시 보내야 한다. AWS 호출·쓰기 없음, 비밀 값 없음(참조만)
+    @staticmethod
+    async def services_database_runtime_values(db:AsyncSession, deploy) -> tuple[dict[str, str], dict[str, str]]:
+        if deploy.db_mode != 'create':
+            return {}, {}
+        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        if row is None or row.state != 'available' or not row.endpoint or not row.secret_arn or not row.need_json:
+            return {}, {}
+        need=Database_Need.model_validate_json(row.need_json)
+        return Database_Service.services_database_inject(need, row.secret_arn, row.endpoint, row.port or DB_PORT)
+
+
+    # 사용자 환경변수와 DB 주입값 합치기 - DB 가 채우는 이름은 사용자가 넣은 값을 버리고 DB 값이 이긴다 (같은 이름을 environment 와 secrets 에 같이 보내면 안 된다)
+    # (합친 environment 또는 None, 사용자 값을 버린 이름 목록)을 돌려준다
+    @staticmethod
+    def services_database_merge_environment(user_env:dict[str, str], db_environment:dict[str, str],
+                                            db_secrets:dict[str, str]) -> tuple[dict[str, str] | None, list[str]]:
+        db_names=set(db_environment) | set(db_secrets)
+        dropped=[name for name in user_env if name in db_names]
+        merged={**{k: v for k, v in user_env.items() if k not in db_names}, **db_environment}
+        return merged or None, dropped
 
 
     # provisioning_db 단계 본체 - (environment, secrets, network) 를 돌려준다. DB 가 필요 없으면 빈 값
@@ -293,14 +323,21 @@ class Database_Service:
     # 작업 보안그룹을 읽지 못하면 경고만 남기고 실패로 만들지 않는다 (이미 허용돼 있을 수 있다)
     @staticmethod
     async def services_database_allow_task_sg(db:AsyncSession, session:boto3.Session, deploy, service_arn:str,
-                                              buffer_add:Callable[..., None]) -> int:
+                                              buffer_add:Callable[..., None], sleeper=None) -> int:
         if DB_NETWORK_STRATEGY != 'read_service_sg' or deploy.db_mode != 'create':
             return 0
         row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
         if row is None or row.state != 'available' or not row.security_group_id:
             return 0
 
-        groups=await asyncio.to_thread(Express_Service.services_express_task_security_groups, session, service_arn)
+        # 서비스를 만든 직후엔 describe 가 비어 있을 수 있어 몇 번 다시 읽는다
+        sleep=sleeper or asyncio.sleep
+        groups=[]
+        for attempt in range(DB_TASK_SG_TRIES):
+            groups=await asyncio.to_thread(Express_Service.services_express_task_security_groups, session, service_arn)
+            if groups or attempt == DB_TASK_SG_TRIES - 1:
+                break
+            await sleep(settings.deploy_poll_seconds)
         if not groups:
             buffer_add("작업 보안그룹을 읽지 못해 DB 접속 허용을 못 했어요. 앱이 DB에 연결하지 못하면 AWS 콘솔에서 DB 보안그룹이 서비스 보안그룹의 5432 연결을 받게 해 주세요", 'warn')
             return 0

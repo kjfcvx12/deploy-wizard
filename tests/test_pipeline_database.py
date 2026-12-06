@@ -224,7 +224,10 @@ async def test_pipeline_db_values_replace_user_env_of_same_name_and_merge_the_re
 
     await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
 
-    # 같은 이름을 environment 와 secrets 에 같이 보내면 안 된다 - DB 비밀 참조가 이긴다
+    # 같은 이름을 environment 와 secrets 에 같이 보내면 안 된다 - DB 비밀 참조가 이긴다. 버린 값은 이름만 로그에 남긴다
+    logs=await get_logs(d_id)
+    assert any(l.level == "info" and l.message == "DATABASE_URL은 DB 값으로 채웁니다 (입력한 값은 쓰지 않아요)" for l in logs)
+    assert not any("postgres://manual" in l.message for l in logs)
     sent=calls["create"][0]
     assert sent["environment"] == {"LOG_LEVEL": "info", "DB_HOST": "h.example"}
     assert sent["secrets"] == {"DATABASE_URL": f"{SECRET_ARN}:url::"}
@@ -299,12 +302,15 @@ async def test_redeploy_resends_secrets_with_environment(client, monkeypatch):
     await set_built(d_id, status="queued", db_mode="create", service_arn="arn:svc")
     await make_row(d_id, state="available", endpoint="db.example.rds.amazonaws.com", port=5432, security_group_id="sg-db", secret_arn=SECRET_ARN)
     monkeypatch.setattr(pipeline_module.Express_Service, "services_express_task_security_groups", staticmethod(lambda s, arn: ["sg-t"]))
-    monkeypatch.setattr(Database_Service, "services_database_allow_from", staticmethod(lambda *a, **kw: None))
+    allowed=[]
+    monkeypatch.setattr(Database_Service, "services_database_allow_from", staticmethod(lambda session, db_sg, src, port=5432: allowed.append((db_sg, src))))
 
     await Deploy_Pipeline.pipeline_run(d_id, "deploying")
 
     assert calls["create"] == [] and len(calls["update"]) == 1
     assert calls["update"][0]["secrets"] == {"DATABASE_URL": f"{SECRET_ARN}:url::"}
+    # 갱신 경로에서도 작업 보안그룹 허용을 다시 건다 (이전 시도가 서비스만 만들고 멈췄을 수 있다)
+    assert allowed == [("sg-db", "sg-t")]
     assert (await get_status(client, d_id))["status"] == "running"
 
 
@@ -372,3 +378,27 @@ async def test_deploy_log_has_no_secret_values(client, monkeypatch):
         row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
     haystack=json.dumps({k: str(v) for k, v in {**deploy.__dict__, **row.__dict__}.items() if not k.startswith("_")}, ensure_ascii=False)
     assert password not in haystack
+
+
+# 만들 DB 가 있는데(available 아님) 배포부터 이어 해도 DB 단계를 알리고 만든다 - 'deploying' 아래서 몰래 만들지 않는다
+@pytest.mark.asyncio
+async def test_resume_at_deploying_announces_step_when_db_is_not_available(client, monkeypatch):
+    d_id=await make_deploy(client)
+    calls=stub_boundaries(monkeypatch)
+    await set_built(d_id, status="queued", db_mode="create")
+    await make_row(d_id, state="failed")
+
+    async def fake_step(db, session, deploy, buffer_add):
+        calls["order"].append("db_step")
+        return {}, {"DATABASE_URL": f"{SECRET_ARN}:url::"}, None
+
+    monkeypatch.setattr(Database_Service, "services_database_step", staticmethod(fake_step))
+    monkeypatch.setattr(Database_Service, "services_database_allow_task_sg", staticmethod(lambda *a, **kw: _async_result(0)))
+
+    await Deploy_Pipeline.pipeline_run(d_id, "deploying")
+
+    logs=await get_logs(d_id)
+    assert any(l.step == "provisioning_db" and l.level == "cmd" and l.message == "DB를 준비합니다" for l in logs)
+    assert calls["order"][:2] == ["db_step", "create"]
+    assert (await get_status(client, d_id))["status"] == "running"
+

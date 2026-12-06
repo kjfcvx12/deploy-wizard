@@ -168,3 +168,15 @@ async def test_explain_provisioning_db_rules_do_not_leak_to_other_steps(monkeypa
     result=await Explain_Service.services_explain_error("building", "DB 준비 중 AWS 오류 :InternalFailure")
 
     assert result.source == "none"
+
+
+# 메시지가 빈 예외(str(e) == "")도 DB 준비 단계에서는 규칙으로 해설한다
+@pytest.mark.asyncio
+async def test_explain_provisioning_db_empty_message_still_gets_rule(monkeypatch):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+
+    result=await Explain_Service.services_explain_error("provisioning_db", "")
+
+    assert result.source == "rule"
+    assert result.summary == "DB를 준비하지 못했습니다."
+
