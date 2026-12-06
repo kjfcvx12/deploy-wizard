@@ -123,6 +123,30 @@ EXPLAIN_RULES=[
 ]
 
 
+# DB 준비(provisioning_db) 단계 전용 규칙 - 이 단계의 오류 문구는 Database_Service 가 한국어로 만든다. 마지막 규칙은 어떤 문구든 받는다 (LLM 을 부르지 않는다)
+EXPLAIN_RULES_DB=[
+    (re.compile(r"DB를 만들 권한|AccessDenied|is not authorized to perform|UnauthorizedOperation", re.I),
+     "DB를 만들 권한이 없습니다.",
+     "연결된 AWS 계정에 마법사가 받은 권한에는 DB(RDS)·보안그룹·비밀(Secrets Manager)을 만드는 권한이 아직 없습니다. 마법사에 DB 기능이 생기기 전에 연결한 계정이면 권한이 예전 그대로입니다.",
+     ["계정 화면에서 해당 계정의 [스택 업데이트]를 눌러 권한을 새로 받습니다.", "스택 업데이트가 끝나면 배포 화면에서 [다시 배포]를 누릅니다 (DB 준비 단계부터 이어서 합니다)."]),
+
+    (re.compile(r"한도|QuotaExceeded|LimitExceeded", re.I),
+     "AWS 계정의 한도에 걸렸습니다.",
+     "이 계정에서 만들 수 있는 DB 개수·저장 공간·보안그룹 수가 가득 찼습니다.",
+     ["RDS 콘솔에서 쓰지 않는 DB를 지우거나 EC2 콘솔에서 쓰지 않는 보안그룹을 정리합니다.", "그래도 모자라면 AWS 에 한도 상향(Service Quotas)을 요청합니다.", "정리한 뒤 [다시 배포]를 누릅니다."]),
+
+    (re.compile(r"기본 VPC|서브넷|default VPC|no subnets?", re.I),
+     "DB를 놓을 네트워크가 없습니다.",
+     "DB는 기본 VPC 안에 서로 다른 가용 영역의 서브넷 2개 이상이 있어야 만들 수 있습니다. 이 계정·리전에는 기본 VPC가 없거나 서브넷이 모자랍니다.",
+     ["VPC 콘솔에서 '기본 VPC 생성'을 실행합니다 (이미 있으면 서브넷이 두 가용 영역에 있는지 확인합니다).", "다른 리전을 쓰고 있다면 .env의 AWS_REGION 을 확인합니다.", "고친 뒤 [다시 배포]를 누릅니다."]),
+
+    (re.compile(r"."),
+     "DB를 준비하지 못했습니다.",
+     "DB를 만들거나 기다리는 중에 오류가 났습니다. 만든 자원은 지우지 않았습니다. 위 오류 문구에 AWS가 알려 준 내용이 있습니다.",
+     ["오류 문구를 확인합니다.", "AWS 콘솔의 RDS 이벤트에서 DB 상태를 확인합니다.", "원인을 고친 뒤 [다시 배포]를 누르면 만들던 DB를 이어서 씁니다."]),
+]
+
+
 # 앱 자체의 원인을 가리키는 규칙이 시작하는 자리 - 필요한 환경변수 규칙부터 (그 앞은 AWS·Docker·Git·패키지 설치 오류)
 APP_RULES_START=next(i for i, rule in enumerate(EXPLAIN_RULES) if rule[1] == "필요한 환경변수가 설정되지 않았습니다.")
 
@@ -133,6 +157,12 @@ class Explain_Service:
     @staticmethod
     async def services_explain_error(step:str, error_msg:str, log_tail:str="") -> Explain_Result:
         text=mask_text(f"{error_msg}\n{log_tail}")
+
+        # DB 준비 단계는 전용 규칙 - 오류 문구는 우리가 만든 것이라 로그 꼬리 없이 문구만 본다
+        if step == "provisioning_db":
+            by_db_rule=Explain_Service.services_explain_by_rule(mask_text(error_msg), EXPLAIN_RULES_DB)
+            if by_db_rule:
+                return by_db_rule
 
         # 배포 단계의 로그 꼬리는 앱이 직접 쓴 글이다 - 앱이 낸 AccessDenied 등이 AWS 권한·자격 규칙에 걸리지 않게,
         # 앱 원인 규칙(환경변수부터)보다 앞선 규칙은 오류 문구만 보고 나머지는 로그 꼬리까지 본다

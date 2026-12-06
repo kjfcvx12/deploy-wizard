@@ -22,10 +22,12 @@ from features.explains.services import Explain_Service
 from features.accounts.services import Aws_Account_Service, Github_Service
 from features.envvars.services import Env_Service
 from features.envvars.scheme import Env_Found
+from features.databases.services import Database_Service, Database_Pending
+from features.databases.scheme import Database_Unsupported
 from features.notifications.services import Notification_Service
 
 # 배포 파이프라인 (M3)
-# 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> 배포
+# 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> (DB 준비 ->) 배포
 # 자동으로 하는 것은 되돌리기 하나. 실패하면 멈추고, 원인을 설명하고, 묻는다 (기획서 03장)
 
 PROGRESS_STATUSES=['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting']
@@ -226,8 +228,8 @@ class Deploy_Pipeline:
 
         resume=start_step or await Deploy_Pipeline.pipeline_resume_from(d_id, deploy)
 
-        # 작업 종료로 이미지를 지웠으면 배포 단계만 돌릴 수 없다 - 평소 이어하기 규칙으로
-        if resume == 'deploying' and not deploy.image_uri:
+        # 작업 종료로 이미지를 지웠으면 DB 준비·배포 단계만 돌릴 수 없다 - 평소 이어하기 규칙으로
+        if resume in ('provisioning_db', 'deploying') and not deploy.image_uri:
             resume=await Deploy_Pipeline.pipeline_resume_from(d_id, deploy)
 
         resume_index=STEP_ORDER.index(resume)
@@ -239,7 +241,7 @@ class Deploy_Pipeline:
 
         # 올려 둔 이미지가 ECR 에서 사라졌으면(수명 주기 규칙·손으로 삭제) 배포 단계만 돌려도 작업이 이미지를 받지 못해 멈춘다 - 처음부터 다시 만든다
         session=None
-        if resume == 'deploying' and deploy.image_uri and deploy.repository_name:
+        if resume in ('provisioning_db', 'deploying') and deploy.image_uri and deploy.repository_name:
             try:
                 session=await Deploy_Pipeline.pipeline_get_aws_session(deploy)
                 present=await asyncio.to_thread(Build_Service.services_build_registry_has_image, session,
@@ -290,6 +292,15 @@ class Deploy_Pipeline:
             found=await Env_Service.services_env_analyze(app_path)
             await Deploy_Pipeline.pipeline_save_envs(d_id, found)
             buffer.buffer_add(f"환경변수 {len(found)}개를 찾았습니다 (필수 {sum(1 for f in found if f.required)}개)")
+
+            # 데이터베이스가 필요한 앱인지 - 의존성 힌트와 환경변수 이름으로 감지만 한다 (만들지는 다음 단계에서 사용자가 고른 뒤)
+            hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
+            async with AsyncSessionLocal() as db:
+                need=await Database_Service.services_database_prepare(db, d_id, found, hints, u_id=deploy.u_id)
+            if isinstance(need, Database_Unsupported):
+                buffer.buffer_add(need.reason, 'warn')
+            elif need is not None:
+                buffer.buffer_add(f"PostgreSQL을 쓰는 앱으로 보여요 (변수 :{', '.join(need.env_names)})")
         else:
             detect=Repo_App(language=deploy.language, support_level=deploy.support_level,
                             app_dir=deploy.app_dir or ".", manifest="")
@@ -366,10 +377,37 @@ class Deploy_Pipeline:
             image_uri, repository_name=deploy.image_uri, deploy.repository_name
             buffer.buffer_add(f"이미 올린 이미지를 그대로 씁니다 :{image_uri}")
 
-        # 6. Express Mode 배포 - 이미 서비스가 있으면 새 이미지로 갈아끼운다
+        # 6. DB 준비 - DB 가 필요한 앱이고 사용자가 '만들지 않기'를 고르지 않았을 때만. 아직 안 골랐으면 묻고 멈춘다
+        # 이미 만든 DB 는 건너뛰고 접속 값만 다시 만든다 (이어하기·다시 배포·멈춘 뒤 다시 켜기)
+        db_environment, db_secrets, db_network={}, {}, None
+        async with AsyncSessionLocal() as db:
+            has_db=deploy.db_mode != 'none' and await Database_Service.services_database_exists(db, d_id)
+
+        if has_db:
+            buffer.step='provisioning_db'
+            if resume_index <= 5:
+                await Deploy_Pipeline.pipeline_step(buffer, 'provisioning_db', "DB를 준비합니다")
+
+            try:
+                async with AsyncSessionLocal() as db:
+                    db_environment, db_secrets, db_network=await Database_Service.services_database_step(db, session, deploy, buffer.buffer_add)
+            except Database_Pending:
+                # 첫 배포의 환경변수 입력 대기처럼 실패가 아니라 대기다. 이미지는 그대로 둔다
+                await Deploy_Pipeline.pipeline_update(d_id, status='needs_input')
+                buffer.buffer_add("DB를 만들까요? 이 앱은 PostgreSQL을 쓰는 것으로 보여요. [만들기]를 고르면 데이터베이스(RDS)를 새로 만들어 연결하고 (시간당 요금이 들어요), "
+                                  "[만들지 않기]를 고르면 DB 없이 배포해요", 'warn')
+                return
+
+        # 7. Express Mode 배포 - 이미 서비스가 있으면 새 이미지로 갈아끼운다
         async with AsyncSessionLocal() as db:
             missing=await Env_Service.services_env_pending_names(db, d_id)
-            environment=await Env_Service.services_env_runtime_dict(db, d_id) or None
+            environment=await Env_Service.services_env_runtime_dict(db, d_id)
+
+        # DB 가 채우는 변수는 값이 비어 있어도 묻지 않고, 사용자가 같은 이름에 넣은 값은 DB 값이 이긴다 (같은 이름을 environment 와 secrets 에 같이 보내면 안 된다)
+        db_names=set(db_environment) | set(db_secrets)
+        missing=[name for name in missing if name not in db_names]
+        environment={**{k: v for k, v in environment.items() if k not in db_names}, **db_environment} or None
+        secrets=db_secrets or None
 
         if missing and not service_arn:
             # 첫 배포는 값이 빌 때 멈추고 묻는다. 실패가 아니라 대기라 이미지는 그대로 둔다
@@ -387,7 +425,9 @@ class Deploy_Pipeline:
                 # 보내기 직전 시각 - 대기가 이 뒤에 생긴 배포만 보게 한다 (직전 배포의 성공으로 바로 끝나지 않게)
                 since=datetime.now(timezone.utc)
                 await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
-                                        result.port, result.health_check_path, environment=environment)
+                                        result.port, result.health_check_path, environment=environment, secrets=secrets)
+                async with AsyncSessionLocal() as db:
+                    await Database_Service.services_database_allow_task_sg(db, session, deploy, service_arn, buffer.buffer_add)
             else:
                 await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "ECS Express Mode 서비스를 만듭니다")
                 service_name=f"dw-{slug}-{d_id}"
@@ -396,11 +436,14 @@ class Deploy_Pipeline:
                 created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
                                                 result.port, result.health_check_path, environment=environment,
                                                 role_arns=role_arns, on_progress=buffer.buffer_add,
-                                                cpu=cpu, memory=memory, scaling=scaling)
+                                                cpu=cpu, memory=memory, scaling=scaling, secrets=secrets, network=db_network)
                 service_arn=created.service_arn
                 # arn은 받자마자 저장한다. 이후에 실패해도 정리할 수 있어야 한다
                 await Deploy_Pipeline.pipeline_update(d_id, service_name=created.service_name or service_name,
                                                       service_arn=service_arn)
+                # 서비스가 생기면 바로 작업 보안그룹에서 오는 DB 연결을 허용한다 - 대기 중 롤아웃에서도 앱이 DB 에 닿아야 헬스체크를 통과한다
+                async with AsyncSessionLocal() as db:
+                    await Database_Service.services_database_allow_task_sg(db, session, deploy, service_arn, buffer.buffer_add)
 
             status=await asyncio.to_thread(Express_Service.services_express_wait, session, service_arn, buffer.buffer_add,
                                           since=since)
