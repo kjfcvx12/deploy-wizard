@@ -70,3 +70,17 @@ class Database_Names(BaseModel):
     subnet_group: str
     secret_name: str
     stop_snapshot_prefix: str
+
+
+# 만든 DB 자원 이름표 - 파이프라인이 기록하고 정리할 때 다시 쓴다
+class Database_Handles(BaseModel):
+    security_group_id: str
+    subnet_group_name: str
+    secret_arn: str
+    identifier: str
+
+
+# 다 만들어진 DB 의 접속 주소
+class Database_Endpoint(BaseModel):
+    host: str
+    port: int
