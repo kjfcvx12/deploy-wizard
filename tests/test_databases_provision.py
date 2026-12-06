@@ -147,6 +147,7 @@ def test_provision_creates_tagged_private_encrypted_instance():
     assert instance["PubliclyAccessible"] is False
     assert instance["StorageEncrypted"] is True
     assert instance["Engine"] == "postgres"
+    assert instance["DBName"] == db_module.DB_NAME
     assert instance["DBInstanceClass"] == db_module.DB_INSTANCE_CLASS
     assert instance["AllocatedStorage"] == db_module.DB_STORAGE_GB
     assert instance["MasterUsername"] == "appuser"
@@ -349,7 +350,7 @@ def test_wait_available_times_out_in_korean(fake_time):
     assert fake_time.now >= 60
 
 
-@pytest.mark.parametrize("status", ["failed", "incompatible-network", "incompatible-parameters", "deleting"])
+@pytest.mark.parametrize("status", ["failed", "incompatible-network", "incompatible-parameters", "deleting", "stopped", "stopping"])
 def test_wait_available_bad_status_raises(fake_time, status):
     aws=Fake_Aws()
     aws.statuses=[{"DBInstanceStatus": status}]
@@ -380,3 +381,62 @@ def test_publish_url_skips_parts_style():
     Database_Service.services_database_publish_url(aws, "arn:secret", need, Database_Endpoint(host="h", port=5432), "appdb")
 
     assert aws.calls == []
+
+
+# 깨진 비밀 - 빈 값, JSON 아님, password 없음. 값 글자가 오류 문구에 나오면 안 된다
+BROKEN_SECRETS=["", "not json at all LEAK-VALUE", json.dumps({"username": "appuser", "note": "LEAK-VALUE"}), json.dumps(["LEAK-VALUE"])]
+
+
+@pytest.mark.parametrize("broken", BROKEN_SECRETS)
+def test_provision_reused_secret_broken_raises_database_error(broken):
+    aws=Fake_Aws(fail={"create_secret": client_error("ResourceExistsException")})
+    aws.secret_value=broken
+
+    with pytest.raises(Database_Error) as caught:
+        Database_Service.services_database_provision(aws, NAMES, lambda m: None)
+
+    assert NAMES.secret_name in str(caught.value)
+    assert "LEAK-VALUE" not in str(caught.value)
+    assert calls_of(aws, "create_db_instance") == []
+
+
+@pytest.mark.parametrize("broken", BROKEN_SECRETS)
+def test_publish_url_broken_secret_raises_database_error(broken):
+    aws=Fake_Aws()
+    aws.secret_value=broken
+    need=Database_Need(engine="postgres", env_style="url", env_names=["DATABASE_URL"])
+
+    with pytest.raises(Database_Error) as caught:
+        Database_Service.services_database_publish_url(aws, "arn:secret", need, Database_Endpoint(host="h", port=5432), "appdb")
+
+    assert "arn:secret" in str(caught.value)
+    assert "LEAK-VALUE" not in str(caught.value)
+    assert calls_of(aws, "put_secret_value") == []
+
+
+@pytest.mark.parametrize("code", ["Throttling", "ThrottlingException", "RequestLimitExceeded"])
+def test_wait_available_tolerates_throttling(fake_time, code):
+    aws=Fake_Aws()
+    aws.statuses=[client_error(code), {"DBInstanceStatus": "available", "Endpoint": {"Address": "h", "Port": 5432}}]
+
+    endpoint=Database_Service.services_database_wait_available(aws, NAMES.identifier, lambda m: None)
+
+    assert endpoint.host == "h"
+    assert len(fake_time.sleeps) == 1
+
+
+def test_wait_available_botocore_error_becomes_database_error(fake_time):
+    from botocore.exceptions import EndpointConnectionError
+    aws=Fake_Aws()
+    aws.statuses=[EndpointConnectionError(endpoint_url="https://rds.example")]
+
+    with pytest.raises(Database_Error, match="DB 준비 중 AWS 오류"):
+        Database_Service.services_database_wait_available(aws, NAMES.identifier, lambda m: None)
+
+
+def test_allow_from_botocore_error_becomes_database_error():
+    from botocore.exceptions import EndpointConnectionError
+    aws=Fake_Aws(fail={"authorize_security_group_ingress": EndpointConnectionError(endpoint_url="https://ec2.example")})
+
+    with pytest.raises(Database_Error, match="DB 준비 중 AWS 오류"):
+        Database_Service.services_database_allow_from(aws, "sg-db", "sg-svc")

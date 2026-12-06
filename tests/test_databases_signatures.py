@@ -5,7 +5,7 @@ from botocore import xform_name
 
 # 계획(M7 RDS) 전체가 쓰는 호출별 인자 이름 - docs/aws-notes.md "M7 RDS·보안그룹·Secrets Manager 호출" 표와 같다
 INPUT_MEMBERS={
-    ("rds", "create_db_instance"): ["DBInstanceIdentifier", "DBInstanceClass", "Engine", "MasterUsername", "MasterUserPassword", "AllocatedStorage", "VpcSecurityGroupIds", "DBSubnetGroupName", "PubliclyAccessible", "StorageEncrypted", "Tags"],
+    ("rds", "create_db_instance"): ["DBInstanceIdentifier", "DBInstanceClass", "Engine", "DBName", "MasterUsername", "MasterUserPassword", "AllocatedStorage", "VpcSecurityGroupIds", "DBSubnetGroupName", "PubliclyAccessible", "StorageEncrypted", "Tags"],
     ("rds", "create_db_snapshot"): ["DBSnapshotIdentifier", "DBInstanceIdentifier", "Tags"],
     ("rds", "restore_db_instance_from_db_snapshot"): ["DBInstanceIdentifier", "DBSnapshotIdentifier", "VpcSecurityGroupIds", "DBSubnetGroupName", "Tags"],
     ("rds", "delete_db_instance"): ["DBInstanceIdentifier", "SkipFinalSnapshot", "FinalDBSnapshotIdentifier", "DeleteAutomatedBackups"],

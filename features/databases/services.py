@@ -21,7 +21,8 @@ DB_PORT=5432
 # 앱 작업이 DB 에 닿는 방법 - read_service_sg: Express 가 만든 서비스 보안그룹을 읽어 DB 보안그룹에 허용 / custom_sg: 우리 보안그룹을 작업에 직접 붙인다 (실제 확인 결과로 고른다)
 DB_NETWORK_STRATEGY:Literal['read_service_sg', 'custom_sg']='read_service_sg'
 # DB 가 이 상태가 되면 기다려도 소용없다
-DB_BAD_STATUSES={'failed', 'deleting', 'deleted', 'inaccessible-encryption-credentials', 'storage-full'}
+DB_BAD_STATUSES={'failed', 'deleting', 'deleted', 'inaccessible-encryption-credentials', 'storage-full', 'stopped', 'stopping'}
+THROTTLE_CODES={'Throttling', 'ThrottlingException', 'RequestLimitExceeded'}
 DENIED_CODES={'AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 'UnauthorizedAccess'}
 QUOTA_CODES={'InstanceQuotaExceeded', 'StorageQuotaExceeded', 'SecurityGroupLimitExceeded', 'SubnetGroupQuotaExceeded'}
 # 데이터베이스 변수로 보는 이름 - 종류가 database 가 아니어도 이 꼴이면 후보 (DB_PASSWORD 는 secret 으로 분류되기도 한다)
@@ -133,6 +134,19 @@ class Database_Service:
         return Database_Error(f"DB 준비 중 AWS 오류 :{mask_text(text)[:200]}")
 
 
+    # 저장된 DB 비밀을 읽어 사용자 이름·비밀번호가 든 dict 로 - 깨졌으면 비밀 이름만 알려 준다 (값은 절대 글에 넣지 않는다)
+    @staticmethod
+    def services_database_read_secret(secretsmanager, secret_id:str, secret_label:str) -> dict:
+        damaged=Database_Error(f"저장된 DB 비밀이 깨져 있어요. AWS 콘솔의 Secrets Manager 에서 '{secret_label}' 비밀을 확인해 주세요")
+        try:
+            value=json.loads(secretsmanager.get_secret_value(SecretId=secret_id)["SecretString"])
+        except (ValueError, KeyError, TypeError):
+            raise damaged from None
+        if not isinstance(value, dict) or not value.get("password") or not value.get("username"):
+            raise damaged
+        return value
+
+
     # 기본 VPC 와 서로 다른 가용 영역의 서브넷 하나씩 - 서브넷 그룹은 두 영역 이상이 필요하다
     @staticmethod
     def services_database_default_network(session:boto3.Session) -> tuple[str, list[str]]:
@@ -193,13 +207,13 @@ class Database_Service:
                 if e.response["Error"]["Code"] != "ResourceExistsException":
                     raise
                 secret_arn=secretsmanager.describe_secret(SecretId=names.secret_name)["ARN"]
-                password=json.loads(secretsmanager.get_secret_value(SecretId=secret_arn)["SecretString"])["password"]
+                password=Database_Service.services_database_read_secret(secretsmanager, secret_arn, names.secret_name)["password"]
                 on_progress("이전에 만든 비밀을 다시 씁니다")
 
             on_progress("PostgreSQL DB 를 만듭니다 (작은 단일 인스턴스, 외부 공개 없음, 저장 암호화)")
             try:
                 rds.create_db_instance(
-                    DBInstanceIdentifier=names.identifier, DBInstanceClass=DB_INSTANCE_CLASS, Engine="postgres",
+                    DBInstanceIdentifier=names.identifier, DBInstanceClass=DB_INSTANCE_CLASS, Engine="postgres", DBName=DB_NAME,
                     MasterUsername=DB_USERNAME, MasterUserPassword=password, AllocatedStorage=DB_STORAGE_GB,
                     VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group,
                     PubliclyAccessible=False, StorageEncrypted=True, Tags=tags)
@@ -229,9 +243,11 @@ class Database_Service:
             try:
                 instances=rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"]
             except ClientError as e:
-                if e.response["Error"]["Code"] != "DBInstanceNotFound":
+                if e.response["Error"]["Code"] not in THROTTLE_CODES | {"DBInstanceNotFound"}:
                     raise Database_Service.services_database_aws_error(e) from None
                 instances=[]
+            except BotoCoreError as e:
+                raise Database_Service.services_database_aws_error(e) from None
 
             if instances:
                 status=instances[0]["DBInstanceStatus"]
@@ -261,6 +277,8 @@ class Database_Service:
         except ClientError as e:
             if e.response["Error"]["Code"] != "InvalidPermission.Duplicate":
                 raise Database_Service.services_database_aws_error(e) from None
+        except BotoCoreError as e:
+            raise Database_Service.services_database_aws_error(e) from None
 
 
     # custom_sg 전략 - Express 의 networkConfiguration 값. 서브넷은 보내지 않고 Express 기본값에 맡긴다 (securityGroups 만 보내도 되는지는 실제 확인 전)
@@ -278,7 +296,7 @@ class Database_Service:
         secretsmanager=session.client("secretsmanager")
         current={}
         try:
-            current=json.loads(secretsmanager.get_secret_value(SecretId=secret_arn)["SecretString"])
+            current=Database_Service.services_database_read_secret(secretsmanager, secret_arn, secret_arn)
             current["url"]=f"postgresql://{current['username']}:{current['password']}@{endpoint.host}:{endpoint.port}/{db_name}"
             secretsmanager.put_secret_value(SecretId=secret_arn, SecretString=json.dumps(current))
         except (ClientError, BotoCoreError) as e:
