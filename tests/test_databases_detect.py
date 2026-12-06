@@ -158,5 +158,5 @@ def test_names_are_stable():
     names=Database_Service.services_database_names(7)
 
     assert names == Database_Names(identifier="dw-db-7", sg_name="dw-db-sg-7", subnet_group="dw-db-sng-7",
-                                   secret_name="deploy-wizard/db-7", stop_snapshot_prefix="dw-stop-7-")
+                                   secret_name="deploy-wizard/db-7", stop_snapshot_prefix="dw-stop-7-", final_snapshot_prefix="dw-final-7-")
     assert Database_Service.services_database_names(7) == names

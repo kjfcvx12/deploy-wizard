@@ -7,10 +7,10 @@ from botocore import xform_name
 INPUT_MEMBERS={
     ("rds", "create_db_instance"): ["DBInstanceIdentifier", "DBInstanceClass", "Engine", "DBName", "MasterUsername", "MasterUserPassword", "AllocatedStorage", "VpcSecurityGroupIds", "DBSubnetGroupName", "PubliclyAccessible", "StorageEncrypted", "Tags"],
     ("rds", "create_db_snapshot"): ["DBSnapshotIdentifier", "DBInstanceIdentifier", "Tags"],
-    ("rds", "restore_db_instance_from_db_snapshot"): ["DBInstanceIdentifier", "DBSnapshotIdentifier", "VpcSecurityGroupIds", "DBSubnetGroupName", "Tags"],
+    ("rds", "restore_db_instance_from_db_snapshot"): ["DBInstanceIdentifier", "DBSnapshotIdentifier", "DBInstanceClass", "VpcSecurityGroupIds", "DBSubnetGroupName", "PubliclyAccessible", "Tags"],
     ("rds", "delete_db_instance"): ["DBInstanceIdentifier", "SkipFinalSnapshot", "FinalDBSnapshotIdentifier", "DeleteAutomatedBackups"],
     ("rds", "describe_db_instances"): ["DBInstanceIdentifier"],
-    ("rds", "describe_db_snapshots"): ["DBInstanceIdentifier", "DBSnapshotIdentifier"],
+    ("rds", "describe_db_snapshots"): ["DBInstanceIdentifier", "DBSnapshotIdentifier", "SnapshotType", "Marker"],
     ("rds", "delete_db_snapshot"): ["DBSnapshotIdentifier"],
     ("rds", "create_db_subnet_group"): ["DBSubnetGroupName", "DBSubnetGroupDescription", "SubnetIds", "Tags"],
     ("rds", "delete_db_subnet_group"): ["DBSubnetGroupName"],
@@ -35,6 +35,7 @@ INPUT_MEMBERS={
 OUTPUT_MEMBERS={
     ("rds", "describe_db_instances"): ["DBInstances.DBInstanceStatus", "DBInstances.Endpoint.Address", "DBInstances.Endpoint.Port", "DBInstances.DBInstanceArn"],
     ("rds", "create_db_instance"): ["DBInstance.DBInstanceArn"],
+    ("rds", "describe_db_snapshots"): ["DBSnapshots.DBSnapshotIdentifier", "DBSnapshots.Status", "Marker"],
     ("ec2", "create_security_group"): ["GroupId"],
     ("ec2", "describe_security_groups"): ["SecurityGroups.GroupId", "SecurityGroups.GroupName"],
     ("ec2", "describe_subnets"): ["Subnets.SubnetId", "Subnets.VpcId", "Subnets.AvailabilityZone"],

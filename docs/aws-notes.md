@@ -110,10 +110,10 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 |------|------|------------------------|
 | `rds.create_db_instance` | `DBInstanceIdentifier` `DBInstanceClass` `Engine` | `MasterUsername` `MasterUserPassword` `AllocatedStorage` `VpcSecurityGroupIds` `DBSubnetGroupName` `PubliclyAccessible` `StorageEncrypted` `Tags` |
 | `rds.create_db_snapshot` | `DBSnapshotIdentifier` `DBInstanceIdentifier` | `Tags` |
-| `rds.restore_db_instance_from_db_snapshot` | `DBInstanceIdentifier` | `DBSnapshotIdentifier` `VpcSecurityGroupIds` `DBSubnetGroupName` `Tags` (`DBInstanceClass`·`PubliclyAccessible` 등을 안 보냈을 때의 기본 동작은 **미검증**) |
+| `rds.restore_db_instance_from_db_snapshot` | `DBInstanceIdentifier` | `DBSnapshotIdentifier` `DBInstanceClass` `VpcSecurityGroupIds` `DBSubnetGroupName` `PubliclyAccessible` `Tags` (다른 인자를 안 보냈을 때의 기본 동작은 **미검증**) |
 | `rds.delete_db_instance` | `DBInstanceIdentifier` | `SkipFinalSnapshot` `FinalDBSnapshotIdentifier` `DeleteAutomatedBackups` (`SkipFinalSnapshot` 을 켜고 `FinalDBSnapshotIdentifier` 를 같이 주면 오류 - 서비스 모델 설명) |
 | `rds.describe_db_instances` | | `DBInstanceIdentifier` - 응답 `DBInstances[].DBInstanceStatus` `Endpoint.Address` `Endpoint.Port` `DBInstanceArn` |
-| `rds.describe_db_snapshots` | | `DBInstanceIdentifier` `DBSnapshotIdentifier` |
+| `rds.describe_db_snapshots` | | `DBInstanceIdentifier` `DBSnapshotIdentifier` `SnapshotType`(`manual`) `Marker` - 응답 `DBSnapshots[].DBSnapshotIdentifier` `Status`(`creating`·`available`·`failed`…) `Marker`(다음 쪽) |
 | `rds.delete_db_snapshot` | `DBSnapshotIdentifier` | |
 | `rds.create_db_subnet_group` | `DBSubnetGroupName` `DBSubnetGroupDescription` `SubnetIds` | `Tags` |
 | `rds.delete_db_subnet_group` | `DBSubnetGroupName` | |
@@ -136,6 +136,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 - 태그 모양이 서비스마다 다르다: RDS `Tags=[{Key,Value}]`, EC2 `TagSpecifications=[{ResourceType:'security-group', Tags:[{Key,Value}]}]`, Secrets Manager `Tags=[{Key,Value}]`, ECS Express `tags=[{key,value}]`(소문자). 전부 `managed-by: deploy-wizard` (hard rule 8).
 - `networkConfiguration` (서비스 모델 설명): "VPC 서브넷과 보안그룹을 정한다. 주지 않으면 ECS 가 기본 VPC 설정으로 보안그룹을 알아서 만든다." `describe_express_gateway_service` 응답의 `service.activeConfigurations[].networkConfiguration` 에도 `securityGroups[]`·`subnets[]` 가 있다 - 실제로 값이 채워져 오는지는 **미확인**.
 - `primaryContainer.secrets[].valueFrom` (서비스 모델 설명): "Secrets Manager 비밀의 **전체 ARN** 또는 SSM 파라미터 ARN". 우리가 쓰려는 `<secret_arn>:<json-key>::` (JSON 키 하나만 주입) 형식은 서비스 모델 설명에 **나오지 않는다** - 일반 ECS 작업 정의의 형식을 Express 도 받는지 **미확인**.
+- 오류 코드 (서비스 모델로 확인): `DBInstanceNotFound`·`DBSnapshotNotFound`·`DBSnapshotAlreadyExists`·`InvalidDBInstanceState`·`DBSubnetGroupNotFoundFault`·`InvalidDBSubnetGroupStateFault`. EC2 의 `DependencyViolation`·`InvalidGroup.NotFound`·`InvalidGroup.Duplicate` 는 서비스 모델에 없어 EC2 문서 기준 (실제 확인 전).
 - waiter (서비스 모델로 확인): `rds` `db_instance_available`, `db_instance_deleted`, `db_snapshot_available`. 보안그룹·Secrets Manager 에는 쓸 만한 waiter 가 없다 (`ec2` 의 `security_group_exists` 만 있다).
 
 ### 필요한 IAM 동작 (Task 9 가 쓴다)

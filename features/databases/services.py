@@ -3,13 +3,14 @@ import json
 import time
 import secrets
 import boto3
+from datetime import datetime, timezone
 from botocore.exceptions import ClientError, BotoCoreError
 from typing import Callable, Literal
 
 from shared.masking import mask_text
 from shared.settings import settings
 
-from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint
+from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint, Database_Record
 from features.envvars.scheme import Env_Found
 
 
@@ -18,12 +19,20 @@ DB_NAME='appdb'
 DB_INSTANCE_CLASS='db.t4g.micro'
 DB_STORAGE_GB=20
 DB_PORT=5432
+# 멈춤 스냅샷이 available 이 될 때까지 / DB 가 사라질 때까지 기다리는 한도(초)
+DB_SNAPSHOT_TIMEOUT_SECONDS=3600
+DB_DELETE_TIMEOUT_SECONDS=1800
+# 보안그룹·서브넷 그룹은 DB 가 사라진 직후엔 잠깐 못 지운다 - 이만큼 다시 시도한다
+DB_CLEANUP_RETRIES=5
+DB_CLEANUP_RETRY_SECONDS=15
 # 앱 작업이 DB 에 닿는 방법 - read_service_sg: Express 가 만든 서비스 보안그룹을 읽어 DB 보안그룹에 허용 / custom_sg: 우리 보안그룹을 작업에 직접 붙인다 (실제 확인 결과로 고른다)
 DB_NETWORK_STRATEGY:Literal['read_service_sg', 'custom_sg']='read_service_sg'
 # DB 가 이 상태가 되면 기다려도 소용없다
 DB_BAD_STATUSES={'failed', 'deleting', 'deleted', 'inaccessible-encryption-credentials', 'storage-full', 'stopped', 'stopping'}
 THROTTLE_CODES={'Throttling', 'ThrottlingException', 'RequestLimitExceeded'}
 DENIED_CODES={'AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 'UnauthorizedAccess'}
+CLEANUP_RETRY_CODES={'DependencyViolation', 'InvalidDBSubnetGroupStateFault', 'InvalidDBSubnetGroupState'}
+CLEANUP_GONE_CODES={'InvalidGroup.NotFound', 'DBSubnetGroupNotFoundFault', 'DBSubnetGroupNotFound'}
 QUOTA_CODES={'InstanceQuotaExceeded', 'StorageQuotaExceeded', 'SecurityGroupLimitExceeded', 'SubnetGroupQuotaExceeded'}
 # 데이터베이스 변수로 보는 이름 - 종류가 database 가 아니어도 이 꼴이면 후보 (DB_PASSWORD 는 secret 으로 분류되기도 한다)
 DB_NAME_RE=re.compile(r'^(?:(?:DB|DATABASE|POSTGRES|POSTGRESQL)_|PG(?=HOST$|PORT$|USER$|PASSWORD$|DATABASE$))')
@@ -103,7 +112,7 @@ class Database_Service:
     @staticmethod
     def services_database_names(d_id:int) -> Database_Names:
         return Database_Names(identifier=f"dw-db-{d_id}", sg_name=f"dw-db-sg-{d_id}", subnet_group=f"dw-db-sng-{d_id}",
-                              secret_name=f"deploy-wizard/db-{d_id}", stop_snapshot_prefix=f"dw-stop-{d_id}-")
+                              secret_name=f"deploy-wizard/db-{d_id}", stop_snapshot_prefix=f"dw-stop-{d_id}-", final_snapshot_prefix=f"dw-final-{d_id}-")
 
 
     # 컨테이너에 넣을 값 - 비밀번호·접속 주소는 비밀 참조(secrets)로만, 평문 environment 에는 접속 정보만 (기획서 보안 규칙)
@@ -164,6 +173,38 @@ class Database_Service:
         return vpc_id, [by_az[az] for az in sorted(by_az)]
 
 
+    # 서브넷 그룹 만들기 - 이미 있으면 다시 쓴다 (만들기·복원이 같이 쓴다)
+    @staticmethod
+    def services_database_ensure_subnet_group(rds, names:Database_Names, subnet_ids:list[str], tags:list[dict], on_progress:Callable[[str], None]) -> None:
+        on_progress("DB 네트워크(서브넷 그룹)를 준비합니다")
+        try:
+            rds.create_db_subnet_group(DBSubnetGroupName=names.subnet_group, DBSubnetGroupDescription="deploy-wizard database",
+                                       SubnetIds=subnet_ids, Tags=tags)
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "DBSubnetGroupAlreadyExists":
+                raise
+            on_progress("이전에 만든 서브넷 그룹을 다시 씁니다")
+
+
+    # DB 보안그룹 만들기(들어오는 규칙 없음) - 이미 있으면 찾아서 다시 쓴다. 보안그룹 id 를 돌려준다
+    @staticmethod
+    def services_database_ensure_security_group(ec2, names:Database_Names, vpc_id:str, tags:list[dict], on_progress:Callable[[str], None]) -> str:
+        on_progress("DB 보안그룹을 만듭니다 (들어오는 규칙 없이 시작)")
+        try:
+            return ec2.create_security_group(
+                GroupName=names.sg_name, Description="deploy-wizard database", VpcId=vpc_id,
+                TagSpecifications=[{"ResourceType": "security-group", "Tags": tags}])["GroupId"]
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "InvalidGroup.Duplicate":
+                raise
+        found=ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [names.sg_name]},
+                                                    {"Name": "vpc-id", "Values": [vpc_id]}])["SecurityGroups"]
+        if not found:
+            raise Database_Error("같은 이름의 보안그룹이 있다고 하는데 찾을 수 없어요. AWS 콘솔에서 확인해 주세요")
+        on_progress("이전에 만든 보안그룹을 다시 씁니다")
+        return found[0]["GroupId"]
+
+
     # DB 만들기 - 서브넷 그룹, 보안그룹(들어오는 규칙 없음), 비밀, DB 순서. 이미 있는 것은 다시 쓴다 (실패한 시도를 이어서 할 수 있게)
     @staticmethod
     def services_database_provision(session:boto3.Session, names:Database_Names, on_progress:Callable[[str], None]) -> Database_Handles:
@@ -175,29 +216,8 @@ class Database_Service:
             ec2=session.client("ec2")
             secretsmanager=session.client("secretsmanager")
 
-            on_progress("DB 네트워크(서브넷 그룹)를 준비합니다")
-            try:
-                rds.create_db_subnet_group(DBSubnetGroupName=names.subnet_group, DBSubnetGroupDescription="deploy-wizard database",
-                                           SubnetIds=subnet_ids, Tags=tags)
-            except ClientError as e:
-                if e.response["Error"]["Code"] != "DBSubnetGroupAlreadyExists":
-                    raise
-                on_progress("이전에 만든 서브넷 그룹을 다시 씁니다")
-
-            on_progress("DB 보안그룹을 만듭니다 (들어오는 규칙 없이 시작)")
-            try:
-                security_group_id=ec2.create_security_group(
-                    GroupName=names.sg_name, Description="deploy-wizard database", VpcId=vpc_id,
-                    TagSpecifications=[{"ResourceType": "security-group", "Tags": tags}])["GroupId"]
-            except ClientError as e:
-                if e.response["Error"]["Code"] != "InvalidGroup.Duplicate":
-                    raise
-                found=ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [names.sg_name]},
-                                                            {"Name": "vpc-id", "Values": [vpc_id]}])["SecurityGroups"]
-                if not found:
-                    raise Database_Error("같은 이름의 보안그룹이 있다고 하는데 찾을 수 없어요. AWS 콘솔에서 확인해 주세요")
-                security_group_id=found[0]["GroupId"]
-                on_progress("이전에 만든 보안그룹을 다시 씁니다")
+            Database_Service.services_database_ensure_subnet_group(rds, names, subnet_ids, tags, on_progress)
+            security_group_id=Database_Service.services_database_ensure_security_group(ec2, names, vpc_id, tags, on_progress)
 
             on_progress("DB 접속 정보를 비밀 저장소에 보관합니다")
             try:
@@ -303,3 +323,312 @@ class Database_Service:
             raise Database_Service.services_database_aws_error(e, hide=(str(current.get('password', '')),)) from None
         if on_progress:
             on_progress("DB 접속 주소를 비밀에 기록했습니다")
+
+
+    # 스냅샷 이름 뒤에 붙이는 UTC 시각 글자
+    @staticmethod
+    def services_database_stamp(now:datetime|None=None) -> str:
+        return (now or datetime.now(timezone.utc)).strftime("%Y%m%d%H%M%S")
+
+
+    # 이 식별자의 DB 가 아직 있는가 - 못 찾으면 없음, 한도(스로틀)는 오류로 올린다
+    @staticmethod
+    def services_database_instance_exists(rds, identifier:str) -> bool:
+        try:
+            return bool(rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"])
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "DBInstanceNotFound":
+                return False
+            raise Database_Service.services_database_aws_error(e) from None
+        except BotoCoreError as e:
+            raise Database_Service.services_database_aws_error(e) from None
+
+
+    # 수동 스냅샷 중 접두어로 시작하는 식별자 목록 (Marker 로 끝까지 읽는다)
+    @staticmethod
+    def services_database_list_snapshots(rds, prefixes:tuple[str, ...]) -> list[str]:
+        found=[]
+        marker=None
+        try:
+            while True:
+                kwargs={"SnapshotType": "manual"}
+                if marker:
+                    kwargs["Marker"]=marker
+                page=rds.describe_db_snapshots(**kwargs)
+                found+=[x["DBSnapshotIdentifier"] for x in page["DBSnapshots"] if x["DBSnapshotIdentifier"].startswith(prefixes)]
+                marker=page.get("Marker")
+                if not marker:
+                    return found
+        except (ClientError, BotoCoreError) as e:
+            raise Database_Service.services_database_aws_error(e) from None
+
+
+    # 스냅샷이 available 이 될 때까지 기다린다 - 실패·시간 초과면 Database_Error (이때 DB 는 아직 그대로다)
+    @staticmethod
+    def services_database_wait_snapshot(session:boto3.Session, snapshot_id:str, on_progress:Callable[[str], None],
+                                        timeout_seconds:int=DB_SNAPSHOT_TIMEOUT_SECONDS) -> None:
+        rds=session.client("rds")
+        deadline=time.monotonic() + timeout_seconds
+        last_status=None
+
+        while True:
+            try:
+                snaps=rds.describe_db_snapshots(DBSnapshotIdentifier=snapshot_id)["DBSnapshots"]
+            except ClientError as e:
+                if e.response["Error"]["Code"] not in THROTTLE_CODES | {"DBSnapshotNotFound"}:
+                    raise Database_Service.services_database_aws_error(e) from None
+                snaps=[]
+            except BotoCoreError as e:
+                raise Database_Service.services_database_aws_error(e) from None
+
+            if snaps:
+                status=snaps[0]["Status"]
+                if status != last_status:
+                    on_progress(f"스냅샷 상태: {status}")
+                    last_status=status
+                if status == "available":
+                    return
+                if status in {"failed", "deleting"} or status.startswith("incompatible"):
+                    raise Database_Error(f"스냅샷 만들기가 실패했어요({status}). DB는 그대로 두었어요. AWS 콘솔의 RDS 이벤트를 확인해 주세요")
+
+            if time.monotonic() >= deadline:
+                raise Database_Error(f"스냅샷 만들기가 {timeout_seconds // 60}분을 넘었어요. DB는 그대로 두었어요. AWS 콘솔의 RDS 에서 상태를 확인해 주세요")
+            time.sleep(settings.deploy_poll_seconds)
+
+
+    # DB 가 완전히 사라질 때까지 기다린다 (DBInstanceNotFound 가 나오면 끝)
+    @staticmethod
+    def services_database_wait_gone(session:boto3.Session, identifier:str, on_progress:Callable[[str], None],
+                                    timeout_seconds:int=DB_DELETE_TIMEOUT_SECONDS) -> None:
+        rds=session.client("rds")
+        deadline=time.monotonic() + timeout_seconds
+        last_status=None
+
+        while True:
+            try:
+                instances=rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"]
+            except ClientError as e:
+                code=e.response["Error"]["Code"]
+                if code == "DBInstanceNotFound":
+                    return
+                if code not in THROTTLE_CODES:
+                    raise Database_Service.services_database_aws_error(e) from None
+                instances=[]
+            except BotoCoreError as e:
+                raise Database_Service.services_database_aws_error(e) from None
+
+            if instances and instances[0]["DBInstanceStatus"] != last_status:
+                last_status=instances[0]["DBInstanceStatus"]
+                on_progress(f"DB 상태: {last_status}")
+            if time.monotonic() >= deadline:
+                raise Database_Error(f"DB 삭제가 {timeout_seconds // 60}분을 넘었어요. AWS 콘솔의 RDS 에서 상태를 확인해 주세요")
+            time.sleep(settings.deploy_poll_seconds)
+
+
+    # 비용이 없는 부속 자원 하나 지우기 - 의존성 때문에 못 지우면 몇 번 다시 시도하고, 끝내 못 지워도 실패로 만들지 않는다 (True=이번에 지움)
+    @staticmethod
+    def services_database_delete_quietly(call:Callable[[], None], label:str, on_progress:Callable[[str], None]) -> bool:
+        for attempt in range(DB_CLEANUP_RETRIES):
+            try:
+                call()
+                return True
+            except ClientError as e:
+                code=e.response["Error"]["Code"]
+                if code in CLEANUP_GONE_CODES:
+                    return False
+                if code not in CLEANUP_RETRY_CODES:
+                    on_progress(f"경고: {label}을(를) 지우지 못했어요 ({code}). 비용은 들지 않으니 나중에 정리해도 돼요")
+                    return False
+            except BotoCoreError:
+                on_progress(f"경고: {label}을(를) 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+                return False
+            if attempt < DB_CLEANUP_RETRIES - 1:
+                time.sleep(DB_CLEANUP_RETRY_SECONDS)
+        on_progress(f"경고: {label}을(를) 아직 쓰는 곳이 있어 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+        return False
+
+
+    # DB 보안그룹·서브넷 그룹 지우기(DB 가 사라진 뒤) - 보안그룹 id 를 모르면 이름으로 찾는다. 이번에 지운 이름을 돌려준다
+    @staticmethod
+    def services_database_remove_groups(session:boto3.Session, names:Database_Names, security_group_id:str|None, subnet_group_name:str|None,
+                                        on_progress:Callable[[str], None]) -> list[str]:
+        removed=[]
+        rds=session.client("rds")
+        ec2=session.client("ec2")
+        if not security_group_id:
+            try:
+                found=ec2.describe_security_groups(Filters=[{"Name": "group-name", "Values": [names.sg_name]}])["SecurityGroups"]
+                security_group_id=found[0]["GroupId"] if found else None
+            except (ClientError, BotoCoreError):
+                on_progress("경고: 보안그룹을 찾지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+        if security_group_id and Database_Service.services_database_delete_quietly(
+                lambda: ec2.delete_security_group(GroupId=security_group_id), "DB 보안그룹", on_progress):
+            removed.append(names.sg_name)
+        if Database_Service.services_database_delete_quietly(
+                lambda: rds.delete_db_subnet_group(DBSubnetGroupName=subnet_group_name or names.subnet_group), "DB 서브넷 그룹", on_progress):
+            removed.append(names.subnet_group)
+        return removed
+
+
+    # 멈춤 - 새 스냅샷이 available 이 된 뒤에만 DB 를 지운다. 스냅샷이 실패하면 DB 는 그대로 두고 Database_Error. 스냅샷 id 를 돌려준다
+    @staticmethod
+    def services_database_stop(session:boto3.Session, record:Database_Record, on_progress:Callable[[str], None],
+                               now:datetime|None=None) -> str:
+        names=Database_Service.services_database_names(record.d_id)
+        tags=[{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]
+        snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
+        rds=session.client("rds")
+
+        on_progress("멈추기 전에 DB 스냅샷을 만듭니다")
+        try:
+            rds.create_db_snapshot(DBSnapshotIdentifier=snapshot_id, DBInstanceIdentifier=record.identifier, Tags=tags)
+        except ClientError as e:
+            code=e.response["Error"]["Code"]
+            if code == "DBInstanceNotFound":
+                raise Database_Error("멈출 DB가 이미 없어요. AWS 콘솔의 RDS 에서 확인해 주세요") from None
+            if code != "DBSnapshotAlreadyExists":
+                raise Database_Service.services_database_aws_error(e) from None
+        except BotoCoreError as e:
+            raise Database_Service.services_database_aws_error(e) from None
+
+        Database_Service.services_database_wait_snapshot(session, snapshot_id, on_progress)
+
+        on_progress("스냅샷이 준비됐어요. DB 를 지웁니다")
+        try:
+            rds.delete_db_instance(DBInstanceIdentifier=record.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
+        except (ClientError, BotoCoreError) as e:
+            raise Database_Service.services_database_aws_error(e) from None
+        Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
+
+        Database_Service.services_database_remove_groups(session, names, record.security_group_id, record.subnet_group_name, on_progress)
+        return snapshot_id
+
+
+    # 복원 - 같은 식별자·스냅샷으로 DB 를 다시 만든다. 보안그룹·서브넷 그룹은 멈출 때 지웠으니 다시 만든다 (비밀은 그대로 둔다)
+    # 보안그룹 id 가 새로 바뀔 수 있으니 호출한 쪽이 돌려받은 handles 로 허용 규칙을 다시 건다. url 형식이고 주소가 바뀌었으면 비밀의 접속 주소를 다시 쓴다
+    @staticmethod
+    def services_database_restore(session:boto3.Session, record:Database_Record, names:Database_Names, on_progress:Callable[[str], None],
+                                  url_style_need:Database_Need|None=None) -> tuple[Database_Handles, Database_Endpoint]:
+        if not record.snapshot_id:
+            raise Database_Error("복원할 스냅샷 기록이 없어요. AWS 콘솔의 RDS 스냅샷에서 확인해 주세요")
+        if not record.secret_arn:
+            raise Database_Error("DB 비밀 기록이 없어 복원할 수 없어요")
+        tags=[{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]
+        try:
+            vpc_id, subnet_ids=Database_Service.services_database_default_network(session)
+            rds=session.client("rds")
+            ec2=session.client("ec2")
+            Database_Service.services_database_ensure_subnet_group(rds, names, subnet_ids, tags, on_progress)
+            security_group_id=Database_Service.services_database_ensure_security_group(ec2, names, vpc_id, tags, on_progress)
+
+            on_progress("스냅샷에서 DB 를 복원합니다")
+            try:
+                rds.restore_db_instance_from_db_snapshot(
+                    DBInstanceIdentifier=record.identifier, DBSnapshotIdentifier=record.snapshot_id, DBInstanceClass=DB_INSTANCE_CLASS,
+                    VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group, PubliclyAccessible=False, Tags=tags)
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "DBInstanceAlreadyExists":
+                    raise
+                on_progress("이전에 복원하던 DB 를 이어서 씁니다")
+        except Database_Error:
+            raise
+        except (ClientError, BotoCoreError) as e:
+            raise Database_Service.services_database_aws_error(e) from None
+
+        handles=Database_Handles(security_group_id=security_group_id, subnet_group_name=names.subnet_group,
+                                 secret_arn=record.secret_arn, identifier=record.identifier)
+        endpoint=Database_Service.services_database_wait_available(session, record.identifier, on_progress)
+        if url_style_need is not None and endpoint.host != record.endpoint:
+            Database_Service.services_database_publish_url(session, record.secret_arn, url_style_need, endpoint, on_progress=on_progress)
+        return handles, endpoint
+
+
+    # 멈춤 스냅샷 정리 - 이 배포의 멈춤 접두어로 시작하고 keep 이 아닌 것만 지운다 (최종 스냅샷·사용자가 만든 것은 접두어가 달라 건드리지 않는다). 지운 수를 돌려준다
+    @staticmethod
+    def services_database_prune_stop_snapshots(session:boto3.Session, names:Database_Names, keep_snapshot_id:str,
+                                               on_progress:Callable[[str], None]) -> int:
+        rds=session.client("rds")
+        try:
+            found=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix,))
+        except Database_Error:
+            on_progress("경고: 이전 멈춤 스냅샷 목록을 읽지 못해 정리를 건너뜁니다")
+            return 0
+        count=0
+        for snapshot_id in found:
+            if snapshot_id == keep_snapshot_id:
+                continue
+            try:
+                rds.delete_db_snapshot(DBSnapshotIdentifier=snapshot_id)
+                count+=1
+            except (ClientError, BotoCoreError):
+                on_progress(f"경고: 이전 스냅샷 {snapshot_id}을(를) 지우지 못했어요. 나중에 정리해도 돼요")
+        if count:
+            on_progress(f"이전 멈춤 스냅샷 {count}개를 정리했습니다")
+        return count
+
+
+    # 삭제 - 정책 snapshot(최종 스냅샷을 남김)·keep(DB·스냅샷·비밀 그대로)·drop(모두 지움). 이미 멈춘(snapshotted) 기록은 DB 가 없으니 스냅샷에만 정책을 적용한다
+    # 비밀은 drop 에서만 지운다 (복원한 DB 는 원래 비밀번호를 그대로 쓰므로 스냅샷을 남기면 비밀도 남긴다)
+    @staticmethod
+    def services_database_delete(session:boto3.Session, record:Database_Record, names:Database_Names, policy:str,
+                                 on_progress:Callable[[str], None], now:datetime|None=None) -> dict:
+        if policy not in ("snapshot", "keep", "drop"):
+            raise Database_Error("DB 삭제 방식이 올바르지 않아요 (snapshot·keep·drop 중 하나)")
+        rds=session.client("rds")
+        deleted=[]
+        kept=[]
+        snapshot_id=record.snapshot_id
+
+        exists=Database_Service.services_database_instance_exists(rds, names.identifier)
+        stop_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix,))
+
+        if policy == "keep":
+            on_progress("DB·스냅샷·비밀을 그대로 둡니다")
+            if exists:
+                kept+=[names.identifier, names.sg_name, names.subnet_group]
+            return {"policy": policy, "deleted": deleted, "kept": kept + stop_ids + [names.secret_name], "snapshot_id": snapshot_id}
+
+        try:
+            if exists:
+                if policy == "snapshot":
+                    final_id=f"{names.final_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
+                    on_progress("최종 스냅샷을 남기고 DB 를 지웁니다")
+                    rds.delete_db_instance(DBInstanceIdentifier=names.identifier, SkipFinalSnapshot=False,
+                                           FinalDBSnapshotIdentifier=final_id, DeleteAutomatedBackups=True)
+                    snapshot_id=final_id
+                    kept.append(final_id)
+                else:
+                    on_progress("DB 를 지웁니다 (스냅샷 없이)")
+                    rds.delete_db_instance(DBInstanceIdentifier=names.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
+        except (ClientError, BotoCoreError) as e:
+            raise Database_Service.services_database_aws_error(e) from None
+        if exists:
+            Database_Service.services_database_wait_gone(session, names.identifier, on_progress)
+            deleted.append(names.identifier)
+
+        deleted+=Database_Service.services_database_remove_groups(session, names, record.security_group_id, record.subnet_group_name, on_progress)
+
+        if policy == "snapshot":
+            kept+=stop_ids + [names.secret_name]
+            return {"policy": policy, "deleted": deleted, "kept": kept, "snapshot_id": snapshot_id}
+
+        # drop - 멈춤·최종 스냅샷을 모두 지우고 비밀도 지운다
+        all_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix, names.final_snapshot_prefix))
+        for old_id in all_ids:
+            try:
+                rds.delete_db_snapshot(DBSnapshotIdentifier=old_id)
+                deleted.append(old_id)
+            except (ClientError, BotoCoreError):
+                kept.append(old_id)
+                on_progress(f"경고: 스냅샷 {old_id}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
+        try:
+            session.client("secretsmanager").delete_secret(SecretId=names.secret_name, ForceDeleteWithoutRecovery=True)
+            deleted.append(names.secret_name)
+        except ClientError as e:
+            if e.response["Error"]["Code"] != "ResourceNotFoundException":
+                kept.append(names.secret_name)
+                on_progress(f"경고: 비밀 {names.secret_name}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
+        except BotoCoreError:
+            kept.append(names.secret_name)
+            on_progress(f"경고: 비밀 {names.secret_name}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
+        return {"policy": policy, "deleted": deleted, "kept": kept, "snapshot_id": None}

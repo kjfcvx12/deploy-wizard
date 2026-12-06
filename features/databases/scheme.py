@@ -70,6 +70,7 @@ class Database_Names(BaseModel):
     subnet_group: str
     secret_name: str
     stop_snapshot_prefix: str
+    final_snapshot_prefix: str
 
 
 # 만든 DB 자원 이름표 - 파이프라인이 기록하고 정리할 때 다시 쓴다
