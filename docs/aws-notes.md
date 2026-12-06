@@ -100,6 +100,88 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 - [ ] 서비스 삭제 후 ALB가 실제로 회수되기까지 걸리는 시간
 - [ ] `serviceName` 길이·문자 제한 (지금은 `dw-<레포 24자>-<d_id>`)
 
+## M7 RDS·보안그룹·Secrets Manager 호출 (2026-12-07, 서명만 확인 - 실제 AWS 미검증)
+
+검증 출처: 설치된 `botocore` 1.43.126 서비스 모델(`tests/test_databases_signatures.py` 가 아래 인자·응답 이름과 waiter 를 코드로 확인한다) + AWS Service Authorization Reference(RDS·EC2·Secrets Manager 페이지의 "API operations" 표, 2026-12-07 조회). **실제 호출은 한 번도 돌려 보지 않았다.** 아래 "M7에서 확인할 것"이 남아 있다.
+
+### 호출 표
+
+| 호출 | 필수 | 우리가 쓰는 선택 인자 |
+|------|------|------------------------|
+| `rds.create_db_instance` | `DBInstanceIdentifier` `DBInstanceClass` `Engine` | `MasterUsername` `MasterUserPassword` `AllocatedStorage` `VpcSecurityGroupIds` `DBSubnetGroupName` `PubliclyAccessible` `StorageEncrypted` `Tags` |
+| `rds.create_db_snapshot` | `DBSnapshotIdentifier` `DBInstanceIdentifier` | `Tags` |
+| `rds.restore_db_instance_from_db_snapshot` | `DBInstanceIdentifier` | `DBSnapshotIdentifier` `VpcSecurityGroupIds` `DBSubnetGroupName` `Tags` (`DBInstanceClass`·`PubliclyAccessible` 등을 안 보냈을 때의 기본 동작은 **미검증**) |
+| `rds.delete_db_instance` | `DBInstanceIdentifier` | `SkipFinalSnapshot` `FinalDBSnapshotIdentifier` `DeleteAutomatedBackups` (`SkipFinalSnapshot` 을 켜고 `FinalDBSnapshotIdentifier` 를 같이 주면 오류 - 서비스 모델 설명) |
+| `rds.describe_db_instances` | | `DBInstanceIdentifier` - 응답 `DBInstances[].DBInstanceStatus` `Endpoint.Address` `Endpoint.Port` `DBInstanceArn` |
+| `rds.describe_db_snapshots` | | `DBInstanceIdentifier` `DBSnapshotIdentifier` |
+| `rds.delete_db_snapshot` | `DBSnapshotIdentifier` | |
+| `rds.create_db_subnet_group` | `DBSubnetGroupName` `DBSubnetGroupDescription` `SubnetIds` | `Tags` |
+| `rds.delete_db_subnet_group` | `DBSubnetGroupName` | |
+| `rds.describe_db_subnet_groups` | | `DBSubnetGroupName` |
+| `ec2.create_security_group` | `GroupName` `Description` | `VpcId` `TagSpecifications` - 응답 `GroupId` |
+| `ec2.authorize_security_group_ingress` | | `GroupId` `IpPermissions` (그룹 참조 허용은 `IpPermissions[].UserIdGroupPairs`) |
+| `ec2.delete_security_group` | | `GroupId` |
+| `ec2.describe_security_groups` | | `GroupIds` `Filters` |
+| `ec2.describe_vpcs` | | `Filters` - 응답 `Vpcs[].VpcId` `IsDefault` |
+| `ec2.describe_subnets` | | `Filters` - 응답 `Subnets[].SubnetId` `VpcId` `AvailabilityZone` |
+| `secretsmanager.create_secret` | `Name` | `SecretString` `Tags` - 응답 `ARN` |
+| `secretsmanager.put_secret_value` | `SecretId` | `SecretString` |
+| `secretsmanager.get_secret_value` | `SecretId` | 응답 `SecretString` |
+| `secretsmanager.describe_secret` | `SecretId` | |
+| `secretsmanager.delete_secret` | `SecretId` | `ForceDeleteWithoutRecovery` (`RecoveryWindowInDays` 와 같이 못 쓴다고 알려져 있으나 **미검증**) |
+| `ecs.create_express_gateway_service` | (위 "API" 표) | `networkConfiguration{securityGroups[], subnets[]}` `primaryContainer.secrets[{name, valueFrom}]` |
+| `ecs.update_express_gateway_service` | (위 "API" 표) | 같은 두 인자 |
+| `ecs.describe_services` | `services` | `cluster` |
+
+- 태그 모양이 서비스마다 다르다: RDS `Tags=[{Key,Value}]`, EC2 `TagSpecifications=[{ResourceType:'security-group', Tags:[{Key,Value}]}]`, Secrets Manager `Tags=[{Key,Value}]`, ECS Express `tags=[{key,value}]`(소문자). 전부 `managed-by: deploy-wizard` (hard rule 8).
+- `networkConfiguration` (서비스 모델 설명): "VPC 서브넷과 보안그룹을 정한다. 주지 않으면 ECS 가 기본 VPC 설정으로 보안그룹을 알아서 만든다." `describe_express_gateway_service` 응답의 `service.activeConfigurations[].networkConfiguration` 에도 `securityGroups[]`·`subnets[]` 가 있다 - 실제로 값이 채워져 오는지는 **미확인**.
+- `primaryContainer.secrets[].valueFrom` (서비스 모델 설명): "Secrets Manager 비밀의 **전체 ARN** 또는 SSM 파라미터 ARN". 우리가 쓰려는 `<secret_arn>:<json-key>::` (JSON 키 하나만 주입) 형식은 서비스 모델 설명에 **나오지 않는다** - 일반 ECS 작업 정의의 형식을 Express 도 받는지 **미확인**.
+- waiter (서비스 모델로 확인): `rds` `db_instance_available`, `db_instance_deleted`, `db_snapshot_available`. 보안그룹·Secrets Manager 에는 쓸 만한 waiter 가 없다 (`ec2` 의 `security_group_exists` 만 있다).
+
+### 필요한 IAM 동작 (Task 9 가 쓴다)
+
+출처 표시: **확인** = Service Authorization Reference 의 "API operations" 표에서 직접 확인(2026-12-07). **미확인** = 보지 못했다.
+
+| 호출 | IAM 동작 (확인) | 같이 필요한 동작 (확인, 표에 함께 적힌 것) |
+|------|-----------------|--------------------------------------------|
+| `create_db_instance` | `rds:CreateDBInstance` | `rds:AddTagsToResource`, `iam:PassRole`(`iam:PassedToService`=`rds.amazonaws.com`), `rds:CreateTenantDatabase` |
+| `create_db_snapshot` | `rds:CreateDBSnapshot` | `rds:AddTagsToResource` |
+| `restore_db_instance_from_db_snapshot` | `rds:RestoreDBInstanceFromDBSnapshot` | `rds:AddTagsToResource`, `iam:PassRole`(`rds.amazonaws.com`), `rds:CreateTenantDatabase` |
+| `delete_db_instance` | `rds:DeleteDBInstance` | `rds:AddTagsToResource`, `rds:CreateDBSnapshot`, `rds:DeleteTenantDatabase` (최종 스냅샷을 만들 때) |
+| `describe_db_instances` | `rds:DescribeDBInstances` | |
+| `describe_db_snapshots` | `rds:DescribeDBSnapshots` | |
+| `delete_db_snapshot` | `rds:DeleteDBSnapshot` | |
+| `create_db_subnet_group` | `rds:CreateDBSubnetGroup` | `rds:AddTagsToResource` |
+| `delete_db_subnet_group` | `rds:DeleteDBSubnetGroup` | |
+| `describe_db_subnet_groups` | `rds:DescribeDBSubnetGroups` | |
+| (태그 읽기) | `rds:ListTagsForResource` | |
+| `create_security_group` | `ec2:CreateSecurityGroup` | `ec2:CreateTags` (`TagSpecifications` 를 줄 때) |
+| `authorize_security_group_ingress` | `ec2:AuthorizeSecurityGroupIngress` | `ec2:CreateTags` |
+| `delete_security_group` | `ec2:DeleteSecurityGroup` | |
+| `describe_security_groups` | `ec2:DescribeSecurityGroups` | |
+| `describe_vpcs` | `ec2:DescribeVpcs` | |
+| `describe_subnets` | `ec2:DescribeSubnets` | |
+| `create_secret` | `secretsmanager:CreateSecret` | `secretsmanager:TagResource` (`Tags` 를 줄 때), `secretsmanager:PutResourcePolicy`·`ReplicateSecretToRegions` 는 표에 함께 적혀 있으나 우리는 정책·복제를 쓰지 않는다 |
+| `put_secret_value` | `secretsmanager:PutSecretValue` | |
+| `get_secret_value` | `secretsmanager:GetSecretValue` | |
+| `describe_secret` | `secretsmanager:DescribeSecret` | |
+| `delete_secret` | `secretsmanager:DeleteSecret` | |
+
+- 리소스 수준 한정: Secrets Manager 동작은 모두 `Secret` 리소스를 받고 `aws:ResourceTag/${TagKey}`·`aws:RequestTag/${TagKey}` 조건 키를 지원한다 (확인). `rds:CreateDBInstance` 는 `aws:RequestTag/${TagKey}` 를 지원하고 `rds:DeleteDBInstance` 의 리소스 유형은 `db` 하나다 (확인). **그 밖의 RDS·EC2 동작의 리소스 유형·태그 조건 키 지원은 미확인** - Task 9 가 "태그 기준으로 한정"할 수 있는 동작을 정하기 전에 확인해야 한다.
+- **미확인 (소유자 확인 필요)**:
+  - 작업 실행 역할(`DeployWizardEcsTaskExecutionRole`)이 `secrets` 를 주입받으려면 `secretsmanager:GetSecretValue` 가 필요하다고 알려져 있으나(ECS 안내서 *Required IAM permissions for Amazon ECS secrets*), 이 세션에서 안내서를 읽지 않았다. 관리형 정책 `AmazonECSTaskExecutionRolePolicy` 에 이미 들어 있는지도 **미확인**.
+  - Express Mode 가 우리 `networkConfiguration` 의 보안그룹·서브넷을 쓰려고 호출자 권한으로 부르는 EC2 동작이 더 있는지 **미확인** (v4 에서 `ecs:RegisterTaskDefinition` 등을 이렇게 찾았다 - `CreateExpressGatewayService` 행 다시 확인).
+  - `rds:CreateTenantDatabase`·`rds:DeleteTenantDatabase` 는 표에 "같이 필요"로 적혀 있지만 멀티테넌트 DB 용으로 보인다. 일반 인스턴스에도 필요한지 **미확인** (Task 9 에서 소유자에게 묻는다).
+  - 에러 코드 이름(`DBInstanceAlreadyExists`, `InvalidDBInstanceState`, `DBSnapshotAlreadyExists`, `ResourceNotFoundException` 등)은 이 세션에서 확인하지 않았다 - 코드에서 쓰기 전에 서비스 모델의 `errors` 로 확인한다.
+
+### M7에서 확인할 것 (전부 미검증)
+
+- [ ] Express가 작업 보안그룹을 describe 응답으로 돌려주는가 (`activeConfigurations[].networkConfiguration.securityGroups`)
+- [ ] 우리 보안그룹을 `networkConfiguration`에 넘기면 ALB 헬스체크가 통과하는가
+- [ ] 같은 식별자로 복원하면 엔드포인트 호스트가 같은가
+- [ ] 복원 걸리는 시간
+- [ ] `primaryContainer.secrets`의 `valueFrom` 형식 `<secret_arn>:<json-key>::` 이 동작하는가
+
 ## 함정 (기획서 06장)
 
 | 함정 | 대응 | 코드 |
