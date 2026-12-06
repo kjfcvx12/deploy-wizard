@@ -233,6 +233,22 @@ class Deploy_Pipeline:
         await Deploy_Pipeline.pipeline_check_aws(deploy)
         buffer.step='queued'
 
+        # 올려 둔 이미지가 ECR 에서 사라졌으면(수명 주기 규칙·손으로 삭제) 배포 단계만 돌려도 작업이 이미지를 받지 못해 멈춘다 - 처음부터 다시 만든다
+        session=None
+        if resume == 'deploying' and deploy.image_uri and deploy.repository_name:
+            try:
+                session=await Deploy_Pipeline.pipeline_get_aws_session(deploy)
+                present=await asyncio.to_thread(Build_Service.services_build_registry_has_image, session,
+                                                deploy.repository_name, deploy.image_uri.rsplit(":", 1)[-1])
+            except Exception:
+                # 확인하지 못하면 예전처럼 이어 간다 - 확인 실패로 멀쩡한 배포를 다시 빌드하지 않는다
+                present=True
+
+            if not present:
+                buffer.buffer_add("올려 둔 이미지가 레지스트리에 없어 레포부터 다시 만듭니다", 'warn')
+                resume='cloning'
+                resume_index=0
+
         await Deploy_Pipeline.pipeline_update(d_id, error_step=None, error_msg=None, explain=None)
 
         if resume != 'cloning':
@@ -332,7 +348,8 @@ class Deploy_Pipeline:
             buffer.buffer_add(f"이미 빌드된 이미지를 그대로 씁니다 :{image_tag}")
 
         # 5. ECR 푸시
-        session=await Deploy_Pipeline.pipeline_get_aws_session(deploy)
+        if session is None:
+            session=await Deploy_Pipeline.pipeline_get_aws_session(deploy)
 
         if resume_index <= 4:
             await Deploy_Pipeline.pipeline_step(buffer, 'pushing', "ECR에 이미지를 올립니다")

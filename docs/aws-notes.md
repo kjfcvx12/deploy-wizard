@@ -244,3 +244,5 @@ ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스�
 - 퀵 생성 링크(`#/stacks/create/review?templateURL=…&param_…`)가 실제로 열리고 스택이 만들어졌다. 이어서 계정 번호만으로 `POST /aws/{a_id}/connect` 자동 확인이 `verified` 가 됐다 (7번 폴링 뒤).
 - **한글이 ? 로 깨진다**: CloudFormation 이 템플릿 `Description`·파라미터 `Description` 의 한글을 `?` 로 읽는다. `cloudformation.get_template_summary(TemplateURL=…)` 로 재현했고, S3 `ContentType` 에 `charset=utf-8` 을 줘도 같았다. 그래서 **콘솔에 보이는 설명(Description, 파라미터, 출력)은 ASCII 영어로** 두고(`tests/test_aws_quickcreate.py::test_template_user_visible_text_is_ascii`), 한글은 `#` 주석에만 쓴다. 이미 만든 스택의 설명은 다음 업데이트 때 바뀐다.
 - 미확인: 같은 이름의 스택이 이미 있을 때 퀵 생성 링크가 정확히 어떤 영어 문구를 내는지(시험 B), 다른 AWS 계정에서의 흐름(시험 C).
+
+- **ECR 이미지 확인 (2026-12-06 O4)**: 멈춘 배포를 다시 켜거나 배포 단계부터 이어갈 때, 올려 둔 이미지가 ECR 에서 사라졌으면(수명 주기 규칙·손으로 삭제) 서비스만 만들면 작업이 이미지를 못 받아 `SCALE_UP` 에서 시간 초과(1200초)까지 멈춘다. 그래서 먼저 `ecr.batch_get_image(repositoryName=str, imageIds=[{"imageTag": str}])` 로 확인한다(위임 역할에 `ecr:BatchGetImage` 가 이미 있어 템플릿 변경 없음): `images` 가 있으면 있음, `failures[].failureCode == "ImageNotFound"` 또는 `RepositoryNotFoundException` 이면 없음 → 레포부터 다시 만든다. 권한·네트워크 오류는 "알 수 없음"으로 보고 예전처럼 진행한다. `Build_Service.services_build_registry_has_image`.

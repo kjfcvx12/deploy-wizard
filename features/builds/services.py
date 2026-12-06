@@ -4,6 +4,7 @@ import re
 import shutil
 import uuid
 import boto3
+from botocore.exceptions import BotoCoreError, ClientError
 from pathlib import Path
 from typing import Callable
 
@@ -140,6 +141,24 @@ class Build_Service:
     @staticmethod
     def services_build_docker_unreachable(output:str) -> bool:
         return bool(DOCKER_UNREACHABLE.search(output or ""))
+
+
+    # 올려 둔 이미지가 ECR 에 아직 있는지 - 수명 주기 규칙·손으로 지운 경우 배포 단계만 돌리면 작업이 이미지를 받지 못해 멈춘다 (2026-12-06 O4).
+    # BatchGetImage 는 위임 역할에 이미 허락돼 있다. 없다고 확실할 때만 False, 알 수 없으면(권한·네트워크) True 로 예전처럼 진행한다
+    @staticmethod
+    def services_build_registry_has_image(session:boto3.Session, repository_name:str, tag:str) -> bool:
+        try:
+            result=session.client("ecr").batch_get_image(repositoryName=repository_name, imageIds=[{"imageTag": tag}])
+        except ClientError as e:
+            return e.response.get("Error", {}).get("Code") != "RepositoryNotFoundException"
+        except BotoCoreError:
+            return True
+
+        if result.get("images"):
+            return True
+
+        codes={failure.get("failureCode") for failure in result.get("failures") or []}
+        return "ImageNotFound" not in codes
 
 
     # 로컬에 해당 태그 이미지가 남아 있는지 - 이어하기에서 빌드를 건너뛸지 판단 (기획서 04장)

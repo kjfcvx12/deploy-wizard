@@ -140,3 +140,45 @@ def test_build_login_failure_keeps_reason(monkeypatch):
 ])
 def test_build_docker_unreachable_detects_engine_errors(output, expected):
     assert Build_Service.services_build_docker_unreachable(output) is expected
+
+
+# ECR 이미지 확인 - 이미지가 있으면 True, 없다고 확실할 때(ImageNotFound·저장소 없음)만 False, 알 수 없으면 True
+class Fake_Ecr_Images:
+    def __init__(self, result=None, error=None):
+        self.result=result
+        self.error=error
+        self.calls=[]
+
+    def batch_get_image(self, repositoryName, imageIds):
+        self.calls.append((repositoryName, imageIds))
+        if self.error:
+            raise self.error
+        return self.result
+
+
+class Fake_Session_Images:
+    def __init__(self, ecr):
+        self.ecr=ecr
+
+    def client(self, name):
+        return self.ecr
+
+
+def test_registry_has_image_cases():
+    from botocore.exceptions import ClientError, EndpointConnectionError
+
+    ecr=Fake_Ecr_Images({"images": [{"imageId": {}}], "failures": []})
+    assert Build_Service.services_build_registry_has_image(Fake_Session_Images(ecr), "r", "abc") is True
+    assert ecr.calls == [("r", [{"imageTag": "abc"}])]
+
+    gone=Fake_Ecr_Images({"images": [], "failures": [{"failureCode": "ImageNotFound"}]})
+    assert Build_Service.services_build_registry_has_image(Fake_Session_Images(gone), "r", "abc") is False
+
+    no_repo=Fake_Ecr_Images(error=ClientError({"Error": {"Code": "RepositoryNotFoundException"}}, "BatchGetImage"))
+    assert Build_Service.services_build_registry_has_image(Fake_Session_Images(no_repo), "r", "abc") is False
+
+    denied=Fake_Ecr_Images(error=ClientError({"Error": {"Code": "AccessDeniedException"}}, "BatchGetImage"))
+    assert Build_Service.services_build_registry_has_image(Fake_Session_Images(denied), "r", "abc") is True
+
+    offline=Fake_Ecr_Images(error=EndpointConnectionError(endpoint_url="x"))
+    assert Build_Service.services_build_registry_has_image(Fake_Session_Images(offline), "r", "abc") is True

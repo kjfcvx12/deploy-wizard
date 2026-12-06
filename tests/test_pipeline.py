@@ -722,3 +722,34 @@ async def test_pipeline_deploying_failure_keeps_error_when_app_log_breaks(client
 
     body=(await client.get(f"/api/deploys/{d_id}")).json()
     assert body["status"] == "failed" and body["error_msg"] == APP_CRASH_ERROR
+
+
+# 멈췄다 다시 켤 때(배포 단계부터) 올려 둔 이미지가 ECR 에서 사라졌으면 레포부터 다시 만든다 (2026-12-06 O4)
+@pytest.mark.asyncio
+async def test_pipeline_start_from_deploying_reclones_when_ecr_image_gone(client, monkeypatch):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+
+    await stub_progress(d_id, status="stopped", commit_sha="a" * 40, language="python", support_level="official", app_dir=".",
+                        dockerfile="FROM python:3.12\n", dockerfile_source="template_rule",
+                        port=8000, health_check_path="/",
+                        image_uri="111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:abc1234",
+                        repository_name="deploy-wizard/r-1")
+
+    class Cloned(Exception):
+        pass
+
+    def clone(*_a, **_kw):
+        raise Cloned()
+
+    checked=[]
+    monkeypatch.setattr(pipeline_module.Repo_Service, "services_repo_clone", staticmethod(clone))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_registry_has_image",
+                        staticmethod(lambda session, repo, tag: checked.append((repo, tag)) or False))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+
+    await Deploy_Pipeline.pipeline_run(d_id, 'deploying')
+
+    assert checked == [("deploy-wizard/r-1", "abc1234")]
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert body["status"] == "failed"
+    assert body["error_step"] == "cloning"
