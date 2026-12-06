@@ -20,7 +20,7 @@ from features.repos.scheme import Repo_Remote
 from features.express.services import Express_Service
 from features.accounts.services import Aws_Account_Service, Github_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
 from features.envvars.services import Env_Service
-from features.databases.services import Database_Service, DB_RESTORABLE_STATES, DB_DELETE_POLICIES
+from features.databases.services import Database_Service, DB_RESTORABLE_STATES, DB_STOPPABLE_STATES, DB_DELETE_POLICIES
 from features.incidents.services import Incident_Service
 from features.pricing.services import Pricing_Service, MAX_PLANNED_HOURS
 
@@ -422,8 +422,13 @@ class Deploy_Service:
                     db, session, deploy, lambda message, level='info': log_rows.append((level, message)))
             except Exception as e:
                 await db.rollback()
-                log_rows.append(('warn', "DB를 멈추지 못했어요 - DB는 그대로 켜져 있어 요금이 계속 나옵니다. "
-                                         f"잠시 뒤 [멈춤]을 다시 누르거나 작업 종료를 실행하세요 :{mask_text(str(e))[:300]}"))
+                if getattr(e, "delete_requested", False):
+                    # 스냅샷은 만들었고 DB 삭제도 요청했지만 사라지는 것을 끝까지 확인하지 못했다
+                    log_rows.append(('warn', "DB 삭제를 요청했지만 사라진 것을 확인하지 못했어요 - 스냅샷은 안전해요. RDS 콘솔에서 DB가 사라졌는지 확인하세요 "
+                                             f":{mask_text(str(e))[:300]}"))
+                else:
+                    log_rows.append(('warn', "DB를 멈추지 못했어요 - DB는 그대로 켜져 있어 요금이 계속 나옵니다. "
+                                             f"잠시 뒤 [멈춤]을 다시 누르거나 작업 종료를 실행하세요 :{mask_text(str(e))[:300]}"))
             if log_rows:
                 await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
                                                                    for level, message in log_rows])
@@ -447,7 +452,8 @@ class Deploy_Service:
                                 detail=f"배포 멈춤 실패 :{mask_text(str(e))}")
 
 
-    # DB 만 멈추기 - 멈춤 때 DB 를 못 멈춘 배포(서비스는 stopped, DB 는 켜져 있음)를 다시 시도한다. 멈춘 배포이고 DB 가 떠 있을 때만 (아니면 409)
+    # DB 만 멈추기 - 멈춤 때 DB 를 못 멈췄거나 멈추다 끊긴 배포(서비스는 stopped, DB 는 available·snapshotting)를 이어서 멈춘다. 멈춘 배포이고 DB 가 그 상태일 때만 (아니면 409)
+    # 결과는 배포 로그에 한 줄(성공 info·실패 warn) 남긴다
     @staticmethod
     async def services_deploy_stop_database(db:AsyncSession, d_id:int, u_id:int|None=None) -> dict:
         try:
@@ -457,12 +463,27 @@ class Deploy_Service:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈춘 배포의 DB만 따로 멈출 수 있습니다')
 
-            if await Database_Service.services_database_state(db, d_id) != 'available':
+            if await Database_Service.services_database_state(db, d_id) not in DB_STOPPABLE_STATES:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈출 DB가 없습니다 (이미 멈췄거나 DB가 없는 배포입니다)')
 
             session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
-            snapshot_id=await Database_Service.services_database_stop_for_deploy(db, session, deploy)
+            log_rows=[]
+            try:
+                snapshot_id=await Database_Service.services_database_stop_for_deploy(
+                    db, session, deploy, lambda message, level='info': log_rows.append((level, message)))
+            except Exception as e:
+                await db.rollback()
+                log_rows.append(('warn', f"DB를 멈추지 못했어요 :{mask_text(str(e))[:300]}"))
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
+                                                                   for level, message in log_rows])
+                await db.commit()
+                raise
+
+            log_rows.append(('info', f"DB를 멈췄어요 (스냅샷 {snapshot_id})"))
+            await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
+                                                               for level, message in log_rows])
+            await db.commit()
             return {'message': 'DB 멈춤', 'snapshot_id': snapshot_id}
 
         except HTTPException:
@@ -489,6 +510,11 @@ class Deploy_Service:
                                     detail='멈춘 배포만 다시 켤 수 있습니다')
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
+
+            # DB 를 멈추다 끊겼으면 먼저 그 멈춤을 끝내야 한다 - 스냅샷이 끝나지 않은 DB 를 복원할 수 없다
+            if deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) == 'snapshotting':
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='DB를 멈추던 중이었어요. [멈춤]을 다시 눌러 DB 멈춤을 끝낸 뒤 다시 켜 주세요')
 
             # 이미지가 남아 있으면 배포 단계부터(멈춘 DB 가 있으면 DB 복원부터), 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
             db_stopped=deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) in DB_RESTORABLE_STATES
@@ -532,11 +558,18 @@ class Deploy_Service:
                 continue
 
             purge=bool(deploy.repository_name) and not keep_images
-            # 떠 있는 DB 가 있으면 서비스·이미지가 없어도 건너뛰지 않는다 - DB 요금이 계속 난다
-            db_live=await Database_Service.services_database_state(db, d_id) == 'available'
+            # 떠 있는 DB(또는 멈추다 끊긴 DB)가 있으면 서비스·이미지가 없어도 건너뛰지 않는다 - DB 요금이 계속 난다
+            # 만들거나 복원하다 끊긴 DB(creating·restoring)는 자동으로 지우지 않고, 인스턴스가 살아 있는지만 읽어 알린다
+            db_state=await Database_Service.services_database_state(db, d_id)
+            db_live=db_state in DB_STOPPABLE_STATES
+            db_orphan=db_state in ('creating', 'restoring')
 
-            if not deploy.service_arn and not purge and not db_live:
+            if not deploy.service_arn and not purge and not db_live and not db_orphan:
                 continue
+
+            session=None
+            session_ok=False
+            service_ok=not deploy.service_arn
 
             try:
                 update_data={}
@@ -546,11 +579,13 @@ class Deploy_Service:
                     await Deploy_Service.services_deploy_binding_check(db, deploy, cleanup=True)
                 else:
                     session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                session_ok=True
 
                 if deploy.service_arn:
                     if not dry_run:
                         await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
 
+                    service_ok=True
                     update_data.update({"service_arn": None, "endpoint": None, "running_since": None})
                     if deploy.status == 'running':
                         update_data["status"]='stopped'
@@ -575,7 +610,10 @@ class Deploy_Service:
             except Exception as e:
                 await db.rollback()
                 report["failed"].append(f"{name} :{mask_text(str(e))}")
-                continue
+                # 세션을 못 얻었거나 서비스 삭제 자체가 실패했으면 DB 는 건드리지 않는다. 이미지 정리만 실패했으면 DB 는 계속 멈춘다
+                if not session_ok or not service_ok:
+                    continue
+                deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
 
             # DB 는 서비스·이미지를 정리한 뒤에 멈춘다 (스냅샷 -> 삭제). 못 멈춰도 위의 정리는 그대로 두고 실패로만 보고한다
             if db_live:
@@ -586,6 +624,16 @@ class Deploy_Service:
                 except Exception as e:
                     await db.rollback()
                     report["failed"].append(f"{name} DB 멈춤 :{mask_text(str(e))}")
+            elif db_orphan:
+                try:
+                    if session is None:
+                        session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                    if await Database_Service.services_database_live_instance(session, deploy) is not None:
+                        how="[다시 배포]로 마저 만들거나" if db_state == 'creating' else "[다시 켜기]로 마저 복원하거나"
+                        report["failed"].append(f"{name} : DB({db_state})가 살아 있어 요금이 나가요 - {how} RDS 콘솔에서 확인하세요")
+                except Exception as e:
+                    await db.rollback()
+                    report["failed"].append(f"{name} DB 확인 못 함 :{mask_text(str(e))}")
 
         return report
 

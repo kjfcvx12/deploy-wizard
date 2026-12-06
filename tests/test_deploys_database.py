@@ -151,6 +151,8 @@ async def test_stop_database_retry_on_stopped_deploy(client, monkeypatch):
 
     assert result["snapshot_id"].startswith(f"dw-stop-{d_id}-")
     assert (await get_row(d_id)).state == "snapshotted"
+    logs=await get_logs(d_id)
+    assert any(l.level == "info" and "DB를 멈췄어요" in l.message and result["snapshot_id"] in l.message for l in logs)
 
     # 이미 멈춘 DB 를 또 멈출 수는 없다
     async with AsyncSessionLocal() as db:
@@ -349,6 +351,8 @@ async def test_session_end_stops_database_after_service(client, monkeypatch):
     assert order.index("delete_express_gateway_service") < order.index("create_db_snapshot") < order.index("delete_db_instance")
     assert (await get_row(d_id)).state == "snapshotted"
     assert (await get_status(client, d_id))["status"] == "stopped"
+    # 작업 종료는 비밀을 지우지 않는다 (복원한 DB 가 같은 비밀번호를 쓴다)
+    assert calls_of(aws, "delete_secret") == []
 
 
 @pytest.mark.asyncio
@@ -531,3 +535,231 @@ async def test_delete_with_detected_only_row_does_not_call_aws(client, monkeypat
         result=await Deploy_Service.services_deploy_delete(db, d_id)
 
     assert "database" not in result and aws.calls == []
+
+
+# ---------- 끊긴 멈춤 이어가기 ----------
+
+@pytest.mark.asyncio
+async def test_stop_records_snapshot_id_before_calling_aws_and_resumes_same_id(client, monkeypatch):
+    aws=Life_Aws(fail={"create_db_snapshot": RuntimeError("서버가 꺼졌다고 치자")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException):
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    # AWS 호출 전에 이름을 기록했고, 넓은 except 가 없어 snapshotting 으로 남는다
+    row=await get_row(d_id)
+    assert row.state == "snapshotting" and row.snapshot_id.startswith(f"dw-stop-{d_id}-")
+    first_id=row.snapshot_id
+    logs=await get_logs(d_id)
+    assert any(l.level == "warn" and "DB를 멈추지 못했어요" in l.message for l in logs)
+
+    aws.fail={}
+    async with AsyncSessionLocal() as db:
+        result=await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    assert result["snapshot_id"] == first_id
+    # 실패한 첫 시도와 이어간 시도가 같은 이름을 썼다
+    assert [c["DBSnapshotIdentifier"] for c in calls_of(aws, "create_db_snapshot")] == [first_id, first_id]
+    assert set(aws.snapshots) == {first_id}
+    assert (await get_row(d_id)).state == "snapshotted"
+
+
+@pytest.mark.asyncio
+async def test_interrupted_stop_with_db_already_gone_completes_without_second_snapshot(client, monkeypatch):
+    aws=Life_Aws(instance=None)
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    stop_id=f"dw-stop-{d_id}-20261207000000"
+    aws.add_snapshot(stop_id)
+    await make_db(d_id, state="snapshotting", snapshot_id=stop_id)
+
+    async with AsyncSessionLocal() as db:
+        result=await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    assert result["snapshot_id"] == stop_id and calls_of(aws, "create_db_snapshot") == []
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id == stop_id
+
+
+@pytest.mark.asyncio
+async def test_stop_delete_sent_then_fail_marks_snapshotted_with_id(client, monkeypatch):
+    aws=Life_Aws(delete_polls=10**6)
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    response=await client.post(f"/api/deploys/{d_id}/stop")
+
+    # 서비스는 내렸고, DB 삭제 요청도 갔다 - 기록은 스냅샷 id 와 함께 snapshotted (다시 켜기가 복원할 수 있다)
+    assert response.status_code == 200 and response.json()["status"] == "stopped"
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id in aws.snapshots
+    assert row.snapshot_id.startswith(f"dw-stop-{d_id}-")
+    logs=await get_logs(d_id)
+    assert any(l.level == "warn" and "DB 삭제를 요청했지만" in l.message for l in logs)
+
+
+@pytest.mark.asyncio
+async def test_stop_error_before_delete_returns_row_to_available_without_new_id(client, monkeypatch):
+    aws=Life_Aws(snapshot_final="failed")
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException):
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    row=await get_row(d_id)
+    assert row.state == "available" and row.snapshot_id is None
+
+
+@pytest.mark.asyncio
+async def test_start_is_refused_while_db_stop_is_unfinished(client, monkeypatch):
+    wire(monkeypatch, Life_Aws())
+    d_id=await make(client, **{**RUNNING, "status": "stopped", "service_arn": None, "endpoint": None})
+    await make_db(d_id, state="snapshotting", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+
+    response=await client.post(f"/api/deploys/{d_id}/start")
+
+    assert response.status_code == 409 and "[멈춤]" in response.json()["detail"]
+    # 만들 때의 시작 한 번뿐 - 다시 켜기는 파이프라인을 시작하지 않았다
+    assert len(client.started) == 1
+
+
+# ---------- 끊긴 복원 이어가기 ----------
+
+@pytest.mark.asyncio
+async def test_restore_failure_after_request_keeps_restoring_and_retry_completes(client, monkeypatch):
+    aws=Life_Aws(instance=None, restore_polls=10**6)
+    wire(monkeypatch, aws)
+    d_id=await make(client, **{**RUNNING, "status": "queued", "service_arn": None, "endpoint": None})
+    stop_id=f"dw-stop-{d_id}-20261207000000"
+    aws.add_snapshot(stop_id)
+    await make_db(d_id, state="snapshotted", snapshot_id=stop_id)
+    stub_boundaries(monkeypatch, session=aws)
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_task_security_groups", staticmethod(lambda s, arn: ["sg-t"]))
+
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    # 복원 요청은 받아들여졌고 DB 가 만들어지는 중이다 - snapshotted 로 되돌리면 작업 종료가 못 본다
+    body=await get_status(client, d_id)
+    assert body["status"] == "failed" and body["error_step"] == "provisioning_db"
+    assert (await get_row(d_id)).state == "restoring"
+    assert len(calls_of(aws, "restore_db_instance_from_db_snapshot")) == 1
+
+    aws.instance["restoring"]=0
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    assert (await get_status(client, d_id))["status"] == "running"
+    row=await get_row(d_id)
+    assert row.state == "available" and row.endpoint == "new.rds"
+    assert set(aws.snapshots) == {stop_id}
+
+
+@pytest.mark.asyncio
+async def test_restore_failure_before_request_returns_to_snapshotted(client, monkeypatch):
+    aws=Life_Aws(instance=None, fail={"create_security_group": client_error("InternalFailure", "boom")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **{**RUNNING, "status": "queued", "service_arn": None, "endpoint": None})
+    await make_db(d_id, state="snapshotted", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+    stub_boundaries(monkeypatch, session=aws)
+
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    assert (await get_status(client, d_id))["status"] == "failed"
+    assert (await get_row(d_id)).state == "snapshotted"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dry_run", [True, False])
+async def test_session_end_flags_live_restoring_instance_and_never_deletes_it(client, monkeypatch, dry_run):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+    aws.instance={"DBInstanceStatus": "creating", "restoring": 5}
+    d_id=await make(client, status="failed", error_step="provisioning_db", db_mode="create")
+    await make_db(d_id, state="restoring", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db, dry_run=dry_run)
+
+    assert len(report["failed"]) == 1
+    assert "DB(restoring)가 살아 있어 요금이 나가요" in report["failed"][0] and "[다시 켜기]" in report["failed"][0]
+    assert [m for m in names_of(aws) if m.startswith(("delete_", "create_", "restore_"))] == []
+    assert (await get_row(d_id)).state == "restoring"
+
+
+@pytest.mark.asyncio
+async def test_session_end_says_nothing_when_restoring_instance_does_not_exist(client, monkeypatch):
+    aws=Life_Aws(instance=None)
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="failed", error_step="provisioning_db", db_mode="create")
+    await make_db(d_id, state="restoring", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db)
+
+    assert report["failed"] == [] and report["databases"] == []
+
+
+@pytest.mark.asyncio
+async def test_session_end_resumes_interrupted_stop(client, monkeypatch):
+    aws=Life_Aws(instance=None)
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    stop_id=f"dw-stop-{d_id}-20261207000000"
+    aws.add_snapshot(stop_id)
+    await make_db(d_id, state="snapshotting", snapshot_id=stop_id)
+
+    async with AsyncSessionLocal() as db:
+        preview=await Deploy_Service.services_deploy_session_end(db, dry_run=True)
+    assert len(preview["databases"]) == 1 and aws.calls == []
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db, keep_images=True)
+
+    assert len(report["databases"]) == 1 and report["failed"] == []
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id == stop_id and calls_of(aws, "create_db_snapshot") == []
+
+
+@pytest.mark.asyncio
+async def test_session_end_image_purge_failure_still_stops_database(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+
+    def repo_fail(session, repository_name):
+        raise RuntimeError("ecr down")
+
+    monkeypatch.setattr(deploys_module.Express_Service, "services_express_delete_repository", staticmethod(repo_fail))
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db)
+
+    assert len(report["failed"]) == 1 and "ecr down" in report["failed"][0]
+    assert len(report["databases"]) == 1 and (await get_row(d_id)).state == "snapshotted"
+
+
+@pytest.mark.asyncio
+async def test_session_end_service_delete_failure_leaves_database_alone(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+
+    def service_fail(session, service_arn):
+        raise RuntimeError("ecs down")
+
+    monkeypatch.setattr(deploys_module.Express_Service, "services_express_delete", staticmethod(service_fail))
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db)
+
+    assert len(report["failed"]) == 1 and report["databases"] == []
+    assert aws.calls == [] and (await get_row(d_id)).state == "available"

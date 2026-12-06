@@ -128,6 +128,7 @@ async def run(dry_run:bool, keep_images:bool) -> int:
         print("\n방금 내린 서비스는 사라지는 데 몇 분 걸립니다. 계속 남아 있으면 python scripts/cleanup.py 로 확인하세요.")
 
     print("\n남겨 둔 것(무료): CloudFormation 스택·IAM 역할, GitHub 앱 설치, 배포 기록(data/wizard.db), .env")
+    print("남겨 둔 것(소액 요금): DB 비밀번호 비밀(Secrets Manager, 월 약 $0.40)·DB 스냅샷 / 삭제 정책 keep 으로 남긴 DB는 계속 요금이 나가요")
     print("이어서 하려면: aws login -> 서버 실행 -> 화면에서 멈춘 배포의 [다시 켜기]")
 
     # 끝난 것으로 착각하지 않게 맨 끝에 두고 0 이 아닌 값으로 끝낸다

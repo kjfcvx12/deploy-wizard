@@ -154,6 +154,8 @@ class Life_Client(Fake_Client):
         return {}
 
     def do_restore_db_instance_from_db_snapshot(self, **kw):
+        if self.aws.instance is not None:
+            raise client_error("DBInstanceAlreadyExists")
         self.aws.instance={"DBInstanceStatus": "creating", "restoring": self.aws.restore_polls}
         return {}
 

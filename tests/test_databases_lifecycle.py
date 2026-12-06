@@ -530,3 +530,82 @@ def test_restore_refuses_foreign_identifier_without_any_call():
         Database_Service.services_database_restore(aws, make_record(identifier="prod-db", snapshot_id="snap-1"), NAMES, lambda m: None)
 
     assert aws.calls == []
+
+
+# ---------- 끊긴 멈춤·복원 이어가기 (실패 시점 표시) ----------
+
+def test_stop_uses_given_snapshot_id():
+    aws=Life_Aws()
+
+    snapshot_id=Database_Service.services_database_stop(aws, make_record(), lambda m: None, snapshot_id="dw-stop-7-custom")
+
+    assert snapshot_id == "dw-stop-7-custom"
+    assert calls_of(aws, "create_db_snapshot")[0]["DBSnapshotIdentifier"] == "dw-stop-7-custom"
+    assert "dw-stop-7-custom" in aws.snapshots
+
+
+@pytest.mark.parametrize("instance", [None, "deleting"])
+def test_stop_resumes_without_new_snapshot_when_db_is_gone_and_snapshot_available(instance):
+    aws=Life_Aws(instance=instance)
+    aws.add_snapshot("dw-stop-7-custom")
+
+    snapshot_id=Database_Service.services_database_stop(aws, make_record(), lambda m: None, snapshot_id="dw-stop-7-custom")
+
+    assert snapshot_id == "dw-stop-7-custom"
+    assert calls_of(aws, "create_db_snapshot") == [] and calls_of(aws, "delete_db_instance") == []
+    assert aws.instance is None and calls_of(aws, "delete_security_group")
+
+
+def test_stop_resume_refuses_when_db_is_gone_and_snapshot_missing():
+    aws=Life_Aws(instance=None)
+
+    with pytest.raises(Database_Error, match="멈출 DB가 이미 없어요") as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, snapshot_id="dw-stop-7-custom")
+
+    assert not e.value.delete_requested
+
+
+def test_stop_error_before_delete_is_not_marked_delete_requested():
+    aws=Life_Aws(snapshot_final="failed")
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False and calls_of(aws, "delete_db_instance") == []
+
+
+def test_stop_error_after_delete_request_carries_snapshot_id(fake_time):
+    aws=Life_Aws(delete_polls=10**6)
+
+    with pytest.raises(Database_Error, match="삭제가") as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True and e.value.snapshot_id.startswith("dw-stop-7-")
+    assert e.value.snapshot_id in aws.snapshots
+
+
+def test_stop_delete_call_rejected_is_not_marked_delete_requested():
+    aws=Life_Aws(fail={"delete_db_instance": client_error("InvalidDBInstanceState")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False
+
+
+def test_restore_error_after_request_is_marked_restore_requested(fake_time):
+    aws=Life_Aws(instance=None, restore_polls=10**6)
+
+    with pytest.raises(Database_Error, match="준비 시간이") as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is True and calls_of(aws, "restore_db_instance_from_db_snapshot")
+
+
+def test_restore_error_before_request_is_not_marked_restore_requested():
+    aws=Life_Aws(instance=None, fail={"create_security_group": client_error("InternalFailure", "boom")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is False and calls_of(aws, "restore_db_instance_from_db_snapshot") == []

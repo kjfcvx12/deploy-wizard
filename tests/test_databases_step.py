@@ -78,9 +78,12 @@ async def test_prepare_saves_detected_need_row(db):
 @pytest.mark.asyncio
 async def test_prepare_keeps_parts_mapping_and_owner(db):
     deploy=await make_deploy(db)
+    # 주인은 호출한 쪽이 넘기지 않고 배포 기록에서 읽는다
+    deploy.u_id=5
+    await db.commit()
 
     need=await Database_Service.services_database_prepare(
-        db, deploy.d_id, found("DB_HOST", "DB_USER", "DB_NAME", "DB_PASSWORD"), ["psycopg2"], u_id=5)
+        db, deploy.d_id, found("DB_HOST", "DB_USER", "DB_NAME", "DB_PASSWORD"), ["psycopg2"])
 
     assert need.env_style == "parts"
     row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)

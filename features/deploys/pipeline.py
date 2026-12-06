@@ -296,7 +296,7 @@ class Deploy_Pipeline:
             # 데이터베이스가 필요한 앱인지 - 의존성 힌트와 환경변수 이름으로 감지만 한다 (만들지는 다음 단계에서 사용자가 고른 뒤)
             hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
             async with AsyncSessionLocal() as db:
-                need=await Database_Service.services_database_prepare(db, d_id, found, hints, u_id=deploy.u_id)
+                need=await Database_Service.services_database_prepare(db, d_id, found, hints)
             if isinstance(need, Database_Unsupported):
                 buffer.buffer_add(need.reason, 'warn')
             elif need is not None:

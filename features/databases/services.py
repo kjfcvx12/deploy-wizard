@@ -72,14 +72,22 @@ QUOTED_NAME_RE=re.compile(r'["\']([A-Za-z0-9][A-Za-z0-9_.\-]*)')
 DB_NOT_CREATABLE_STATES={'snapshotted', 'snapshotting', 'restoring', 'deleting', 'deleted'}
 # 스냅샷에서 복원할 수 있는 상태 - restoring 은 복원하다 서버가 꺼진 흔적이라 같은 복원을 이어서 한다
 DB_RESTORABLE_STATES={'snapshotted', 'restoring'}
+# 멈출 수 있는 상태 - snapshotting 은 멈추다 끊긴 흔적이라 같은 스냅샷 이름으로 이어서 끝낸다
+DB_STOPPABLE_STATES={'available', 'snapshotting'}
 # 삭제 방식 (deploy_databases.delete_policy)
 DB_DELETE_POLICIES=('snapshot', 'keep', 'drop')
 # 서비스를 만든 직후엔 describe 의 activeConfigurations 가 비어 있을 수 있다 - 작업 보안그룹을 이만큼 다시 읽어 본다 (간격은 settings.deploy_poll_seconds)
 DB_TASK_SG_TRIES=6
 
 
+# snapshot_id·delete_requested·restore_requested - 실패 시점까지 AWS 에서 일어난 일 (멈춤: 스냅샷 id, DB 삭제를 요청했는지 / 복원: 복원을 요청했는지). 부른 쪽이 기록 상태를 정하는 데 쓴다
 class Database_Error(Exception):
-    pass
+
+    def __init__(self, message:str="", snapshot_id:str|None=None, delete_requested:bool=False, restore_requested:bool=False):
+        super().__init__(message)
+        self.snapshot_id=snapshot_id
+        self.delete_requested=delete_requested
+        self.restore_requested=restore_requested
 
 
 # 사용자가 DB 를 만들지 아직 고르지 않았다 - 파이프라인이 needs_input 으로 멈춘다
@@ -212,8 +220,7 @@ class Database_Service:
     # 분석 단계의 DB 감지 - PostgreSQL 이 필요하면 deploy_databases 에 detected 로 기록한다 (이미 있으면 감지 내용만 갱신하고 상태·이름표는 그대로)
     # Database_Unsupported 와 None 은 아무것도 저장하지 않고 그대로 돌려준다. 커밋은 여기서 한다
     @staticmethod
-    async def services_database_prepare(db:AsyncSession, d_id:int, found:list[Env_Found], hints:list[str],
-                                        u_id:int|None=None) -> Database_Need | Database_Unsupported | None:
+    async def services_database_prepare(db:AsyncSession, d_id:int, found:list[Env_Found], hints:list[str]) -> Database_Need | Database_Unsupported | None:
         need=Database_Service.services_database_detect(found, hints)
         if not isinstance(need, Database_Need):
             return need
@@ -221,6 +228,10 @@ class Database_Service:
         detected={"engine": need.engine, "env_style": need.env_style, "env_names": json.dumps(need.env_names, ensure_ascii=False),
                   "need_json": need.model_dump_json()}
         if await Database_Crud.crud_database_get_by_d_id(db, d_id) is None:
+            # 주인은 배포 기록에서 읽는다 (deploys 가 이 파일을 임포트하므로 순환을 피해 함수 안에서 임포트한다)
+            from features.deploys.services import Deploy_Service
+
+            u_id=(await Deploy_Service.services_deploy_get_owned(db, d_id, None)).u_id
             names=Database_Service.services_database_names(d_id)
             await Database_Crud.crud_database_create(db, {"d_id": d_id, "u_id": u_id, "identifier": names.identifier,
                                                           "state": "detected", "delete_policy": "snapshot", **detected})
@@ -749,15 +760,46 @@ class Database_Service:
         return removed
 
 
+    # 이 스냅샷의 상태 - 없으면 None
+    @staticmethod
+    def services_database_snapshot_status(rds, snapshot_id:str) -> str|None:
+        try:
+            snaps=rds.describe_db_snapshots(DBSnapshotIdentifier=snapshot_id)["DBSnapshots"]
+        except ClientError as e:
+            if e.response["Error"]["Code"] == "DBSnapshotNotFound":
+                return None
+            raise Database_Service.services_database_aws_error(e) from None
+        except BotoCoreError as e:
+            raise Database_Service.services_database_aws_error(e) from None
+        return snaps[0]["Status"] if snaps else None
+
+
     # 멈춤 - 새 스냅샷이 available 이 된 뒤에만 DB 를 지운다. 스냅샷이 실패하면 DB 는 그대로 두고 Database_Error. 스냅샷 id 를 돌려준다
+    # snapshot_id 를 주면 그 이름으로 만든다 (부른 쪽이 먼저 기록해 두면, 끊긴 멈춤을 같은 이름으로 이어서 끝낼 수 있다). 없으면 지금 시각으로 짓는다
+    # 이어서 하기: DB 가 이미 지워졌거나(없음) 지우는 중이고 그 스냅샷이 available 이면 새로 만들지 않고 마무리만 한다
+    # 스냅샷이 available 이 된 뒤 DB 삭제 요청이 받아들여졌으면 이후 실패한 Database_Error 에 snapshot_id·delete_requested=True 를 달아 올린다
     @staticmethod
     def services_database_stop(session:boto3.Session, record:Database_Record, on_progress:Callable[[str], None],
-                               now:datetime|None=None) -> str:
+                               now:datetime|None=None, snapshot_id:str|None=None) -> str:
         names=Database_Service.services_database_names(record.d_id)
         Database_Service.services_database_check_owned(record, names)
         tags=[{"Key": settings.managed_tag_key, "Value": settings.managed_tag_value}]
-        snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
+        snapshot_id=snapshot_id or f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp(now)}"
         rds=session.client("rds")
+
+        status=Database_Service.services_database_instance_status(rds, record.identifier)
+        if status is None or status == "deleting":
+            if Database_Service.services_database_snapshot_status(rds, snapshot_id) != "available":
+                raise Database_Error("멈출 DB가 이미 없어요. AWS 콘솔의 RDS 에서 확인해 주세요")
+            on_progress("이전에 멈추던 DB예요. 스냅샷이 준비돼 있어 마무리합니다")
+            try:
+                if status == "deleting":
+                    Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
+            except Database_Error as e:
+                e.snapshot_id, e.delete_requested=snapshot_id, True
+                raise
+            Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
+            return snapshot_id
 
         on_progress("멈추기 전에 DB 스냅샷을 만듭니다")
         try:
@@ -778,7 +820,11 @@ class Database_Service:
             rds.delete_db_instance(DBInstanceIdentifier=record.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
         except (ClientError, BotoCoreError) as e:
             raise Database_Service.services_database_aws_error(e) from None
-        Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
+        try:
+            Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
+        except Database_Error as e:
+            e.snapshot_id, e.delete_requested=snapshot_id, True
+            raise
 
         Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
         return snapshot_id
@@ -818,9 +864,14 @@ class Database_Service:
 
         handles=Database_Handles(security_group_id=security_group_id, subnet_group_name=names.subnet_group,
                                  secret_arn=record.secret_arn, identifier=record.identifier)
-        endpoint=Database_Service.services_database_wait_available(session, record.identifier, on_progress)
-        if url_style_need is not None and endpoint.host != record.endpoint:
-            Database_Service.services_database_publish_url(session, record.secret_arn, url_style_need, endpoint, on_progress=on_progress)
+        # 복원 요청이 받아들여진 뒤의 실패 - DB 가 이미 만들어지는 중이라 부른 쪽이 복원 중(restoring)으로 남겨 이어서 하게 한다
+        try:
+            endpoint=Database_Service.services_database_wait_available(session, record.identifier, on_progress)
+            if url_style_need is not None and endpoint.host != record.endpoint:
+                Database_Service.services_database_publish_url(session, record.secret_arn, url_style_need, endpoint, on_progress=on_progress)
+        except Database_Error as e:
+            e.restore_requested=True
+            raise
         return handles, endpoint
 
 
@@ -929,22 +980,35 @@ class Database_Service:
 
     # ---------- 배포 단위 오케스트레이션 - DB 줄을 읽고, 동기 AWS 함수를 스레드로 돌리고, 상태를 커밋한다 ----------
 
-    # 멈춤 - available 인 DB 만. 스냅샷 -> DB 삭제가 끝나면 snapshotted. 실패하면 DB 는 그대로이니 available 로 되돌리고 다시 올린다. 스냅샷 id (할 일이 없으면 None)
+    # 멈춤 - available 인 DB(또는 끊긴 멈춤을 이어갈 snapshotting)만. 스냅샷 이름을 AWS 를 부르기 전에 기록해 두고(snapshotting), 스냅샷 -> DB 삭제가 끝나면 snapshotted. 스냅샷 id (할 일이 없으면 None)
+    # 이름을 먼저 기록하므로 서버가 꺼져도 snapshotting 으로 남아 같은 이름으로 이어서 끝낼 수 있다 (여기서 Exception 을 넓게 잡지 않는다)
+    # Database_Error: DB 삭제 요청 전이면 DB 가 살아 있으니 available (이번 스냅샷 이름은 기록에서 뺀다 - 남은 스냅샷은 다음 정리가 맡는다),
+    # 삭제 요청이 받아들여진 뒤면 DB 는 곧 사라지고 스냅샷은 안전하니 snapshotted 로 스냅샷 id 와 함께 남긴다. 어느 쪽이든 다시 올린다
     @staticmethod
     async def services_database_stop_for_deploy(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None]|None=None) -> str | None:
         row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
-        if row is None or row.state != 'available':
+        if row is None or row.state not in DB_STOPPABLE_STATES:
             return None
-        record=Database_Record.model_validate(row)
+        names=Database_Service.services_database_names(deploy.d_id)
         on_progress=buffer_add or (lambda message, level='info': None)
 
-        await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotting'})
-        await db.commit()
+        # 끊긴 멈춤은 기록해 둔 이름으로 잇는다. 이름이 없으면 새로 짓는다
+        if row.state == 'snapshotting' and row.snapshot_id:
+            snapshot_id=row.snapshot_id
+        else:
+            snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp()}"
+            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotting', "snapshot_id": snapshot_id})
+            await db.commit()
+        record=Database_Record.model_validate(row).model_copy(update={"state": 'snapshotting', "snapshot_id": snapshot_id})
+
         try:
-            snapshot_id=await asyncio.to_thread(Database_Service.services_database_stop, session, record, on_progress)
-        except Exception:
+            await asyncio.to_thread(Database_Service.services_database_stop, session, record, on_progress, None, snapshot_id)
+        except Database_Error as e:
             await db.rollback()
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available'})
+            if e.delete_requested:
+                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotted', "snapshot_id": e.snapshot_id or snapshot_id})
+            else:
+                await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "snapshot_id": None})
             await db.commit()
             raise
         await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotted', "snapshot_id": snapshot_id})
@@ -953,7 +1017,8 @@ class Database_Service:
 
 
     # 다시 켜기 - snapshotted(또는 복원하다 끊긴 restoring)인 DB 를 스냅샷에서 복원해 available 로. (새 접속 정보, 새 이름표, 복원에 쓴 스냅샷 id)
-    # 실패하면 스냅샷은 건드리지 않고 snapshotted 로 되돌린 뒤 다시 올린다. 이전 스냅샷 정리는 여기서 하지 않는다 (서비스가 running 이 된 뒤 prune_after_running)
+    # 복원 요청이 받아들여지기 전에 실패하면 snapshotted 로, 받아들여진 뒤에 실패하면 DB 가 만들어지는 중이니 restoring 으로 남겨 다시 켜기가 이어서 기다리게 한다 (스냅샷은 어느 쪽이든 그대로)
+    # 이전 스냅샷 정리는 여기서 하지 않는다 (서비스가 running 이 된 뒤 prune_after_running)
     @staticmethod
     async def services_database_restore_for_deploy(db:AsyncSession, session:boto3.Session, deploy,
                                                    buffer_add:Callable[..., None]) -> tuple[Database_Handles, Database_Endpoint, str]:
@@ -968,14 +1033,16 @@ class Database_Service:
 
         await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'restoring'})
         await db.commit()
+        requested=False
         try:
             handles, endpoint=await asyncio.to_thread(Database_Service.services_database_restore, session, record, names, buffer_add, url_style_need)
+            requested=True
             if DB_NETWORK_STRATEGY == 'custom_sg':
                 await asyncio.to_thread(Database_Service.services_database_allow_from, session, handles.security_group_id,
                                         handles.security_group_id, endpoint.port)
-        except Exception:
+        except Database_Error as e:
             await db.rollback()
-            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'snapshotted'})
+            await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'restoring' if requested or e.restore_requested else 'snapshotted'})
             await db.commit()
             raise
         await Database_Crud.crud_database_update(db, deploy.d_id, {"state": 'available', "security_group_id": handles.security_group_id,
@@ -983,6 +1050,13 @@ class Database_Service:
                                                                    "port": endpoint.port})
         await db.commit()
         return handles, endpoint, restored_id
+
+
+    # 만들거나 복원하다 끊긴 DB(creating·restoring)의 실제 상태 - 살아 있는 인스턴스의 상태 글, 없으면 None. 읽기만 한다 (작업 종료가 요금 새는 곳을 알린다)
+    @staticmethod
+    async def services_database_live_instance(session:boto3.Session, deploy) -> str | None:
+        names=Database_Service.services_database_names(deploy.d_id)
+        return await asyncio.to_thread(Database_Service.services_database_instance_status, session.client("rds"), names.identifier)
 
 
     # 다시 켠 뒤 이전 멈춤 스냅샷 정리 - 서비스가 running 이 된 뒤에만 부른다. 복원에 쓴 스냅샷 id 가 비면 아무것도 하지 않는다 (빈 id 로 정리하면 멈춤 스냅샷이 전부 지워진다)
