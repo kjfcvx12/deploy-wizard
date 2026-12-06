@@ -42,6 +42,7 @@ from features.incidents.services import Incident_Service
 from features.incidents.recovery import Recovery_Service
 from features.watches.services import Watch_Service
 from features.health.services import Health_Service
+from features.usage_reports.services import Usage_Report_Service
 from features.auth.services import Auth_Service
 
 
@@ -92,10 +93,13 @@ async def lifespan(app:FastAPI):
     # 헬스 감시 루프 - HEALTH_MONITOR_ENABLED 가 꺼져 있으면 None (D1)
     health_task=Health_Service.services_health_monitor_start()
 
+    # 월 사용량 요약 루프 - USAGE_REPORT_ENABLED 가 꺼져 있으면 None
+    report_task=Usage_Report_Service.services_usage_report_loop_start()
+
     yield
 
-    # 둘 다 먼저 취소한 뒤 하나씩 기다린다 - 한쪽 종료가 꼬여도 다른 쪽이 남지 않게
-    background_tasks=[task for task in (poll_task, health_task) if task is not None]
+    # 모두 먼저 취소한 뒤 하나씩 기다린다 - 한쪽 종료가 꼬여도 다른 쪽이 남지 않게
+    background_tasks=[task for task in (poll_task, health_task, report_task) if task is not None]
     for task in background_tasks:
         task.cancel()
     for task in background_tasks:

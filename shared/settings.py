@@ -112,6 +112,10 @@ class Settings(BaseSettings):
     health_timeout_seconds:int=Field(10, alias="HEALTH_TIMEOUT_SECONDS")
     health_retention_days:int=Field(7, alias="HEALTH_RETENTION_DAYS")
 
+    # 월 사용량 요약 - 매월 지난달 가동 시간과 추정 금액을 알림으로 보낸다 (알림 종류 usage_report 는 사용자가 켜야 간다). 이 주기마다 확인하고, 같은 달 요약은 한 번만 나간다
+    usage_report_enabled:bool=Field(True, alias="USAGE_REPORT_ENABLED")
+    usage_report_interval_seconds:int=Field(3600, alias="USAGE_REPORT_INTERVAL_SECONDS")
+
     # D1 - 자동 복구 한도 (Hard rule 3: 재시작·직전 정상 이미지로 되돌리기 둘뿐)
     recovery_max_attempts_per_incident:int=Field(2, alias="RECOVERY_MAX_ATTEMPTS_PER_INCIDENT")
     recovery_daily_limit:int=Field(6, alias="RECOVERY_DAILY_LIMIT")
