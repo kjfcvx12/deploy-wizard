@@ -171,7 +171,7 @@ async def test_pipeline_runs_provisioning_db_between_pushing_and_deploying(clien
     await set_deploy(d_id, db_mode="create")
     seen_network=[]
 
-    async def fake_step(db, session, deploy, buffer_add):
+    async def fake_step(db, session, deploy, buffer_add, info=None):
         calls["order"].append("db_step")
         return {"DB_HOST": "h.example"}, {"DATABASE_URL": f"{SECRET_ARN}:url::"}, {"securityGroups": ["sg-1"]}
 
@@ -216,7 +216,7 @@ async def test_pipeline_db_values_replace_user_env_of_same_name_and_merge_the_re
         await Env_Service.services_env_update(db, d_id, "LOG_LEVEL", Env_Update(value="info"))
         await Env_Service.services_env_update(db, d_id, "DATABASE_URL", Env_Update(value="postgres://manual"))
 
-    async def fake_step(db, session, deploy, buffer_add):
+    async def fake_step(db, session, deploy, buffer_add, info=None):
         return {"DB_HOST": "h.example"}, {"DATABASE_URL": f"{SECRET_ARN}:url::"}, None
 
     monkeypatch.setattr(Database_Service, "services_database_step", staticmethod(fake_step))
@@ -240,7 +240,7 @@ async def test_pipeline_db_names_do_not_block_on_pending_env(client, monkeypatch
     calls=stub_boundaries(monkeypatch, DB_FOUND, ["psycopg"])
     await set_deploy(d_id, db_mode="create")
 
-    async def fake_step(db, session, deploy, buffer_add):
+    async def fake_step(db, session, deploy, buffer_add, info=None):
         return {}, {"DATABASE_URL": f"{SECRET_ARN}:url::"}, None
 
     monkeypatch.setattr(Database_Service, "services_database_step", staticmethod(fake_step))
@@ -388,7 +388,7 @@ async def test_resume_at_deploying_announces_step_when_db_is_not_available(clien
     await set_built(d_id, status="queued", db_mode="create")
     await make_row(d_id, state="failed")
 
-    async def fake_step(db, session, deploy, buffer_add):
+    async def fake_step(db, session, deploy, buffer_add, info=None):
         calls["order"].append("db_step")
         return {}, {"DATABASE_URL": f"{SECRET_ARN}:url::"}, None
 

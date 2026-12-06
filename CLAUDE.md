@@ -55,7 +55,7 @@ Deps: `features/* -> shared/*` ok · `shared/* -> features/*` never · feature-t
 ```
 queued -> cloning -> analyzing -> generating -> building -> pushing -> (provisioning_db ->) (needs_input ->) deploying -> running
                          (any step) -> failed
-running -> stopped -> queued -> deploying -> running      (stop keeps the image; start skips clone/build/push)
+running -> stopped -> queued -> (provisioning_db ->) deploying -> running      (stop keeps the image; start skips clone/build/push; provisioning_db restores a stopped DB from its snapshot)
 running|failed|stopped|needs_input -> deleting -> deleted
 ```
 Change in three places together: `features/deploys/models.py` comment, `PROGRESS_STATUSES` in `features/deploys/pipeline.py`, `features/deploys/ui/constants.js`.

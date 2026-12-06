@@ -132,6 +132,7 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 | 3 | `generating` | 정식: 템플릿+LLM 빈칸 (빌드 뒤 **root 가 아닌 사용자**로 실행: Node `node`, Python `app`(uid 10001). 1024 미만 포트는 root 만 열 수 있어 root 유지) / 실험: LLM 순수 생성 / 레포에 Dockerfile 있으면 그대로 (둘 다 사용자 변경 없음) | `dockerfiles` |
 | 4 | `building` | `docker build --platform linux/amd64`. 실패 시 Dockerfile 자가수정 (정식 2회·실험 1회, Docker 엔진 연결 불가 오류는 제외) | `builds` + `dockerfiles` |
 | 5 | `pushing` | ECR 리포지토리 생성, 로그인(매번 새 토큰), 푸시 | `builds` |
+| 5b | `provisioning_db` | (PostgreSQL 앱이고 사용자가 만들기를 골랐을 때만) 서브넷 그룹·보안그룹·비밀·RDS 생성 → `available` 대기 → 컨테이너에 넣을 비밀 참조 만들기. 아직 안 골랐으면 `needs_input` 으로 멈춘다. 멈춘 DB(`snapshotted`)는 스냅샷에서 복원한다. 이미 `available` 이면 건너뛴다 | `databases` |
 | ⏸ | `needs_input` | 첫 배포에서 값이 빈 필수 환경변수가 있으면 `deploying` 직전에 멈춰 사용자 입력을 기다린다. 실패가 아니라 대기다 — `PROGRESS_STATUSES`에 넣지 않아 재시작 복구(`pipeline_recover`)가 건드리지 않는다. `POST /env/continue`로 `deploying`부터 이어 간다 | `envvars` |
 | 6 | `deploying` | Express Mode 서비스 생성(또는 갱신, 일반 설정 값은 `primaryContainer.environment`로) → 배포 완료까지 폴링 | `express` |
 | 7 | `running` | 주소 저장 | |
@@ -141,6 +142,7 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 - 로그는 작업 스레드에서 `Deploy_Log_Buffer`에 쌓이고 1초마다 DB에 쓴다. 화면은 `GET /logs?after=`로 새 줄만 가져간다.
 - 환경변수 **값**은 로그·API 응답·AI 프롬프트·에러 글 어디에도 싣지 않는다. 스캐너는 `.env` 같은 제외 파일을 열지 않고, `.env.example`·compose는 이름만 읽는다. 로그에는 개수와 이름만 남긴다.
 - 서비스 ARN은 **받자마자** 저장한다. 이후에 실패해도 정리할 수 있어야 한다.
+- DB 와 멈춤·삭제 (M7): [멈춤]은 서비스를 내린 **뒤** DB 를 스냅샷 -> 삭제(`snapshotted`)한다. DB 만 못 멈추면 멈춤은 그대로 끝내고 경고를 남기며, 이때는 `services_deploy_stop_database` 나 작업 종료가 다시 멈춘다. [다시 켜기]는 이미지가 있으면 `provisioning_db`(복원)부터 시작하고, 서비스가 `running` 이 된 **뒤에만** 이전 멈춤 스냅샷을 정리한다 (복원·`running` 실패 시 아무것도 지우지 않음). 작업 종료는 떠 있는 DB 를 같은 길로 멈추고(`databases` 보고), 비밀·스냅샷은 남긴다. 삭제는 `snapshot`·`keep`·`drop` 정책대로 서비스·이미지 삭제 **뒤** DB 를 처리하며, DB 처리가 실패하면 배포를 `deleted` 로 표시하지 않고 다시 누르면 이어서 지운다.
 - 서버가 재시작되면 진행 중이던 배포는 `failed`로 돌려놓는다 (`pipeline_recover`).
 - (M6) 코드 변경 감지 폴링(`Watch_Service.services_watch_poll_loop`)은 `main.py`의 `lifespan()`에서 시작하는 별도 백그라운드 태스크다. `pipeline_recover`(한 번 await, 시작을 막음)와 다르게 서버가 떠 있는 동안 계속 돌고, 종료 시 `cancel()` + await로 정리한다.
 - `[다시 배포]`는 처음부터 돌지 않는다. `error_step` 앞의 단계는 저장된 값(커밋, 판별 결과, Dockerfile, 이미지 주소)이 있으면 건너뛴다 (`pipeline_resume_from`). `pushing` 실패는 로컬 이미지가 남아 있을 때만 `building`도 건너뛴다 — `docker image inspect`로 확인한다.

@@ -20,6 +20,7 @@ from features.repos.scheme import Repo_Remote
 from features.express.services import Express_Service
 from features.accounts.services import Aws_Account_Service, Github_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT
 from features.envvars.services import Env_Service
+from features.databases.services import Database_Service, DB_RESTORABLE_STATES, DB_DELETE_POLICIES
 from features.incidents.services import Incident_Service
 from features.pricing.services import Pricing_Service, MAX_PLANNED_HOURS
 
@@ -414,6 +415,19 @@ class Deploy_Service:
             session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
             await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
 
+            # 서비스는 이미 내렸다 - DB 를 못 멈춰도 멈춤은 끝내고, DB 가 켜져 있다는 경고만 남긴다 (DB 요금은 [멈춤]을 다시 누르거나 작업 종료로 멈춘다)
+            log_rows=[]
+            try:
+                await Database_Service.services_database_stop_for_deploy(
+                    db, session, deploy, lambda message, level='info': log_rows.append((level, message)))
+            except Exception as e:
+                await db.rollback()
+                log_rows.append(('warn', "DB를 멈추지 못했어요 - DB는 그대로 켜져 있어 요금이 계속 나옵니다. "
+                                         f"잠시 뒤 [멈춤]을 다시 누르거나 작업 종료를 실행하세요 :{mask_text(str(e))[:300]}"))
+            if log_rows:
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
+                                                                   for level, message in log_rows])
+
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None})
 
             await db.commit()
@@ -433,6 +447,37 @@ class Deploy_Service:
                                 detail=f"배포 멈춤 실패 :{mask_text(str(e))}")
 
 
+    # DB 만 멈추기 - 멈춤 때 DB 를 못 멈춘 배포(서비스는 stopped, DB 는 켜져 있음)를 다시 시도한다. 멈춘 배포이고 DB 가 떠 있을 때만 (아니면 409)
+    @staticmethod
+    async def services_deploy_stop_database(db:AsyncSession, d_id:int, u_id:int|None=None) -> dict:
+        try:
+            deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
+
+            if deploy.status != 'stopped':
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='멈춘 배포의 DB만 따로 멈출 수 있습니다')
+
+            if await Database_Service.services_database_state(db, d_id) != 'available':
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                    detail='멈출 DB가 없습니다 (이미 멈췄거나 DB가 없는 배포입니다)')
+
+            session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+            snapshot_id=await Database_Service.services_database_stop_for_deploy(db, session, deploy)
+            return {'message': 'DB 멈춤', 'snapshot_id': snapshot_id}
+
+        except HTTPException:
+            raise
+
+        except Aws_Binding_Error as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(e))
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"DB 멈춤 실패 :{mask_text(str(e))}")
+
+
     # 다시 켜기 - 멈춘 배포를 남겨 둔 이미지로 다시 띄운다 (클론·빌드·푸시 없이 배포 단계만). 사용자가 버튼을 눌렀을 때만
     @staticmethod
     async def services_deploy_start(db:AsyncSession, d_id:int, u_id:int|None=None):
@@ -445,8 +490,9 @@ class Deploy_Service:
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
-            # 이미지가 남아 있으면 배포 단계부터, 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
-            start_step='deploying' if deploy.image_uri else None
+            # 이미지가 남아 있으면 배포 단계부터(멈춘 DB 가 있으면 DB 복원부터), 없으면(저장소를 따로 지운 경우) 평소처럼 이어하기 규칙을 따른다
+            db_stopped=deploy.db_mode == 'create' and await Database_Service.services_database_state(db, d_id) in DB_RESTORABLE_STATES
+            start_step=('provisioning_db' if db_stopped else 'deploying') if deploy.image_uri else None
 
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued"})
 
@@ -476,7 +522,7 @@ class Deploy_Service:
     # dry_run 이면 무엇을 할지만 돌려준다. 사용자가 "작업 종료"를 지시했을 때만 실제로 돌린다 (CLAUDE.md "End of session")
     @staticmethod
     async def services_deploy_session_end(db:AsyncSession, keep_images:bool=False, dry_run:bool=False) -> dict:
-        report={"stopped": [], "purged": [], "in_progress": [], "failed": []}
+        report={"stopped": [], "purged": [], "databases": [], "in_progress": [], "failed": []}
 
         for deploy in await Deploy_Crud.crud_deploy_get_all(db):
             d_id, name=deploy.d_id, f"#{deploy.d_id} {deploy.repo_url}"
@@ -486,8 +532,10 @@ class Deploy_Service:
                 continue
 
             purge=bool(deploy.repository_name) and not keep_images
+            # 떠 있는 DB 가 있으면 서비스·이미지가 없어도 건너뛰지 않는다 - DB 요금이 계속 난다
+            db_live=await Database_Service.services_database_state(db, d_id) == 'available'
 
-            if not deploy.service_arn and not purge:
+            if not deploy.service_arn and not purge and not db_live:
                 continue
 
             try:
@@ -527,13 +575,25 @@ class Deploy_Service:
             except Exception as e:
                 await db.rollback()
                 report["failed"].append(f"{name} :{mask_text(str(e))}")
+                continue
+
+            # DB 는 서비스·이미지를 정리한 뒤에 멈춘다 (스냅샷 -> 삭제). 못 멈춰도 위의 정리는 그대로 두고 실패로만 보고한다
+            if db_live:
+                try:
+                    if not dry_run:
+                        await Database_Service.services_database_stop_for_deploy(db, session, deploy)
+                    report["databases"].append(name)
+                except Exception as e:
+                    await db.rollback()
+                    report["failed"].append(f"{name} DB 멈춤 :{mask_text(str(e))}")
 
         return report
 
 
-    # 배포 삭제 - AWS 리소스 정리. 사용자가 확인한 뒤에만 부른다
+    # 배포 삭제 - AWS 리소스 정리. 사용자가 확인한 뒤에만 부른다. db_policy 는 DB 를 어떻게 할지 (snapshot·keep·drop, 없으면 기록된 값)
+    # 서비스·이미지를 지운 뒤 DB 를 처리하고, DB 처리가 실패하면 지운 것만 기록하고 배포는 삭제로 표시하지 않는다 - 같은 요청을 다시 하면 이어서 지운다
     @staticmethod
-    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None) -> dict:
+    async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None) -> dict:
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
 
@@ -541,10 +601,18 @@ class Deploy_Service:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='진행 중인 배포는 삭제할 수 없습니다')
 
-            service_arn, repository_name=deploy.service_arn, deploy.repository_name
-            deleted=[]
+            if db_policy is not None and db_policy not in DB_DELETE_POLICIES:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
+                                    detail='DB 삭제 방식이 올바르지 않습니다 (snapshot·keep·drop 중 하나)')
 
-            if service_arn or repository_name:
+            service_arn, repository_name, previous_status=deploy.service_arn, deploy.repository_name, deploy.status
+            db_state=await Database_Service.services_database_state(db, d_id)
+            # 만든 적 없는(detected) 기록이나 이미 지운 기록은 AWS 를 부를 일이 없다
+            db_live=db_state is not None and db_state not in ('detected', 'deleted')
+            deleted=[]
+            session=None
+
+            if service_arn or repository_name or db_live:
                 session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
 
                 if service_arn:
@@ -555,6 +623,24 @@ class Deploy_Service:
                     await asyncio.to_thread(Express_Service.services_express_delete_repository, session, repository_name)
                     deleted.append(repository_name)
 
+            gone={"endpoint": None, "running_since": None}
+            if service_arn:
+                gone.update({"service_arn": None, "service_name": None})
+            if repository_name:
+                gone.update({"repository_name": None, "image_uri": None})
+
+            database=None
+            try:
+                database=await Database_Service.services_database_delete_for_deploy(db, session, deploy, db_policy)
+            except Exception:
+                # 서비스·이미지는 이미 지웠다 - 지운 것을 기록하고(떠 있다고 남기지 않는다) 배포는 그대로 둔 채 오류를 올린다
+                await db.rollback()
+                await Deploy_Crud.crud_deploy_update(db, d_id, {**gone, **({"status": 'stopped'} if previous_status == 'running' else {})})
+                if repository_name:
+                    await Deploy_Crud.crud_deploy_release_move_state(db, d_id, 'previous', 'old')
+                await db.commit()
+                raise
+
             await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "deleted", "endpoint": None, "running_since": None})
 
             # 저장소를 지웠으면 직전 버전(previous)의 이미지도 없다 - 되돌리기 대상에서 뺀다
@@ -562,7 +648,10 @@ class Deploy_Service:
                 await Deploy_Crud.crud_deploy_release_move_state(db, d_id, 'previous', 'old')
 
             await db.commit()
-            return {'message':'배포 삭제', 'deleted': deleted}
+            result={'message':'배포 삭제', 'deleted': deleted}
+            if database is not None:
+                result['database']=database
+            return result
 
         except HTTPException:
             raise

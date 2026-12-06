@@ -28,8 +28,9 @@ from features.express.services import Express_Service
 # 작업 종료 - 요금이 나가는 것을 모두 멈추고, 다음에 그대로 이어서 할 수 있게 한다 (CLAUDE.md "End of session")
 #   - 떠 있는 배포: ECS 서비스를 내린다. 기록은 `stopped`로 남는다
 #   - 올려 둔 이미지: ECR 저장소를 지운다 (--keep-images 면 남긴다. 다시 켤 때 빌드를 건너뛰는 대신 저장 요금이 조금 나간다)
+#   - 떠 있는 DB(RDS): 스냅샷을 만든 뒤 DB 를 지운다 (다시 켜면 스냅샷에서 복원한다)
 #   - 콘솔에 올렸던 템플릿 파일: S3 에서 지운다
-# 남기는 것(무료): CloudFormation 스택과 IAM 역할, GitHub 앱 설치, data/wizard.db, .env
+# 남기는 것(무료): CloudFormation 스택과 IAM 역할, GitHub 앱 설치, data/wizard.db, .env (DB 비밀번호 비밀·DB 스냅샷은 소액 요금이 남는다)
 # 이어서 하기: aws login -> 서버 실행 -> 화면에서 멈춘 배포의 [다시 켜기]
 #
 # python scripts/session_end.py                  무엇을 멈출지 보기만
@@ -39,6 +40,7 @@ from features.express.services import Express_Service
 LABELS={
     "stopped": "서비스 내림",
     "purged": "이미지 삭제",
+    "databases": "DB 스냅샷 후 삭제",
     "in_progress": "진행 중이라 건너뜀 (끝난 뒤 다시 실행하세요)",
     "failed": "실패",
 }
@@ -109,7 +111,7 @@ async def run(dry_run:bool, keep_images:bool) -> int:
     for key, label in LABELS.items():
         for item in report[key]:
             touched=True
-            print(f"  {label}{' 예정' if dry_run and key in ('stopped', 'purged') else ''}  {item}")
+            print(f"  {label}{' 예정' if dry_run and key in ('stopped', 'purged', 'databases') else ''}  {item}")
 
     if not touched:
         print("  멈출 배포가 없습니다. 떠 있는 서비스도, 올려 둔 이미지도 없습니다." + (" (단, 연결 계정은 확인하지 못했습니다 - 아래 안내)" if unmigrated else ""))

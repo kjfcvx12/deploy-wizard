@@ -380,6 +380,7 @@ class Deploy_Pipeline:
         # 6. DB 준비 - DB 가 필요한 앱이고 사용자가 '만들지 않기'를 고르지 않았을 때만. 아직 안 골랐으면 묻고 멈춘다
         # 이미 만든 DB 는 건너뛰고 접속 값만 다시 만든다 (이어하기·다시 배포·멈춘 뒤 다시 켜기)
         db_environment, db_secrets, db_network={}, {}, None
+        db_info={}
         async with AsyncSessionLocal() as db:
             db_state=await Database_Service.services_database_state(db, d_id)
         has_db=db_state is not None and deploy.db_mode != 'none'
@@ -392,7 +393,7 @@ class Deploy_Pipeline:
 
             try:
                 async with AsyncSessionLocal() as db:
-                    db_environment, db_secrets, db_network=await Database_Service.services_database_step(db, session, deploy, buffer.buffer_add)
+                    db_environment, db_secrets, db_network=await Database_Service.services_database_step(db, session, deploy, buffer.buffer_add, info=db_info)
             except Database_Pending:
                 # 첫 배포의 환경변수 입력 대기처럼 실패가 아니라 대기다. 이미지는 그대로 둔다
                 await Deploy_Pipeline.pipeline_update(d_id, status='needs_input')
@@ -465,6 +466,14 @@ class Deploy_Pipeline:
         await Deploy_Pipeline.pipeline_update(d_id, **running_fields)
         await Deploy_Pipeline.pipeline_release_record(d_id, buffer)
         Deploy_Pipeline.pipeline_notify(d_id, 'deploy_succeeded', buffer)
+
+        # 멈춘 DB 를 복원해 서비스가 running 이 된 뒤에만 이전 멈춤 스냅샷을 정리한다 - 정리가 실패해도 이미 뜬 배포를 실패로 만들지 않는다
+        if db_info.get("restored_snapshot_id"):
+            try:
+                async with AsyncSessionLocal() as db:
+                    await Database_Service.services_database_prune_after_running(db, session, deploy, db_info["restored_snapshot_id"], buffer.buffer_add)
+            except Exception as e:
+                buffer.buffer_add(f"이전 스냅샷 정리를 건너뜁니다 ({type(e).__name__})", 'warn')
 
         await asyncio.to_thread(Build_Service.services_build_remove_local, [image_tag, image_uri])
 
