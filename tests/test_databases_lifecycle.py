@@ -611,22 +611,109 @@ def test_restore_error_before_request_is_not_marked_restore_requested():
     assert e.value.restore_requested is False and calls_of(aws, "restore_db_instance_from_db_snapshot") == []
 
 
-def test_stop_delete_call_botocore_error_is_marked_delete_requested():
-    from botocore.exceptions import ReadTimeoutError
-    aws=Life_Aws(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example")})
+from botocore.exceptions import ReadTimeoutError, EndpointConnectionError, ClientError
+
+
+def server_error(code="ServiceUnavailable", status=503) -> ClientError:
+    return ClientError({"Error": {"Code": code, "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": status}}, "DeleteDBInstance")
+
+
+# 모호한 실패 뒤 DB 가 지우는 중으로 보이면 삭제 요청으로 본다
+@pytest.mark.parametrize("error", [ReadTimeoutError(endpoint_url="https://rds.example"), server_error()])
+def test_stop_ambiguous_delete_failure_with_db_deleting_is_delete_requested(error):
+    aws=Life_Aws()
+
+    def fail():
+        aws.instance={"DBInstanceStatus": "deleting"}
+        return error
+    aws.fail["delete_db_instance"]=fail
 
     with pytest.raises(Database_Error) as e:
         Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
 
-    assert e.value.delete_requested is True and e.value.snapshot_id.startswith("dw-stop-7-")
+    assert e.value.delete_requested is True and e.value.snapshot_id.startswith("dw-stop-7-") and e.value.resumable is False
 
 
-def test_stop_delete_call_server_error_is_marked_delete_requested():
-    from botocore.exceptions import ClientError
-    error=ClientError({"Error": {"Code": "InternalFailure", "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": 500}}, "DeleteDBInstance")
-    aws=Life_Aws(fail={"delete_db_instance": error})
+def test_stop_ambiguous_delete_failure_with_db_gone_is_delete_requested():
+    aws=Life_Aws()
+
+    def fail():
+        aws.instance=None
+        return ReadTimeoutError(endpoint_url="https://rds.example")
+    aws.fail["delete_db_instance"]=fail
 
     with pytest.raises(Database_Error) as e:
         Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
 
     assert e.value.delete_requested is True
+
+
+# 연결도 못 했거나 서버 오류인데 DB 가 살아 있으면 삭제 요청으로 보지 않고 이어서 할 수 있게 표시한다
+@pytest.mark.parametrize("error", [EndpointConnectionError(endpoint_url="https://rds.example"), server_error(), server_error("InternalFailure", 500)])
+def test_stop_ambiguous_delete_failure_with_db_alive_is_resumable_not_delete_requested(error):
+    aws=Life_Aws(fail={"delete_db_instance": error})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False and e.value.resumable is True and e.value.snapshot_id.startswith("dw-stop-7-")
+
+
+def test_stop_ambiguous_delete_failure_with_failing_status_check_is_resumable():
+    # 1번째 describe(멈추기 전 확인)는 되고 2번째(실패 뒤 확인)가 실패한다
+    aws=Life_Aws(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example"),
+                       "describe_db_instances": [None, client_error("ThrottlingException")]})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False and e.value.resumable is True
+
+
+def test_stop_clean_rejection_is_neither_delete_requested_nor_resumable():
+    aws=Life_Aws(fail={"delete_db_instance": client_error("InvalidDBInstanceState")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_stop(aws, make_record(), lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False and e.value.resumable is False
+
+
+# 복원 호출의 모호한 실패 - DB 를 한 번 확인해 없으면 요청이 안 간 것
+def test_restore_ambiguous_failure_with_db_missing_is_not_requested():
+    aws=Life_Aws(instance=None, fail={"restore_db_instance_from_db_snapshot": ReadTimeoutError(endpoint_url="https://rds.example")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is False
+
+
+@pytest.mark.parametrize("error", [ReadTimeoutError(endpoint_url="https://rds.example"), server_error("InternalFailure", 500)])
+def test_restore_ambiguous_failure_with_db_alive_is_requested(error):
+    aws=Life_Aws(instance=None, fail={"restore_db_instance_from_db_snapshot": error})
+    aws.instance={"DBInstanceStatus": "creating", "restoring": 5}
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is True
+
+
+def test_restore_ambiguous_failure_with_failing_status_check_is_requested():
+    aws=Life_Aws(instance=None, fail={"restore_db_instance_from_db_snapshot": ReadTimeoutError(endpoint_url="https://rds.example"),
+                                      "describe_db_instances": client_error("ThrottlingException")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is True
+
+
+def test_restore_clean_rejection_is_not_requested():
+    aws=Life_Aws(instance=None, fail={"restore_db_instance_from_db_snapshot": client_error("InvalidDBSnapshotState")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
+
+    assert e.value.restore_requested is False

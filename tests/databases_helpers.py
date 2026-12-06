@@ -39,6 +39,11 @@ class Fake_Client:
         def call(**kwargs):
             self.aws.calls.append((self.service, method, kwargs))
             error=self.aws.fail.get(method)
+            # 목록이면 호출 순서대로 하나씩 (None 은 성공), 함수면 호출해서 돌려준 오류(또는 None)를 쓴다
+            if isinstance(error, list):
+                error=error.pop(0) if error else None
+            elif callable(error) and not isinstance(error, Exception):
+                error=error()
             if error is not None:
                 raise error
             return getattr(self, f"do_{method}")(**kwargs)

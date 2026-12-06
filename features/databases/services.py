@@ -80,14 +80,16 @@ DB_DELETE_POLICIES=('snapshot', 'keep', 'drop')
 DB_TASK_SG_TRIES=6
 
 
-# snapshot_id·delete_requested·restore_requested - 실패 시점까지 AWS 에서 일어난 일 (멈춤: 스냅샷 id, DB 삭제를 요청했는지 / 복원: 복원을 요청했는지). 부른 쪽이 기록 상태를 정하는 데 쓴다
+# snapshot_id·delete_requested·restore_requested·resumable - 실패 시점까지 AWS 에서 일어난 일 (멈춤: 스냅샷 id, DB 삭제를 요청했는지 / 복원: 복원을 요청했는지). 부른 쪽이 기록 상태를 정하는 데 쓴다
 class Database_Error(Exception):
 
-    def __init__(self, message:str="", snapshot_id:str|None=None, delete_requested:bool=False, restore_requested:bool=False):
+    def __init__(self, message:str="", snapshot_id:str|None=None, delete_requested:bool=False, restore_requested:bool=False, resumable:bool=False):
         super().__init__(message)
         self.snapshot_id=snapshot_id
         self.delete_requested=delete_requested
         self.restore_requested=restore_requested
+        # 멈춤 중 모호하게 실패했고 DB 가 사라졌다고 확인하지 못했다 - 기록을 snapshotting 으로 남겨 이어서 끝내게 한다
+        self.resumable=resumable
 
 
 # 사용자가 DB 를 만들지 아직 고르지 않았다 - 파이프라인이 needs_input 으로 멈춘다
@@ -618,6 +620,15 @@ class Database_Service:
         return instances[0]["DBInstanceStatus"] if instances else None
 
 
+    # 모호하게 실패한 호출 뒤에 DB 를 한 번 확인한다 - (확인했는지, 상태 또는 없으면 None). 확인 자체가 실패해도 올리지 않는다
+    @staticmethod
+    def services_database_probe(rds, identifier:str) -> tuple[bool, str|None]:
+        try:
+            return True, Database_Service.services_database_instance_status(rds, identifier)
+        except Exception:
+            return False, None
+
+
     # 기록의 이름이 마법사 이름 규칙(dw-db-<번호>)이 아니면 건드리지 않는다 - 남의 DB·그룹을 잘못 지우지 않게
     @staticmethod
     def services_database_check_owned(record:Database_Record, names:Database_Names) -> None:
@@ -819,16 +830,16 @@ class Database_Service:
         on_progress("스냅샷이 준비됐어요. DB 를 지웁니다")
         try:
             rds.delete_db_instance(DBInstanceIdentifier=record.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
-        except ClientError as e:
+        except (ClientError, BotoCoreError) as e:
             error=Database_Service.services_database_aws_error(e)
-            # 서버 쪽 오류(5xx)는 삭제를 받아 놓고 응답만 못 준 것일 수 있다 - 깨끗한 거절(4xx)만 삭제 요청이 안 간 것으로 본다
-            if e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
-                error.snapshot_id, error.delete_requested=snapshot_id, True
-            raise error from None
-        except BotoCoreError as e:
-            # 읽기 시간 초과 같은 모호한 실패 - 삭제가 받아들여졌을 수 있다. 스냅샷은 available 이라 안전하다
-            error=Database_Service.services_database_aws_error(e)
-            error.snapshot_id, error.delete_requested=snapshot_id, True
+            # 깨끗한 거절(4xx)이 아니면(연결·시간 초과·자격 증명 오류, 서버 쪽 5xx) 삭제가 갔는지 모른다 - 추측하지 않고 DB 를 한 번 확인한다
+            # 사라졌거나 지우는 중이면 삭제 요청으로, 살아 있거나 확인을 못 했으면 snapshotting 으로 남겨 이어서 끝내게 한다 (snapshotted 로 두면 살아 있는 DB 를 아무도 못 본다)
+            if isinstance(e, BotoCoreError) or e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
+                known, now_status=Database_Service.services_database_probe(rds, record.identifier)
+                if known and now_status in (None, "deleting"):
+                    error.snapshot_id, error.delete_requested=snapshot_id, True
+                else:
+                    error.snapshot_id, error.resumable=snapshot_id, True
             raise error from None
         try:
             Database_Service.services_database_wait_gone(session, record.identifier, on_progress)
@@ -863,10 +874,16 @@ class Database_Service:
                 rds.restore_db_instance_from_db_snapshot(
                     DBInstanceIdentifier=record.identifier, DBSnapshotIdentifier=record.snapshot_id, DBInstanceClass=DB_INSTANCE_CLASS,
                     VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group, PubliclyAccessible=False, Tags=tags)
-            except ClientError as e:
-                if e.response["Error"]["Code"] != "DBInstanceAlreadyExists":
-                    raise
-                on_progress("이전에 복원하던 DB 를 이어서 씁니다")
+            except (ClientError, BotoCoreError) as e:
+                if isinstance(e, ClientError) and e.response["Error"]["Code"] == "DBInstanceAlreadyExists":
+                    on_progress("이전에 복원하던 DB 를 이어서 씁니다")
+                else:
+                    error=Database_Service.services_database_aws_error(e)
+                    # 모호한 실패(연결·시간 초과, 5xx)는 복원이 갔는지 모른다 - DB 를 한 번 확인해 없으면 요청이 안 간 것, 있거나 확인을 못 했으면 간 것으로 본다
+                    if isinstance(e, BotoCoreError) or e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
+                        known, now_status=Database_Service.services_database_probe(rds, record.identifier)
+                        error.restore_requested=not known or now_status is not None
+                    raise error from None
         except Database_Error:
             raise
         except (ClientError, BotoCoreError) as e:
@@ -1020,9 +1037,9 @@ class Database_Service:
             await db.rollback()
             if e.delete_requested:
                 await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotted', "snapshot_id": e.snapshot_id or snapshot_id})
-            elif not resumed:
+            elif not resumed and not e.resumable:
                 await Database_Crud.crud_database_update(db, d_id, {"state": 'available', "snapshot_id": None})
-            # 이어서 하던 멈춤의 실패는 기록을 그대로 둔다 - DB 가 이미 지워지는 중일 수 있어 snapshotting(이름 포함)으로 남겨야 다시 이어갈 수 있다
+            # 이어서 하던 멈춤, 또는 DB 가 사라졌다고 확인하지 못한 모호한 실패는 기록을 그대로 둔다 - DB 가 이미 지워지는 중일 수 있어 snapshotting(이름 포함)으로 남겨야 다시 이어갈 수 있다
             await db.commit()
             raise
         await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotted', "snapshot_id": snapshot_id})

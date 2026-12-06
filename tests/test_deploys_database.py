@@ -4,7 +4,7 @@ import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
 from fastapi import HTTPException
 
-from botocore.exceptions import ReadTimeoutError, ClientError
+from botocore.exceptions import ReadTimeoutError, ClientError, EndpointConnectionError
 
 from databases_helpers import Life_Aws, Fake_Time, client_error, calls_of
 from test_pipeline_database import stub_boundaries, set_built, get_logs, get_status, IMAGE_URI, SECRET_ARN, URL_NEED
@@ -801,10 +801,22 @@ async def test_resumed_stop_failing_on_status_check_keeps_snapshotting_and_id(cl
     assert row.state == "snapshotted" and row.snapshot_id == stop_id
 
 
-# DB 삭제 호출이 모호하게 실패(읽기 시간 초과)하면 삭제가 받아들여졌을 수 있다 - snapshotted + 스냅샷 id
+# DB 삭제 호출이 모호하게 실패했을 때 - 추측하지 않고 DB 를 확인한다. 지우는 중이면 snapshotted, 살아 있거나 확인 못 하면 snapshotting (이어서 끝낼 수 있다)
+def deleting_after(error):
+    def fail():
+        aws_holder["aws"].instance={"DBInstanceStatus": "deleting"}
+        return error
+    return fail
+
+
+aws_holder={}
+
+
 @pytest.mark.asyncio
-async def test_stop_delete_call_timeout_marks_snapshotted_with_id(client, monkeypatch):
-    aws=Life_Aws(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example")})
+async def test_stop_ambiguous_delete_failure_with_db_deleting_marks_snapshotted_with_id(client, monkeypatch):
+    aws=Life_Aws()
+    aws_holder["aws"]=aws
+    aws.fail["delete_db_instance"]=deleting_after(ReadTimeoutError(endpoint_url="https://rds.example"))
     wire(monkeypatch, aws)
     d_id=await make(client, status="stopped", db_mode="create")
     await make_db(d_id)
@@ -815,6 +827,128 @@ async def test_stop_delete_call_timeout_marks_snapshotted_with_id(client, monkey
 
     row=await get_row(d_id)
     assert row.state == "snapshotted" and row.snapshot_id in aws.snapshots and row.snapshot_id.startswith(f"dw-stop-{d_id}-")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure", ["connect", "503", "check_fails"])
+async def test_stop_ambiguous_delete_failure_with_db_alive_keeps_snapshotting_with_id_then_resumes(client, monkeypatch, failure):
+    errors={"connect": EndpointConnectionError(endpoint_url="https://rds.example"),
+            "503": ClientError({"Error": {"Code": "ServiceUnavailable", "Message": "x"}, "ResponseMetadata": {"HTTPStatusCode": 503}}, "DeleteDBInstance"),
+            "check_fails": ReadTimeoutError(endpoint_url="https://rds.example")}
+    aws=Life_Aws(fail={"delete_db_instance": errors[failure]})
+    if failure == "check_fails":
+        aws.fail["describe_db_instances"]=[None, client_error("ThrottlingException")]
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException):
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    # 첫 시도라도 살아 있는 DB 를 snapshotted 로 두지 않는다 - 이름을 가진 snapshotting 으로 남아 이어서 끝낼 수 있다
+    row=await get_row(d_id)
+    assert row.state == "snapshotting" and row.snapshot_id in aws.snapshots
+    first_id=row.snapshot_id
+
+    aws.fail={}
+    async with AsyncSessionLocal() as db:
+        result=await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    assert result["snapshot_id"] == first_id and set(aws.snapshots) == {first_id}
+    assert (await get_row(d_id)).state == "snapshotted"
+
+
+@pytest.mark.asyncio
+async def test_session_end_finishes_first_run_row_left_snapshotting(client, monkeypatch):
+    aws=Life_Aws(fail={"delete_db_instance": EndpointConnectionError(endpoint_url="https://rds.example")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    # 멈춤 요청: 서비스는 내렸지만 DB 삭제 호출이 연결 오류로 실패 -> snapshotting 으로 남는다
+    assert (await client.post(f"/api/deploys/{d_id}/stop")).status_code == 200
+    row=await get_row(d_id)
+    assert row.state == "snapshotting"
+    first_id=row.snapshot_id
+
+    aws.fail={}
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db, keep_images=True)
+
+    assert len(report["databases"]) == 1 and report["failed"] == []
+    row=await get_row(d_id)
+    assert row.state == "snapshotted" and row.snapshot_id == first_id and set(aws.snapshots) == {first_id}
+
+
+@pytest.mark.asyncio
+async def test_stop_clean_delete_rejection_on_first_run_returns_to_available(client, monkeypatch):
+    aws=Life_Aws(fail={"delete_db_instance": client_error("InvalidDBInstanceState")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, status="stopped", db_mode="create")
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(HTTPException):
+            await Deploy_Service.services_deploy_stop_database(db, d_id)
+
+    row=await get_row(d_id)
+    assert row.state == "available" and row.snapshot_id is None
+
+
+# 복원 호출이 모호하게 실패했을 때
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", ["missing", "alive", "check_fails"])
+async def test_restore_ambiguous_failure_state(client, monkeypatch, case):
+    aws=Life_Aws(instance=None, fail={"restore_db_instance_from_db_snapshot": ReadTimeoutError(endpoint_url="https://rds.example")})
+    if case == "alive":
+        aws.instance={"DBInstanceStatus": "creating", "restoring": 5}
+    if case == "check_fails":
+        aws.fail["describe_db_instances"]=client_error("ThrottlingException")
+    wire(monkeypatch, aws)
+    d_id=await make(client, **{**RUNNING, "status": "queued", "service_arn": None, "endpoint": None})
+    await make_db(d_id, state="snapshotted", snapshot_id=f"dw-stop-{d_id}-20261207000000")
+    stub_boundaries(monkeypatch, session=aws)
+
+    await Deploy_Pipeline.pipeline_run(d_id, "provisioning_db")
+
+    assert (await get_status(client, d_id))["status"] == "failed"
+    assert (await get_row(d_id)).state == ("snapshotted" if case == "missing" else "restoring")
+
+
+# 작업 종료는 한 배포에서 롤백이 나도 나머지 배포를 계속 처리한다
+@pytest.mark.asyncio
+async def test_session_end_continues_after_a_rollback_in_an_earlier_deploy(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+    first=await make(client, **RUNNING)
+    second=await make(client, **{**RUNNING, "service_arn": "arn:svc:2", "repository_name": "deploy-wizard/r-2"})
+    third=await make(client, **{**RUNNING, "service_arn": "arn:svc:3", "repository_name": "deploy-wizard/r-3"})
+    newest_first_arn=f"arn:svc:{third}"
+    await Deploy_Crud_update(third, service_arn=newest_first_arn)
+    deleted=[]
+
+    def express_delete(session, service_arn):
+        deleted.append(service_arn)
+        if service_arn == newest_first_arn:
+            raise RuntimeError("ecs down")
+
+    monkeypatch.setattr(deploys_module.Express_Service, "services_express_delete", staticmethod(express_delete))
+
+    async with AsyncSessionLocal() as db:
+        report=await Deploy_Service.services_deploy_session_end(db)
+
+    # 가장 먼저 처리되는 배포가 실패해 롤백해도 나머지 둘은 내려간다
+    assert len(report["failed"]) == 1 and newest_first_arn in deleted
+    assert len(report["stopped"]) == 2 and len(deleted) == 3
+    assert (await get_status(client, first))["status"] == "stopped" and (await get_status(client, second))["status"] == "stopped"
+    assert (await get_status(client, third))["status"] == "running"
+
+
+async def Deploy_Crud_update(d_id:int, **fields):
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, fields)
+        await db.commit()
 
 
 # 이미 restoring 으로 들어온 행은 요청 전에 실패해도 restoring 을 유지한다 (앞선 시도의 DB 가 살아 있을 수 있다)

@@ -550,8 +550,13 @@ class Deploy_Service:
     async def services_deploy_session_end(db:AsyncSession, keep_images:bool=False, dry_run:bool=False) -> dict:
         report={"stopped": [], "purged": [], "databases": [], "in_progress": [], "failed": []}
 
-        for deploy in await Deploy_Crud.crud_deploy_get_all(db):
-            d_id, name=deploy.d_id, f"#{deploy.d_id} {deploy.repo_url}"
+        # 롤백은 읽어 둔 모든 배포 행을 만료시킨다 - 만료된 행을 비동기에서 읽으면 작업 종료 전체가 멈춘다. 번호·이름만 먼저 챙기고, 배포는 돌 때마다 새로 읽는다
+        targets=[(d.d_id, f"#{d.d_id} {d.repo_url}") for d in await Deploy_Crud.crud_deploy_get_all(db)]
+
+        for d_id, name in targets:
+            deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+            if deploy is None or deploy.status == 'deleted':
+                continue
 
             if deploy.status in PROGRESS_STATUSES:
                 report["in_progress"].append(name)
