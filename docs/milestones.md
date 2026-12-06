@@ -71,7 +71,7 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 
 지금 상태(2026-10-07): 연결 블록 `test` = AWS 계정(역할 위임 확인, 템플릿 버전 2) + GitHub(`kjfcvx12`, All repositories). 배포 기록은 아직 없다. 자세한 것은 [`worklog/2026-10-07.md`](./worklog/2026-10-07.md) "State at save point".
 
-1. **예산 알림** (AWS Budgets) — 아직 안 걸었다. 실제 배포 전에
+1. ~~예산 알림~~ — 2026-12-06 걸었다: `deploy-wizard-monthly-20usd`(월 $20, 크레딧 제외, 80%·100% 메일)
 2. Docker Desktop 엔진 켜기 (`docker version`이 답하는지)
 3. `aws login` 세션이 끝났으면 다시 (최대 12시간) → `python scripts/check_aws.py`
 4. 화면에서 블록 `test`로 작은 public 레포 하나 배포 → `pushing`·`deploying`에서 권한 오류가 나오면 템플릿을 고친다(버전 태그와 `TEMPLATE_VERSION`을 같이 올린다) → 주소가 열리면 M3·M4·M6(같은 계정 기준)의 실제 확인
