@@ -14,7 +14,7 @@
 
 - 소유자 결정: 비용은 **추정**(실제 청구액 아님, 메일에 "추정이며 실제 청구액과 다를 수 있음"). 주기 **매월 1일 지난달**. 기본 **꺼짐**(유저가 알림 설정에서 켠다).
 - 코드 스타일(`docs/conventions.md`): 클래스 `Pascal_Snake`, 함수 `<계층>_<도메인>_<동작>`, Service·Crud는 `@staticmethod` 클래스, CRUD는 `flush`까지, commit/rollback은 Service, 함수 위 한 줄 한국어 주석(docstring 없음), 사용자 문구·주석 한국어, `=` 간격은 기존 파일을 따른다.
-- 의존 방향: `features/*`끼리는 **services로만**. `usage_reports`는 `Deploy_Service`·`Pricing_Service`·`Notification_Service`·`Auth` 없이(받는 주소는 Notification 쪽이 찾는다)만 부른다. 다른 기능의 crud·models를 import하지 않는다.
+- 의존 방향: `features/*`끼리는 **services로만**. `usage_reports`는 `Deploy_Service`·`Pricing_Service`·`Notification_Service` 세 가지 services만 부른다(받는 메일 주소는 Notification 쪽이 찾는다). 다른 기능의 crud·models를 import하지 않는다.
 - 하드 룰: 메일·알림에 나가는 문자열은 `mask_text`/`dispatch_scrub`를 거친다. 메일 주소는 로그·알림 줄에 남기지 않는다. 자동 조치 없음(알림만).
 - 시간은 기존처럼 **tz 없는 UTC**(`datetime.now(timezone.utc).replace(tzinfo=None)`). 월 경계도 UTC, 메일에 "(UTC 기준)"을 적는다 — 구현자 판단.
 - 새 표는 `create_all`이 만든다(`ENSURE_COLUMNS` 불필요). 새 모델은 `main.py`와 `tests/conftest.py`가 import해야 한다면 기존 `features.deploys.models` 안에 두므로 추가 import 없음.
@@ -56,7 +56,7 @@
   - `test_run_period_closes_when_running_since_cleared`: `{"running_since": None}` 후 `ended_at`이 비어 있지 않고 열린 구간 0개.
   - `test_run_period_not_reopened_while_running`: `running_since`가 이미 있는 배포에 다른 필드만 갱신해도 구간 수 불변.
   - `test_run_period_splits_when_spec_changes`: 열린 구간이 있는 배포에 `{"cpu": "512", "memory": "1024"}` → 이전 구간은 닫히고 새 구간(`cpu="512"`)이 열린다.
-  - `test_run_period_usage_clips_and_groups`: 구간 `[3/31 20:00, 4/1 02:00]`, `[4/10, 열림]`을 만들고 `services_deploy_run_periods_usage(db, 4/1, 5/1)`이 두 구간의 4월 몫 합(`6h`=21600초가 아니라 첫째 2h + 둘째 `4/10~5/1`)과 `service_name`, 사양별 분리를 돌려준다.
+  - `test_run_period_usage_clips_and_groups`: 구간 `[3/31 20:00, 4/1 02:00]`, `[4/10, 열림]`을 만들고 `services_deploy_run_periods_usage(db, 4/1, 5/1)`이 첫 구간 2시간(4/1 0:00~02:00)과 둘째 구간 504시간(4/10~5/1)을 같은 사양이면 한 줄로 합쳐 506시간(`seconds == 506*3600`)으로, 사양이 다르면 줄을 나눠 돌려주고 `service_name`이 채워져 있다.
   - `test_run_period_backfill_creates_missing_open_period`: `running_since`만 있고 구간 없는 배포 → backfill 1, 다시 부르면 0.
   - `test_run_period_removed_with_forgettable_deploys`: `crud_deploy_delete_forgettable`로 배포를 지우면 그 구간 줄도 없다.
 
@@ -85,7 +85,7 @@
   - `NOTIFICATION_KINDS`(유효한 8종, 끝에 `usage_report`), `NOTIFICATION_DEFAULT_KINDS`(기존 7종, `usage_report` 제외)
   - `Notification_Crud.crud_notification_exists(db, kind, channel, i_id=None, d_id=None, title=None, u_id:int|None=None) -> bool` — `u_id`가 None이 아니면 `Notification.u_id == u_id` 조건 추가
   - `Notification_Service.services_notification_fan_out(..., u_id=None, subject:str|None=None)` — `subject`가 있으면 메일 제목에 그대로(마스킹) 쓰고 없으면 지금 규칙. `already()`가 `u_id=u_id`를 넘긴다.
-  - `Notification_Service.services_notification_send_report(db:AsyncSession, u_id:int|None, kind:str, title:str, body:str, push_line:str, link:str, mailer=None, pusher=None) -> None` — `dispatch_scrub`한 `Composed`를 만들어 `fan_out(db, kind, composed, service="", d_id=0이 아닌 None, i_id=None, dedupe=True, u_id=u_id, subject=f"[배포 마법사] {title}")`. `d_id`는 None을 받을 수 있게 `fan_out`의 타입을 `int|None`으로.
+  - `Notification_Service.services_notification_send_report(db:AsyncSession, u_id:int|None, kind:str, title:str, body:str, push_line:str, path:str, mailer=None, pusher=None) -> None` — `dispatch_scrub`한 `Composed`를 만들어 `fan_out(db, kind, composed, service="", d_id=0이 아닌 None, i_id=None, dedupe=True, u_id=u_id, subject=f"[배포 마법사] {title}")`. `d_id`는 None으로 넘기므로 `fan_out`의 `d_id` 타입을 `int|None`으로 바꾼다. 마지막 인자는 완성된 링크가 아니라 경로 문자열(`"deploys"`)이고 안에서 `compose_link(path)`를 쓴다.
 
 - [ ] **Step 1: Write the failing tests**
   - `test_default_kinds_exclude_usage_report`: 새 설정의 `services_notification_kinds`가 `NOTIFICATION_DEFAULT_KINDS`(7종)와 같고 `usage_report` 없음; `GET /api/notifications/settings`의 `kinds`가 7종(`tests/test_notification_api.py:146`의 기대값은 이미 7종 — 그대로 통과해야 함).
@@ -120,7 +120,7 @@
   - `services_usage_report_previous_month(now:datetime) -> tuple[datetime, datetime, str]` — (지난달 1일 0시, 이번 달 1일 0시, `"2026년 11월"`)
   - `services_usage_report_build(db, u_id:int|None, start, end, label, table) -> Usage_Report | None` — 그 유저의 줄만(`u_id` 같은 것), 합칠 시간이 0이면 None. `table`이 None이거나 사양 오류면 그 줄 `usd=None`, 합계 `total_usd`는 모든 줄이 금액이 있을 때만.
   - `services_usage_report_compose(report:Usage_Report) -> tuple[str, str, str]` — (title `"<라벨> 사용량 요약"`, body, push_line). 본문: 줄마다 `서비스 · 사양 · N시간 · 약 $X`, 합계, "추정이며 실제 청구액과 다를 수 있습니다 (온디맨드 가격 목록 기준, 트래픽·ALB LCU·전송·로그 요금 제외, UTC 기준)", "받고 싶지 않으면 알림 설정에서 '월 사용량 요약'을 끄세요". `mask_text` 적용.
-  - `services_usage_report_send_due(now:datetime|None=None, mailer=None, pusher=None) -> int` — 지난달에 구간이 있는 유저(`u_id`가 None이면 `settings.auth_enabled`가 꺼져 있을 때만)마다 빌드→`Notification_Service.services_notification_send_report(db, u_id, 'usage_report', title, body, push_line, link)`; 보낸(빌드된) 유저 수 반환. 한 유저가 실패해도 다음 유저로 계속(마스킹한 경고 로그). `link`는 기존 알림 링크 규칙의 배포 목록 경로(기존 `compose_link` 사용처에서 앱의 배포 목록 경로를 확인해 같은 값을 쓴다 — Notification 쪽이 접두를 붙이므로 경로 문자열만 넘기는 인자로 할지 완성된 링크를 받을지는 구현자가 `services_notification_send_report`에 맞춰 정한다).
+  - `services_usage_report_send_due(now:datetime|None=None, mailer=None, pusher=None) -> int` — 지난달에 구간이 있는 유저(`u_id`가 None이면 `settings.auth_enabled`가 꺼져 있을 때만)마다 빌드→`Notification_Service.services_notification_send_report(db, u_id, 'usage_report', title, body, push_line, "deploys")`; 보낸(빌드된) 유저 수 반환. 한 유저가 실패해도 다음 유저로 계속(마스킹한 경고 로그). `path`는 `"deploys"`(배포 목록; 기존 링크는 `deploys/<d_id>`, `incidents/<i_id>` 모양).
   - `services_usage_report_loop() -> None` (무한 루프, `usage_report_interval_seconds`마다 `send_due`, 예외는 삼키고 마스킹한 경고만, `CancelledError`는 올림), `services_usage_report_loop_start() -> asyncio.Task | None` (`usage_report_enabled`가 꺼져 있으면 None)
 
 - [ ] **Step 1: Write the failing tests** — `tests/test_usage_report.py` (가짜 `Fake_Mailer`는 `tests/test_notifications.py`의 것과 같은 모양을 파일 안에 복사; 단가표는 `tests/test_pricing.py`의 `make_table` 모양을 복사):
