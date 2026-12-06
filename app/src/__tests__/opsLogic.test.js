@@ -85,6 +85,7 @@ describe('parseAppLink', () => {
     ['/deploys/7', { route: '/deploys/7', params: { d_id: '7' } }],
     ['/incidents/12', { route: '/incidents/12', params: { i_id: '12' } }],
     ['deploywizard://deploys/2147483647', { route: '/deploys/2147483647', params: { d_id: '2147483647' } }],
+    ['deploywizard://deploys', { route: '/', params: {} }],
   ])('%j 는 받는다', (url, expected) => {
     expect(parseAppLink(url)).toEqual(expected)
   })
@@ -100,8 +101,14 @@ describe('parseAppLink', () => {
     ['http://localhost/incidents/7'],
     ['otherscheme://deploys/7'],
     ['deploywizard://evil.com/deploys/7'],
-    ['deploywizard://deploys'],
     ['deploywizard://deploys/'],
+    ['deploywizard://deploys?x'],
+    ['deploywizard://deploys?x=1'],
+    ['deploywizard://deploys#frag'],
+    ['deploywizard://deploys '],
+    ['deploywizard://incidents'],
+    ['/deploys'],
+    ['DEPLOYWIZARD://deploys'],
     ['deploywizard://deploys/7/'],
     ['deploywizard://deploys/7/logs'],
     ['deploywizard://deploys/7?x=1'],

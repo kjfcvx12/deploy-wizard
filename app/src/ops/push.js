@@ -193,7 +193,7 @@ export async function unregisterForSignOut() {
   await clearPushDevice()
 }
 
-// 알림을 눌렀을 때 갈 곳 - data.link 가 허용된 링크 두 가지일 때만 {route, params}, 그 밖은 모두 null
+// 알림을 눌렀을 때 갈 곳 - data.link 가 허용된 링크(배포·인시던트 상세, 배포 목록)일 때만 {route, params}, 그 밖은 모두 null
 export function routeFromNotificationResponse(response) {
   const data = response?.notification?.request?.content?.data
   if (!data || typeof data !== 'object') return null

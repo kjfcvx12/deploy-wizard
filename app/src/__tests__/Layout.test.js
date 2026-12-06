@@ -84,6 +84,7 @@ describe('루트 레이아웃 - 알림 연결', () => {
   test.each([
     ['인시던트 링크', 'deploywizard://incidents/7', '/incidents/7'],
     ['배포 링크', 'deploywizard://deploys/12', '/deploys/12'],
+    ['월 사용량 요약 (배포 목록)', 'deploywizard://deploys', '/'],
   ])('알림 탭 (앱 켜짐): %s 는 검증된 경로로 이동', async (_name, link, route) => {
     await render(<RootLayout />)
     listener()(response(link))
@@ -96,6 +97,8 @@ describe('루트 레이아웃 - 알림 연결', () => {
     ['허용 밖 경로', 'deploywizard://accounts'],
     ['상위 경로', 'deploywizard://deploys/../accounts'],
     ['쿼리', 'deploywizard://deploys/1?next=/x'],
+    ['목록 링크의 쿼리', 'deploywizard://deploys?next=/x'],
+    ['목록 링크의 뒤 슬래시', 'deploywizard://deploys/'],
     ['숫자 0', 'deploywizard://deploys/0'],
     ['숫자 아님', 7],
     ['null', null],
