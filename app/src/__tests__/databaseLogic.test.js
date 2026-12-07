@@ -51,6 +51,11 @@ describe('삭제 결과 문장', () => {
     expect(drop).toMatch(/모두 삭제/)
     expect(drop).not.toMatch(/계속 나옵니다 —/)
 
+    // 서버가 DB 삭제를 시작만 했을 때 - 끝났다고 쓰지 않는다 (keep 은 지우지 않으니 그대로)
+    expect(dbDeleteResult({ state: 'deleting', policy: 'snapshot' })).toMatch(/삭제를 시작했습니다.*최종 스냅샷/)
+    expect(dbDeleteResult({ state: 'deleting', policy: 'drop' })).toMatch(/삭제를 시작했습니다/)
+    expect(dbDeleteResult({ state: 'deleting', policy: 'drop' })).not.toMatch(/삭제했습니다|요금은 더 나오지 않습니다/)
+    expect(dbDeleteResult({ state: 'deleting', policy: 'keep' })).toMatch(/그대로 두었습니다/)
     expect(dbDeleteResult({ policy: 'weird' })).toMatch(/AWS 콘솔/)
     expect(dbDeleteResult(null)).toBe('')
     expect(dbDeleteResult(undefined)).toBe('')

@@ -278,8 +278,10 @@ class Mcp_Service:
             lines.append(f"DB: {guard_text_clip(found)}")
         if mode == "create":
             lines.append("DB: 배포 중 RDS PostgreSQL(db.t4g.micro)을 새로 만들어 연결합니다. 떠 있는 동안 DB 요금이 따로 나옵니다")
-        elif found:
+        elif found or Mcp_Service.services_mcp_wants_database(advice, db_options):
             lines.append("DB: DB를 만들지는 배포 중에 사용자에게 한 번 더 묻습니다 (db_mode 로 미리 고를 수 있습니다)")
+            # 이 도구에는 그 질문에 답하는 길이 없다 - 고르지 않으면 배포가 DB 질문(needs_input)에서 멈춰 버린다
+            lines.append("DB: 이 도구로는 배포 중의 DB 질문에 답할 수 없어요. 사용자에게 DB를 만들지 물어 db_mode='create'(DB 만들기) 또는 db_mode='none'(DB 없이 배포)을 함께 넘기세요. 안 넘기면 배포가 DB 질문(needs_input)에서 멈춥니다")
         if lines:
             lines.append(f"DB 삭제 시: {DB_POLICY_NOTES[policy]}")
         return lines
@@ -507,12 +509,16 @@ class Mcp_Service:
         database=raw.get("database")
         if not database:
             return None
-        return {
+        result={
             "policy":database.get("policy"),
             "snapshot_id":guard_text_clip(database["snapshot_id"]) if database.get("snapshot_id") else None,
             "deleted_count":len(database.get("deleted") or []),
             "kept_count":len(database.get("kept") or []),
         }
+        # 서버가 DB 처리를 백그라운드로 시작만 했으면 state(deleting) 가 온다 - 끝난 것이 아니니 그대로 알려 준다
+        if database.get("state"):
+            result["state"]=database["state"]
+        return result
 
     # 삭제 (미리보기 → 확인 → 실행) - 지울 DB 가 있으면 정책(db_policy, 안 주면 기록된 값)이 미리보기와 토큰에 묶인다. drop 은 확인 토큰을 두 번 거친다
     @staticmethod

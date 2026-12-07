@@ -213,7 +213,7 @@ function DeployDetail({ d_id }) {
     try {
       const result = await deployApi.remove(d_id, dbDeleteQuery(policy !== null && policy !== undefined, policy))
       // DB 를 처리했으면 결과 문장을 보여 주고, 아니면 바로 목록으로
-      if (result?.database) setRemoved({ message: result.message, database: dbDeleteResult(result.database) })
+      if (result?.database) setRemoved({ message: result.message, database: dbDeleteResult(result.database), pending: result.database.state === 'deleting' })
       else navigate('/')
     } catch (e) {
       setError(e.message)
@@ -224,7 +224,7 @@ function DeployDetail({ d_id }) {
   if (removed) {
     return (
       <section className="card">
-        <h2 style={{ marginTop: 0 }}>삭제했습니다</h2>
+        <h2 style={{ marginTop: 0 }}>{removed.pending ? '삭제를 시작했습니다' : '삭제했습니다'}</h2>
         {removed.message && <p>{removed.message}</p>}
         {removed.database && <div className="notice warn" role="status">{removed.database}</div>}
         <div className="row" style={{ marginTop: 16 }}>

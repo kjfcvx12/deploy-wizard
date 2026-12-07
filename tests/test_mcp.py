@@ -1423,6 +1423,9 @@ async def test_mcp_deploy_preview_has_database_lines():
         await client.aclose()
 
     assert "RDS PostgreSQL을 만들어요" in asked["summary"] and "한 번 더 묻습니다" in asked["summary"]
+    # 이 도구로는 배포 중 DB 질문에 답할 수 없다 - 미리 고르지 않으면 needs_input 에서 멈춘다고 알리고 db_mode 를 넘기라고 한다
+    assert "db_mode='create'" in asked["summary"] and "db_mode='none'" in asked["summary"] and "needs_input" in asked["summary"]
+    assert "질문에 답할 수 없어요" not in created["summary"] and "질문에 답할 수 없어요" not in skipped["summary"]
     assert "삭제 시: 삭제하면 DB는 지우고 최종 스냅샷만 남깁니다" in asked["summary"]
 
     assert "RDS PostgreSQL(db.t4g.micro)을 새로 만들어 연결합니다" in created["summary"] and "DB 요금이 따로" in created["summary"]
@@ -1499,6 +1502,36 @@ async def test_mcp_delete_preview_shows_policy_and_result(policy, note):
         await client.aclose()
     assert ("DELETE", "/api/deploys/5", f"db_policy={policy}") in fake.queries
     assert result["status"] == "done" and result["database"] == {"policy":policy, "snapshot_id":"dw-final-5-x", "deleted_count":1, "kept_count":2}
+
+
+# 분석이 DB 를 만들 수 있다고 봤지만 안내 문구(database)는 없을 때도 같은 안내가 나온다
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_tells_agent_to_pass_db_mode_when_analysis_needs_database():
+    fake=Fake_Wizard()
+    fake.advice_extra={"needs":[{"kind":"database", "supported":True}]}
+    client=make_client(fake.handler)
+    try:
+        asked=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO)
+    finally:
+        await client.aclose()
+
+    assert "db_mode='create'" in asked["summary"] and "needs_input" in asked["summary"]
+
+
+# 서버가 DB 삭제를 백그라운드로 시작만 했으면(state=deleting) 끝난 것으로 보고하지 않고 state 를 그대로 알린다
+@pytest.mark.asyncio
+async def test_mcp_delete_reports_database_still_deleting():
+    fake=fake_with_database(policy="snapshot")
+    fake.delete_response={"message":"삭제를 시작했어요", "deleted":["svc"], "status":"deleting", "database":{"state":"deleting", "policy":"snapshot"}}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy="snapshot")
+        result=await Mcp_Service.services_mcp_delete(client, store, 5, preview["confirm_token"], db_policy="snapshot")
+    finally:
+        await client.aclose()
+
+    assert result["status"] == "done" and result["database"] == {"policy":"snapshot", "snapshot_id":None, "deleted_count":0, "kept_count":0, "state":"deleting"}
 
 
 # 정책을 안 주면 배포에 기록된 값이 미리보기에 보인다

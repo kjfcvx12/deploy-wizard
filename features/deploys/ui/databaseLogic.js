@@ -55,6 +55,12 @@ export const dbDeleteChoice = (database) => (isPolicy(database?.delete_policy) ?
 export function dbDeleteResult(result) {
   if (!result || typeof result !== 'object') return ''
   const snapshotId = text(result.snapshot_id)
+  // 서버가 DB 처리를 백그라운드로 시작만 했다 (몇 분 걸린다) - 끝난 것처럼 쓰지 않는다. keep 은 아무것도 지우지 않으니 아래 문장 그대로
+  if (result.state === 'deleting' && result.policy !== 'keep') {
+    return result.policy === 'drop'
+      ? 'DB 삭제를 시작했습니다. DB와 스냅샷·비밀을 모두 지우며 몇 분 걸립니다. 진행 상황은 배포 로그에서 볼 수 있습니다.'
+      : 'DB 삭제를 시작했습니다. 최종 스냅샷을 남기고 지우며 몇 분 걸립니다. 스냅샷 보관 요금은 계속 나옵니다.'
+  }
   if (result.policy === 'snapshot') {
     return snapshotId
       ? `DB를 지우고 스냅샷 ${snapshotId} 을(를) 남겼습니다. 스냅샷 보관 요금이 계속 나옵니다.`

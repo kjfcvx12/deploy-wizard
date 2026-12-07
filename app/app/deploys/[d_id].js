@@ -198,7 +198,7 @@ function DeployDetail({ d_id }) {
     let result = null
     perform(async () => { result = await deployApi.remove(d_id, dbDeleteQuery(true, policy)) }, () => {
       setDeleteOpen(false)
-      if (result?.database) setRemoved({ message: result.message || '', database: dbDeleteResult(result.database) })
+      if (result?.database) setRemoved({ message: result.message || '', database: dbDeleteResult(result.database), pending: result.database.state === 'deleting' })
       else backToList()
     })
   }
@@ -217,7 +217,7 @@ function DeployDetail({ d_id }) {
   if (removed) {
     body = (
       <Card style={styles.stack}>
-        <Text accessibilityRole="header" style={[styles.name, { color: colors.text }]}>삭제했습니다</Text>
+        <Text accessibilityRole="header" style={[styles.name, { color: colors.text }]}>{removed.pending ? '삭제를 시작했습니다' : '삭제했습니다'}</Text>
         {!!removed.message && <Text style={[styles.bodyText, { color: colors.text }]}>{removed.message}</Text>}
         {!!removed.database && <Notice tone="warn">{removed.database}</Notice>}
         <Button variant="primary" label="목록으로" onPress={backToList} />

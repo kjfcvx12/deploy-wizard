@@ -51,6 +51,7 @@ describeIf('웹 databaseLogic.js 와 같은 동작', () => {
     const results = [
       { policy: 'snapshot', snapshot_id: 'dw-final-7-1' }, { policy: 'snapshot', snapshot_id: null }, { policy: 'keep' },
       { policy: 'drop' }, { policy: 'weird' }, null, undefined, 'x',
+      { state: 'deleting', policy: 'snapshot' }, { state: 'deleting', policy: 'drop' }, { state: 'deleting', policy: 'keep' }, { state: 'deleting' },
     ]
     for (const result of results) expect(appLogic.dbDeleteResult(result)).toBe(web.dbDeleteResult(result))
     const lines = [['a', 'a', ' ', 3], [], undefined, 'x']
