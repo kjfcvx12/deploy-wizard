@@ -350,6 +350,12 @@ class Express_Service:
         return None
 
 
+    # 화면·로그에 보일 한 줄 - 비밀은 ARN 대신 이름만 (ARN 은 비밀 이름을 그대로 담고 있어 출력에 남기지 않는다), 나머지는 ARN
+    @staticmethod
+    def services_express_resource_label(resource:Express_Resource) -> str:
+        return f"[{resource.kind}] {resource.name if resource.kind == 'secret' else resource.arn}"
+
+
     # 우리 태그가 붙은 리소스 찾기 - 정리 스크립트용 (기획서 05장). ECS 서비스·ECR 저장소에 더해 DB 자원(RDS 인스턴스·스냅샷·서브넷 그룹, 비밀, 보안그룹)도 본다
     @staticmethod
     def services_express_list_managed(session:boto3.Session) -> list[Express_Resource]:

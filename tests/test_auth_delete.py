@@ -587,6 +587,32 @@ async def test_delete_me_reports_leftover_database_resources_without_blocking(cl
     assert client.calls == []
 
 
+# 계정 삭제는 지운 배포의 DB 기록(deploy_databases)도 같이 지운다 - 남기면 배포 번호가 다시 쓰일 때 새 배포가 옛 스냅샷·비밀·보안그룹을 물려받는다. 남의 것은 그대로
+@pytest.mark.asyncio
+async def test_delete_me_removes_deploy_databases_of_forgotten_deploys(client):
+    from features.databases.models import Deploy_Database
+    from features.databases.crud import Database_Crud
+
+    login=await login_app(client)
+    u_id=login["user"]["u_id"]
+    d_ids=await seed(u_id, "a", [{"repo_url": "https://github.com/o/snap", "status": "stopped"}])
+    other=await seed(u_id + 1000, "z", [{"repo_url": "https://github.com/o/not-mine", "status": "stopped"}])
+    async with AsyncSessionLocal() as db:
+        db.add_all([
+            Deploy_Database(d_id=d_ids[3], u_id=u_id, identifier="dw-db-a", state="snapshotted", snapshot_id="dw-stop-3-20261207010101",
+                            secret_arn="arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:deploy-wizard/db-3-AbCdEf", security_group_id="sg-old"),
+            Deploy_Database(d_id=other[3], u_id=u_id + 1000, identifier="dw-db-o", state="snapshotted")])
+        await db.commit()
+
+    response=await delete_me(client, {"Authorization": f"Bearer {login['access_token']}"})
+
+    assert response.status_code == 200, response.text
+    assert [row[0] for row in await sql("SELECT d_id FROM deploy_databases ORDER BY d_id")] == [other[3]]
+    # 배포 번호가 다시 쓰여도 새 배포는 DB 기록을 물려받지 않는다
+    async with AsyncSessionLocal() as db:
+        assert await Database_Crud.crud_database_get_by_d_id(db, d_ids[3]) is None
+
+
 # 남는 DB 자원이 없으면 목록은 비고 안내 문장도 없다
 @pytest.mark.asyncio
 async def test_delete_me_no_database_message_when_none(client):

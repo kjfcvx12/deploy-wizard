@@ -1,5 +1,4 @@
 import sys
-import time
 import argparse
 from pathlib import Path
 from botocore.exceptions import ClientError, BotoCoreError
@@ -7,7 +6,6 @@ from botocore.exceptions import ClientError, BotoCoreError
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from shared.aws_session import get_aws_session
-from shared.masking import mask_text
 from shared.settings import settings
 from shared.migrate import migrate_db_path, migrate_plaintext_count_file, MESSAGE_ACCOUNTS_UNMIGRATED
 
@@ -18,7 +16,7 @@ from features.auth import models as auth_models
 from features.databases import models as database_models
 
 from features.express.services import Express_Service, DATABASE_KINDS
-from features.databases.services import Database_Service, Database_Error, DB_CLEANUP_RETRIES, DB_CLEANUP_RETRY_SECONDS, CLEANUP_RETRY_CODES
+from features.databases.services import Database_Service, Database_Error, DB_SG_NAME_PREFIX, OWN_INSTANCE_RE, OWN_SECRET_RE
 
 # 정리 스크립트 - 실습 끝날 때마다 한 번 (기획서 05장)
 # managed-by=deploy-wizard 태그가 붙은 것만 찾는다. 다른 리소스는 건드리지 않는다 (이름 모양만 보고 지우지 않는다 - 태그 API 가 준 목록만)
@@ -31,7 +29,7 @@ from features.databases.services import Database_Service, Database_Error, DB_CLE
 
 
 # 지우기 전에 알리는 글 - 이 스크립트는 DB 데이터까지 지운다
-DB_WARNING="주의: 지우면 DB 와 그 안의 데이터, 스냅샷, DB 비밀번호 비밀(Secrets Manager)까지 모두 사라집니다 (최종 스냅샷도 남기지 않아요). 되돌릴 수 없어요. 이어서 쓸 DB 라면 이 스크립트 말고 python scripts/session_end.py 를 쓰세요."
+DB_WARNING="주의: 지우면 DB 와 그 안의 데이터, 스냅샷(우리 태그가 붙은 것만), DB 비밀번호 비밀(Secrets Manager)까지 모두 사라집니다 (최종 스냅샷도 남기지 않아요). 되돌릴 수 없어요. 이어서 쓸 DB 라면 이 스크립트 말고 python scripts/session_end.py 를 쓰세요."
 
 # 이미 없는 것을 지우려 할 때 AWS 가 주는 오류 - 지운 것으로 본다
 INSTANCE_GONE={"DBInstanceNotFound"}
@@ -50,39 +48,27 @@ def accounts_plaintext_count() -> int | None:
     return sum(count for key, count in counts.items() if key.startswith("aws_accounts."))
 
 
-# 하나 지우기 - 이미 없으면 지운 것으로 보고, 의존성 때문이면 몇 번 다시 시도한다. 성공이면 None, 끝내 안 되면 오류 코드(또는 마스킹한 글)
-def delete_one(call, gone:set[str]) -> str | None:
-    code=""
-    for attempt in range(DB_CLEANUP_RETRIES):
-        try:
-            call()
-            return None
-        except ClientError as e:
-            code=e.response["Error"]["Code"]
-            if code in gone:
-                return None
-            if code not in CLEANUP_RETRY_CODES:
-                return code
-        except BotoCoreError as e:
-            return mask_text(str(e))[:160]
-        if attempt < DB_CLEANUP_RETRIES - 1:
-            time.sleep(DB_CLEANUP_RETRY_SECONDS)
-    return code
-
-
 # DB 자원 지우기 - 목록(태그 API 가 준 것)에 있는 DB 인스턴스 -> 스냅샷·서브넷 그룹·보안그룹 -> 비밀 차례. 하나가 실패해도 나머지는 계속한다
-# 반환: 지우지 못한 것의 ARN 목록
+# 반환: 지우지 못한 것의 이름표(label) 목록. 비밀은 ARN 대신 이름만 출력한다
 def delete_databases(session, resources:list) -> list[str]:
     rds=session.client("rds")
     ec2=session.client("ec2")
     secretsmanager=session.client("secretsmanager")
     by_kind={kind: [r for r in resources if r.kind == kind] for kind in DATABASE_KINDS}
+    label=Express_Service.services_express_resource_label
+    retrying=Database_Service.services_database_delete_retrying
     failed=[]
+    # DB 인스턴스를 지우지 못한(아직 살아 있을 수 있는) 배포 번호 - 그 DB 의 비밀번호 비밀은 지우지 않는다
+    alive_ids=set()
 
     # 실패 한 줄 알리기
     def fail(resource, error:str) -> None:
-        print(f"삭제 실패  {resource.arn} :{error}")
-        failed.append(resource.arn)
+        print(f"삭제 실패  {label(resource)} :{error}")
+        failed.append(label(resource))
+
+    # 지우지 않고 건너뛴 한 줄 알리기 (실패로 세지 않는다)
+    def skip(resource, reason:str) -> None:
+        print(f"건너뜀  {label(resource)} :{reason}")
 
     # 이미 지우는 중이면 새로 지우라고 하지 않고 끝나기만 기다린다
     def instance_deleting(name:str) -> bool:
@@ -91,43 +77,70 @@ def delete_databases(session, resources:list) -> list[str]:
         except Exception:
             return False
 
+    # 인스턴스 이름에서 배포 번호 (우리 이름 규칙이 아니면 None)
+    def instance_id(resource) -> int | None:
+        match=OWN_INSTANCE_RE.match(resource.name)
+        return int(match.group(1)) if match else None
+
     # 1. DB 인스턴스 - 모두 지우라고 한 뒤 사라질 때까지 기다린다 (보안그룹·서브넷 그룹은 DB 가 사라져야 지워진다)
     requested=[]
     for resource in by_kind["rds_instance"]:
-        error=delete_one(lambda name=resource.name: rds.delete_db_instance(DBInstanceIdentifier=name, SkipFinalSnapshot=True, DeleteAutomatedBackups=True),
-                         INSTANCE_GONE)
+        _, error=retrying(lambda name=resource.name: rds.delete_db_instance(DBInstanceIdentifier=name, SkipFinalSnapshot=True, DeleteAutomatedBackups=True),
+                          INSTANCE_GONE)
         if error == "InvalidDBInstanceState" and instance_deleting(resource.name):
             error=None
         if error:
             fail(resource, error)
+            alive_ids.add(instance_id(resource))
         else:
             requested.append(resource)
     for resource in requested:
         try:
             Database_Service.services_database_wait_gone(session, resource.name, lambda message: print(f"  {message}"))
-            print(f"삭제 완료  {resource.arn}")
+            print(f"삭제 완료  {label(resource)}")
         except Database_Error as e:
             fail(resource, str(e))
+            alive_ids.add(instance_id(resource))
 
-    # 2. 스냅샷·서브넷 그룹·보안그룹
-    steps=(("rds_snapshot", lambda name: rds.delete_db_snapshot(DBSnapshotIdentifier=name), SNAPSHOT_GONE),
-           ("rds_subnet_group", lambda name: rds.delete_db_subnet_group(DBSubnetGroupName=name), SUBNET_GROUP_GONE),
-           ("security_group", lambda name: ec2.delete_security_group(GroupId=name), SECURITY_GROUP_GONE))
-    for kind, call, gone in steps:
+    # 2. 스냅샷·서브넷 그룹 (만드는 중인 스냅샷은 InvalidDBSnapshotState 라 기다렸다 다시 시도한다)
+    for kind, call, gone in (("rds_snapshot", lambda name: rds.delete_db_snapshot(DBSnapshotIdentifier=name), SNAPSHOT_GONE),
+                             ("rds_subnet_group", lambda name: rds.delete_db_subnet_group(DBSubnetGroupName=name), SUBNET_GROUP_GONE)):
         for resource in by_kind[kind]:
-            error=delete_one(lambda name=resource.name: call(name), gone)
+            _, error=retrying(lambda name=resource.name: call(name), gone)
             if error:
                 fail(resource, error)
             else:
-                print(f"삭제 완료  {resource.arn}")
+                print(f"삭제 완료  {label(resource)}")
 
-    # 3. 비밀 - 복구 기간 없이 바로 지운다 (이 스크립트는 이어서 할 것이 없다는 뜻이라서)
+    # 3. 보안그룹 - 태그가 있어도 이름이 우리 DB 보안그룹(dw-db-sg-<번호>)일 때만 지운다 (Express 가 만든 그룹 등은 건드리지 않는다)
+    for resource in by_kind["security_group"]:
+        try:
+            group_name=Database_Service.services_database_security_group_name(session, resource.name)
+        except (ClientError, BotoCoreError) as e:
+            fail(resource, f"보안그룹 이름을 확인하지 못했어요 ({e.response['Error']['Code'] if isinstance(e, ClientError) else type(e).__name__})")
+            continue
+        if group_name is None:
+            print(f"삭제 완료  {label(resource)} (이미 없음)")
+        elif not group_name.startswith(DB_SG_NAME_PREFIX):
+            skip(resource, "이름이 우리 DB 보안그룹이 아님")
+        else:
+            _, error=retrying(lambda name=resource.name: ec2.delete_security_group(GroupId=name), SECURITY_GROUP_GONE)
+            if error:
+                fail(resource, error)
+            else:
+                print(f"삭제 완료  {label(resource)}")
+
+    # 4. 비밀 - 복구 기간 없이 바로 지운다 (이 스크립트는 이어서 할 것이 없다는 뜻이라서). 그 DB 가 아직 살아 있으면 비밀번호를 잃지 않게 지우지 않는다
     for resource in by_kind["secret"]:
-        error=delete_one(lambda arn=resource.arn: secretsmanager.delete_secret(SecretId=arn, ForceDeleteWithoutRecovery=True), SECRET_GONE)
+        match=OWN_SECRET_RE.match(resource.name)
+        if match and int(match.group(1)) in alive_ids:
+            fail(resource, f"건너뜀: DB(dw-db-{match.group(1)})를 지우지 못해 비밀번호를 지키려고 남겼어요")
+            continue
+        _, error=retrying(lambda arn=resource.arn: secretsmanager.delete_secret(SecretId=arn, ForceDeleteWithoutRecovery=True), SECRET_GONE)
         if error:
             fail(resource, error)
         else:
-            print(f"삭제 완료  {resource.arn}")
+            print(f"삭제 완료  {label(resource)}")
 
     return failed
 
@@ -145,7 +158,7 @@ def run(yes:bool) -> int:
 
     print(f"{settings.managed_tag_key}={settings.managed_tag_value} 리소스 {len(resources)}개\n")
     for resource in resources:
-        print(f"  [{resource.kind}] {resource.arn}")
+        print(f"  {Express_Service.services_express_resource_label(resource)}")
 
     has_databases=any(resource.kind in DATABASE_KINDS for resource in resources)
 

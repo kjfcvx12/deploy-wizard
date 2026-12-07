@@ -37,7 +37,12 @@ DB_NETWORK_STRATEGY:Literal['read_service_sg', 'custom_sg']='read_service_sg'
 DB_BAD_STATUSES={'failed', 'deleting', 'deleted', 'inaccessible-encryption-credentials', 'storage-full', 'stopped', 'stopping'}
 THROTTLE_CODES={'Throttling', 'ThrottlingException', 'RequestLimitExceeded'}
 DENIED_CODES={'AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 'UnauthorizedAccess'}
-CLEANUP_RETRY_CODES={'DependencyViolation', 'InvalidDBSubnetGroupStateFault', 'InvalidDBSubnetGroupState'}
+# 스냅샷은 만들어지는 중(creating)이면 아직 못 지운다 - 기다렸다 다시 시도한다
+CLEANUP_RETRY_CODES={'DependencyViolation', 'InvalidDBSubnetGroupStateFault', 'InvalidDBSubnetGroupState', 'InvalidDBSnapshotState'}
+# 연결·시간 초과 같은 botocore 오류는 코드가 없다 - 오류 글 앞에 이 말을 붙여 구분한다
+BOTO_ERROR_PREFIX="연결 오류"
+# 우리 DB 보안그룹 이름 앞부분 (dw-db-sg-<번호>) - 태그가 붙어 있어도 이 이름이 아니면 마법사가 지우지 않는다
+DB_SG_NAME_PREFIX='dw-db-sg-'
 CLEANUP_GONE_CODES={'InvalidGroup.NotFound', 'DBSubnetGroupNotFoundFault', 'DBSubnetGroupNotFound'}
 QUOTA_CODES={'InstanceQuotaExceeded', 'StorageQuotaExceeded', 'SecurityGroupLimitExceeded', 'SubnetGroupQuotaExceeded'}
 # 데이터베이스 변수로 보는 이름 - 종류가 database 가 아니어도 이 꼴이면 후보 (DB_PASSWORD 는 secret 으로 분류되기도 한다)
@@ -399,7 +404,7 @@ class Database_Service:
 
 
     # 태그가 붙은 DB 자원 중 기록으로 설명되지 않는 것 - 작업 종료가 "확인이 필요한 DB 리소스"로 알린다 (읽기만, 지우지 않는다)
-    # 설명되는 것: 멈춘 배포가 일부러 남긴 스냅샷·비밀(그 번호의 DB 줄이 있음), 기록이 DB 가 있다고 하는 상태의 인스턴스·서브넷 그룹·보안그룹
+    # 설명되는 것: 기록된 스냅샷(snapshot_id 와 같은 이름)과 그 번호의 비밀(지운 기록이면 스냅샷을 남겼을 때만), 기록이 DB 가 있다고 하는 상태의 인스턴스·서브넷 그룹·보안그룹
     # 설명되지 않는 것: 기록 없는 이름, 기록은 멈췄다·지웠다인데 AWS 에 남은 인스턴스·그룹 (요금이 샐 수 있다)
     @staticmethod
     def services_database_unaccounted(rows:list, resources:list) -> list:
@@ -417,11 +422,17 @@ class Database_Service:
                 match=OWN_SUBNET_GROUP_RE.match(resource.name)
                 row, present_only=by_d_id.get(int(match.group(1))) if match else None, True
             elif resource.kind == 'rds_snapshot':
+                # 기록된 스냅샷(snapshot_id) 하나만 설명된다 - 예전 멈춤 스냅샷처럼 기록에서 빠진 것은 알린다
                 match=OWN_SNAPSHOT_RE.match(resource.name)
                 row=by_d_id.get(int(match.group(1))) if match else None
+                if row is not None and row.snapshot_id != resource.name:
+                    row=None
             elif resource.kind == 'secret':
+                # 지운(deleted) 기록은 스냅샷을 남겼을 때만 비밀이 남는 게 자연스럽다
                 match=OWN_SECRET_RE.match(resource.name)
                 row=by_d_id.get(int(match.group(1))) if match else None
+                if row is not None and row.state == 'deleted' and not row.snapshot_id:
+                    row=None
             elif resource.kind == 'security_group':
                 row, present_only=group_ids.get(resource.name), True
             else:
@@ -444,6 +455,12 @@ class Database_Service:
         return Database_Service.services_database_unaccounted(rows, resources)
 
 
+    # 지우는 배포들(번호 목록 또는 하위 쿼리)의 DB 줄 지우기 - AWS 는 부르지 않는다. 남은 자원은 먼저 services_database_leftover_summary 로 알려야 한다. flush 까지, 커밋은 부른 쪽
+    @staticmethod
+    async def services_database_forget_deploys(db:AsyncSession, d_ids) -> int:
+        return await Database_Crud.crud_database_delete_by_d_ids(db, d_ids)
+
+
     # 남는 DB 자원 한 줄씩 - 계정 삭제 응답용. labels 는 배포 번호 -> 레포 주소. AWS 는 부르지 않는다 (읽기만)
     # 알리는 것: 상태가 deleted 도 detected 도 아닌 DB 줄, 그리고 deleted 라도 스냅샷을 남긴 줄 (스냅샷 정책으로 지우면 스냅샷·비밀이 남는다). 비밀은 있다는 사실만 - ARN·값은 넣지 않는다
     @staticmethod
@@ -464,7 +481,7 @@ class Database_Service:
     # 배포 하나의 DB 자원 이름 - 같은 번호면 언제나 같은 이름
     @staticmethod
     def services_database_names(d_id:int) -> Database_Names:
-        return Database_Names(identifier=f"dw-db-{d_id}", sg_name=f"dw-db-sg-{d_id}", subnet_group=f"dw-db-sng-{d_id}",
+        return Database_Names(identifier=f"dw-db-{d_id}", sg_name=f"{DB_SG_NAME_PREFIX}{d_id}", subnet_group=f"dw-db-sng-{d_id}",
                               secret_name=f"deploy-wizard/db-{d_id}", stop_snapshot_prefix=f"dw-stop-{d_id}-", final_snapshot_prefix=f"dw-final-{d_id}-")
 
 
@@ -597,7 +614,7 @@ class Database_Service:
                     DBInstanceIdentifier=names.identifier, DBInstanceClass=DB_INSTANCE_CLASS, Engine="postgres", DBName=DB_NAME,
                     MasterUsername=DB_USERNAME, MasterUserPassword=password, AllocatedStorage=DB_STORAGE_GB,
                     VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group,
-                    PubliclyAccessible=False, StorageEncrypted=True, Tags=tags)
+                    PubliclyAccessible=False, StorageEncrypted=True, CopyTagsToSnapshot=True, Tags=tags)
             except ClientError as e:
                 if e.response["Error"]["Code"] != "DBInstanceAlreadyExists":
                     raise
@@ -812,27 +829,53 @@ class Database_Service:
             time.sleep(settings.deploy_poll_seconds)
 
 
-    # 비용이 없는 부속 자원 하나 지우기 - 의존성 때문에 못 지우면 몇 번 다시 시도하고, 끝내 못 지워도 실패로 만들지 않는다 (True=이번에 지움)
+    # 자원 하나 지우기 - 이미 없으면(gone) 지운 것으로 보고, 의존성·만드는 중이라 못 지우면 몇 번 다시 시도한다. 정리 스크립트와 멈춤·삭제가 같이 쓴다
+    # 반환: (이번에 지웠는지, 오류) - 오류가 None 이면 끝난 것. 오류는 AWS 오류 코드 (botocore 오류는 BOTO_ERROR_PREFIX 로 시작하는 글)
     @staticmethod
-    def services_database_delete_quietly(call:Callable[[], None], label:str, on_progress:Callable[[str], None]) -> bool:
+    def services_database_delete_retrying(call:Callable[[], None], gone:set[str]=CLEANUP_GONE_CODES) -> tuple[bool, str|None]:
+        code=""
         for attempt in range(DB_CLEANUP_RETRIES):
             try:
                 call()
-                return True
+                return True, None
             except ClientError as e:
                 code=e.response["Error"]["Code"]
-                if code in CLEANUP_GONE_CODES:
-                    return False
+                if code in gone:
+                    return False, None
                 if code not in CLEANUP_RETRY_CODES:
-                    on_progress(f"경고: {label}을(를) 지우지 못했어요 ({code}). 비용은 들지 않으니 나중에 정리해도 돼요")
-                    return False
-            except BotoCoreError:
-                on_progress(f"경고: {label}을(를) 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
-                return False
+                    return False, code
+            except BotoCoreError as e:
+                return False, f"{BOTO_ERROR_PREFIX} {mask_text(str(e))[:160]}"
             if attempt < DB_CLEANUP_RETRIES - 1:
                 time.sleep(DB_CLEANUP_RETRY_SECONDS)
-        on_progress(f"경고: {label}을(를) 아직 쓰는 곳이 있어 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+        return False, code
+
+
+    # 비용이 없는 부속 자원 하나 지우기 - 의존성 때문에 못 지우면 몇 번 다시 시도하고, 끝내 못 지워도 실패로 만들지 않는다 (True=이번에 지움)
+    @staticmethod
+    def services_database_delete_quietly(call:Callable[[], None], label:str, on_progress:Callable[[str], None]) -> bool:
+        deleted, error=Database_Service.services_database_delete_retrying(call)
+        if error is None:
+            return deleted
+        if error in CLEANUP_RETRY_CODES:
+            on_progress(f"경고: {label}을(를) 아직 쓰는 곳이 있어 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+        elif error.startswith(BOTO_ERROR_PREFIX):
+            on_progress(f"경고: {label}을(를) 지우지 못했어요. 비용은 들지 않으니 나중에 정리해도 돼요")
+        else:
+            on_progress(f"경고: {label}을(를) 지우지 못했어요 ({error}). 비용은 들지 않으니 나중에 정리해도 돼요")
         return False
+
+
+    # 보안그룹 이름 - 없는 그룹이면 None, 그 밖의 오류는 그대로 올린다. 태그가 붙은 보안그룹이 우리 DB 보안그룹(이름이 DB_SG_NAME_PREFIX 로 시작)인지 가리는 데 쓴다
+    @staticmethod
+    def services_database_security_group_name(session:boto3.Session, group_id:str) -> str|None:
+        try:
+            groups=session.client("ec2").describe_security_groups(GroupIds=[group_id])["SecurityGroups"]
+        except ClientError as e:
+            if e.response["Error"]["Code"] in CLEANUP_GONE_CODES:
+                return None
+            raise
+        return groups[0]["GroupName"] if groups else None
 
 
     # DB 보안그룹·서브넷 그룹 지우기(DB 가 사라진 뒤) - 보안그룹 id 를 모르면 이름으로 찾는다. 이번에 지운 이름을 돌려준다
@@ -959,7 +1002,7 @@ class Database_Service:
             try:
                 rds.restore_db_instance_from_db_snapshot(
                     DBInstanceIdentifier=record.identifier, DBSnapshotIdentifier=record.snapshot_id, DBInstanceClass=DB_INSTANCE_CLASS,
-                    VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group, PubliclyAccessible=False, Tags=tags)
+                    VpcSecurityGroupIds=[security_group_id], DBSubnetGroupName=names.subnet_group, PubliclyAccessible=False, CopyTagsToSnapshot=True, Tags=tags)
             except (ClientError, BotoCoreError) as e:
                 if isinstance(e, ClientError) and e.response["Error"]["Code"] == "DBInstanceAlreadyExists":
                     on_progress("이전에 복원하던 DB 를 이어서 씁니다")

@@ -37,6 +37,8 @@ def test_provision_creates_tagged_private_encrypted_instance():
     instance=calls_of(aws, "create_db_instance")[0]
     assert instance["PubliclyAccessible"] is False
     assert instance["StorageEncrypted"] is True
+    # DB 를 지울 때 AWS 가 만드는 최종 스냅샷(dw-final-*)은 태그를 줄 수 없어서, DB 의 태그를 물려받게 한다 (실제로 물려받는지는 Task 13 에서 확인)
+    assert instance["CopyTagsToSnapshot"] is True
     assert instance["Engine"] == "postgres"
     assert instance["DBName"] == db_module.DB_NAME
     assert instance["DBInstanceClass"] == db_module.DB_INSTANCE_CLASS

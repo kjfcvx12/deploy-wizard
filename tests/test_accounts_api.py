@@ -532,9 +532,9 @@ async def test_connection_select_aws_account(client, monkeypatch):
     assert len((await client.get("/api/accounts/aws")).json()) == 2
 
     # 같이 쓰는 계정은 블록 하나를 지워도 남고, 마지막으로 쓰던 블록을 지우면 같이 지워진다
-    await client.delete(f"/api/accounts/connections/{first}")
+    assert (await client.delete(f"/api/accounts/connections/{first}")).status_code == 200
     assert (await client.get(f"/api/accounts/aws/{a_second}")).status_code == 200
-    await client.delete(f"/api/accounts/connections/{second}")
+    assert (await client.delete(f"/api/accounts/connections/{second}")).status_code == 200
     assert (await client.get(f"/api/accounts/aws/{a_second}")).status_code == 404
 
     # 블록이 하나도 없으면 남은 계정에 블록이 생겨 화면에서 사라지지 않는다
@@ -746,3 +746,54 @@ async def test_account_delete_without_database_leftovers(client, monkeypatch):
 
     assert body["leftover_database_resources"] == []
     assert body["message"] == "AWS 계정 연결 삭제"
+
+
+# AWS 계정이 없는 블록을 지워도 200 이다 (남은 DB 자원 목록은 빈 목록)
+@pytest.mark.asyncio
+async def test_connection_delete_without_aws_account_is_ok(client):
+    c_id=(await client.post("/api/accounts/connections", json={"label": "빈 블록"})).json()["c_id"]
+
+    response=await client.delete(f"/api/accounts/connections/{c_id}")
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"message": "연결 블록 삭제", "leftover_database_resources": []}
+
+
+# 같이 쓰는 계정이 있는 블록을 지워도 200 - 계정은 지우지 않으니 DB 자원 안내도 없다
+@pytest.mark.asyncio
+async def test_connection_delete_sharing_aws_account_is_ok(client, monkeypatch):
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "777777777777")
+    first=(await client.post("/api/accounts/connections", json={"label": "운영"})).json()["c_id"]
+    second=(await client.post("/api/accounts/connections", json={"label": "개발"})).json()["c_id"]
+    a_id=(await client.post(f"/api/accounts/connections/{first}/aws")).json()["a_id"]
+    assert (await client.patch(f"/api/accounts/connections/{second}", json={"aws_account_id": a_id})).status_code == 200
+
+    response=await client.delete(f"/api/accounts/connections/{first}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["leftover_database_resources"] == []
+    assert (await client.get(f"/api/accounts/aws/{a_id}")).status_code == 200
+
+
+# 마지막 블록을 지워 계정 연결도 같이 지워질 때 남은 DB 자원 안내를 그대로 전한다 (200)
+@pytest.mark.asyncio
+async def test_connection_delete_forwards_database_leftovers(client, monkeypatch):
+    from shared.database import AsyncSessionLocal
+    from features.deploys.models import Deploy
+    from features.databases.models import Deploy_Database
+
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "888888888888")
+    c_id=(await client.post("/api/accounts/connections", json={"label": "운영"})).json()["c_id"]
+    a_id=(await client.post(f"/api/accounts/connections/{c_id}/aws")).json()["a_id"]
+    async with AsyncSessionLocal() as db:
+        deploy=Deploy(repo_url="https://github.com/o/stopped-app", status="stopped", aws_account_id=a_id)
+        db.add(deploy)
+        await db.flush()
+        db.add(Deploy_Database(d_id=deploy.d_id, identifier="dw-db-x", state="snapshotted", snapshot_id="dw-stop-1-20261207010101"))
+        await db.commit()
+
+    response=await client.delete(f"/api/accounts/connections/{c_id}")
+
+    assert response.status_code == 200, response.text
+    assert response.json()["leftover_database_resources"] == [f"#{deploy.d_id} https://github.com/o/stopped-app DB(snapshotted, 스냅샷 dw-stop-1-20261207010101)"]
+    assert response.json()["message"].startswith("연결 블록 삭제. ")

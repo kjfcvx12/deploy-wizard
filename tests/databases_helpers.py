@@ -232,8 +232,10 @@ def type_of_arn(arn:str) -> str:
 # fail: {(메서드, 인자 값 하나): 던질 오류(또는 오류 목록)} - 호출 인자 값 중 하나가 맞으면 던진다
 class World_Aws:
 
-    def __init__(self, items, fail=None, instance_polls=1):
+    def __init__(self, items, fail=None, instance_polls=1, group_names=None):
         self.items=items
+        # 보안그룹 id -> 이름 (describe_security_groups 가 돌려준다). 없는 id 는 InvalidGroup.NotFound
+        self.group_names=group_names or {}
         self.fail=fail or {}
         self.calls=[]
         self.instance_polls=instance_polls
@@ -276,6 +278,12 @@ class World_Client:
             raise client_error("DBInstanceNotFound")
         self.world.deleting[DBInstanceIdentifier]=left - 1
         return {"DBInstances": [{"DBInstanceIdentifier": DBInstanceIdentifier, "DBInstanceStatus": "deleting"}]}
+
+    def describe_security_groups(self, GroupIds):
+        self.world.calls.append((self.service, "describe_security_groups", {"GroupIds": GroupIds}))
+        if GroupIds[0] not in self.world.group_names:
+            raise client_error("InvalidGroup.NotFound")
+        return {"SecurityGroups": [{"GroupId": GroupIds[0], "GroupName": self.world.group_names[GroupIds[0]]}]}
 
     def __getattr__(self, method):
         def call(**kwargs):

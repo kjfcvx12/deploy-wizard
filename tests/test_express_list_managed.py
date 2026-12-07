@@ -192,3 +192,12 @@ def test_list_managed_skips_unknown_arn_types():
     session=Fake_Session([automated, other], Fake_Ecs({}))
 
     assert Express_Service.services_express_list_managed(session) == []
+
+
+# 출력용 한 줄 - 비밀은 ARN 대신 이름만 (ARN 에는 비밀 이름과 접미어가 그대로 있다), 나머지는 ARN
+def test_resource_label_hides_secret_arn():
+    secret=Express_Service.services_express_resource_of(f"arn:aws:secretsmanager:ap-northeast-2:{ACCOUNT}:secret:deploy-wizard/db-7-AbCdEf")
+    repo=Express_Service.services_express_resource_of(f"arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app")
+
+    assert Express_Service.services_express_resource_label(secret) == "[secret] deploy-wizard/db-7"
+    assert Express_Service.services_express_resource_label(repo) == f"[ecr_repository] arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app"

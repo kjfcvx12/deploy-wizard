@@ -1360,7 +1360,6 @@ class Connection_Service:
     @staticmethod
     async def services_connection_create_aws(db:AsyncSession, c_id:int, u_id:int|None=None) -> Aws_Account_Setup:
         connection=await Connection_Service.services_connection_get_by_id(db, c_id, u_id)
-        deleted_account=None
 
         if connection.aws_account_id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -1425,6 +1424,7 @@ class Connection_Service:
     @staticmethod
     async def services_connection_delete(db:AsyncSession, c_id:int, u_id:int|None=None) -> dict:
         connection=await Connection_Service.services_connection_get_by_id(db, c_id, u_id)
+        deleted_account=None
 
         if connection.aws_account_id:
             shared=[other for other in await Connection_Crud.crud_connection_get_all(db)

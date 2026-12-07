@@ -33,7 +33,7 @@ def arn(kind:str, name:str) -> str:
     return f"arn:aws:rds:ap-northeast-2:{ACCOUNT}:{kind}:{name}"
 
 
-# 멈춘 배포 #5 (스냅샷·비밀을 일부러 남김 - 알리지 않는다)
+# 멈춘 배포 #5 (기록된 스냅샷과 비밀을 일부러 남김 - 알리지 않는다)
 KEPT_SNAPSHOT=arn("snapshot", "dw-stop-5-20261207010101")
 KEPT_SECRET=arn("secret", "deploy-wizard/db-5")
 # 기록이 없는 배포 #9 의 것, 그리고 멈췄다는 기록인데 아직 살아 있는 #5 의 DB - 확인이 필요하다
@@ -41,6 +41,10 @@ ORPHAN_INSTANCE=arn("db", "dw-db-9")
 ORPHAN_SNAPSHOT=arn("snapshot", "dw-final-9-20261207020202")
 ORPHAN_SUBNET_GROUP=arn("subgrp", "dw-db-sng-9")
 ORPHAN_GROUP=arn("security-group", "sg-0orphan")
+# 태그는 있지만 이름이 우리 DB 보안그룹이 아닌 것 - 알리되 마법사가 지우지 않는다고 적는다
+FOREIGN_GROUP=arn("security-group", "sg-0express")
+# #5 가 예전에 멈추면서 남긴, 이제 기록에는 없는 스냅샷 - 알린다
+OLD_SNAPSHOT=arn("snapshot", "dw-stop-5-20261101000000")
 ORPHAN_SECRET=arn("secret", "deploy-wizard/db-9")
 LEAKING_INSTANCE=arn("db", "dw-db-5")
 # 우리 태그가 아닌 것 - 어디에도 나오면 안 된다
@@ -72,7 +76,7 @@ async def stopped_deploy():
 # 가짜 세계에 물려 한 번 돌린다 - (종료 코드, 출력, 세계)
 async def run_session_end(monkeypatch, capsys, items:list[dict], dry_run:bool):
     script=load_script("session_end")
-    world=World_Aws(items)
+    world=World_Aws(items, group_names={"sg-0orphan": "dw-db-sg-9", "sg-0express": "ecs-express-gateway-abc"})
 
     async def fake_bootstrap():
         return []
@@ -97,17 +101,23 @@ def items_of(*arns) -> list[dict]:
 @pytest.mark.parametrize("dry_run", [True, False])
 async def test_session_end_never_deletes_snapshots_or_secrets(stopped_deploy, monkeypatch, capsys, dry_run):
     world_items=items_of(KEPT_SNAPSHOT, KEPT_SECRET, ORPHAN_INSTANCE, ORPHAN_SNAPSHOT, ORPHAN_SUBNET_GROUP, ORPHAN_GROUP, ORPHAN_SECRET,
-                         LEAKING_INSTANCE) + [{"arn": OTHER, "tags": {}}]
+                         LEAKING_INSTANCE, FOREIGN_GROUP, OLD_SNAPSHOT) + [{"arn": OTHER, "tags": {}}]
 
     code, out, world=await run_session_end(monkeypatch, capsys, world_items, dry_run)
 
     assert world.deletes() == []
     heading=out.index("확인이 필요한 DB 리소스")
     listed=out[heading:]
-    for value in (ORPHAN_INSTANCE, ORPHAN_SNAPSHOT, ORPHAN_SUBNET_GROUP, ORPHAN_GROUP, ORPHAN_SECRET, LEAKING_INSTANCE):
+    for value in (ORPHAN_INSTANCE, ORPHAN_SNAPSHOT, ORPHAN_SUBNET_GROUP, ORPHAN_GROUP, LEAKING_INSTANCE, FOREIGN_GROUP, OLD_SNAPSHOT):
         assert value in listed
+    # 비밀은 ARN 이 아니라 이름만 보인다
+    assert "[secret] deploy-wizard/db-9" in listed
+    assert ORPHAN_SECRET not in out and KEPT_SECRET not in out and "AbCdEf" not in out
+    foreign_line=[line for line in listed.splitlines() if FOREIGN_GROUP in line][0]
+    assert "이름이 우리 DB 보안그룹이 아니라 마법사가 지우지 않아요" in foreign_line
+    assert "이름이 우리" not in [line for line in listed.splitlines() if ORPHAN_GROUP in line][0]
     # 일부러 남긴 스냅샷·비밀(멈춘 배포의 기록)과 우리 것이 아닌 DB 는 알리지 않는다
-    assert KEPT_SNAPSHOT not in out and KEPT_SECRET not in out and OTHER not in out
+    assert KEPT_SNAPSHOT not in out and OTHER not in out
     # 지우지 않았다고 분명히 말하고, 정리 방법을 알려 준다
     assert "지우지 않" in listed and "cleanup.py" in listed
     # "남아 있음"(서비스가 사라지길 기다리는 안내)과 섞이지 않는다
@@ -126,22 +136,25 @@ async def test_session_end_hides_database_heading_when_nothing_to_check(stopped_
     assert code == 0
 
 
-# 기록 대조 규칙 - 인스턴스·그룹은 기록이 "DB 가 있다"고 할 때만 설명된다. 스냅샷·비밀은 그 번호의 줄이 있으면 설명된다
+# 기록 대조 규칙 - 인스턴스·그룹은 기록이 "DB 가 있다"고 할 때만 설명된다. 스냅샷은 기록된 이름과 같을 때만, 비밀은 그 번호의 줄이 있고 (지운 기록이면 스냅샷을 남겼을 때만) 설명된다
 def test_unaccounted_rules_by_state():
     from types import SimpleNamespace
     from features.databases.services import Database_Service
     from features.express.services import Express_Service
 
-    def row(d_id, state, security_group_id=None):
-        return SimpleNamespace(d_id=d_id, state=state, security_group_id=security_group_id)
+    def row(d_id, state, security_group_id=None, snapshot_id=None):
+        return SimpleNamespace(d_id=d_id, state=state, security_group_id=security_group_id, snapshot_id=snapshot_id)
 
-    rows=[row(1, "available", "sg-live"), row(2, "snapshotted"), row(3, "deleted", "sg-gone"), row(4, "failed")]
+    rows=[row(1, "available", "sg-live"), row(2, "snapshotted", snapshot_id="dw-stop-2-20261207000000"), row(3, "deleted", "sg-gone"),
+          row(4, "failed"), row(6, "deleted", snapshot_id="dw-final-6-20261207000000")]
     resources=[Express_Service.services_express_resource_of(value) for value in (
         arn("db", "dw-db-1"), arn("db", "dw-db-2"), arn("db", "dw-db-3"), arn("db", "dw-db-4"), arn("db", "not-ours"),
         arn("security-group", "sg-live"), arn("security-group", "sg-gone"), arn("subgrp", "dw-db-sng-1"), arn("subgrp", "dw-db-sng-2"),
-        arn("snapshot", "dw-final-3-20261207000000"), arn("snapshot", "dw-final-8-20261207000000"),
-        arn("secret", "deploy-wizard/db-2"), arn("secret", "deploy-wizard/db-8"))]
+        arn("snapshot", "dw-stop-2-20261207000000"), arn("snapshot", "dw-stop-2-20261101000000"),
+        arn("snapshot", "dw-final-3-20261207000000"), arn("snapshot", "dw-final-8-20261207000000"), arn("snapshot", "dw-final-6-20261207000000"),
+        arn("secret", "deploy-wizard/db-2"), arn("secret", "deploy-wizard/db-3"), arn("secret", "deploy-wizard/db-6"), arn("secret", "deploy-wizard/db-8"))]
 
     left=[resource.name for resource in Database_Service.services_database_unaccounted(rows, resources)]
 
-    assert left == ["dw-db-2", "dw-db-3", "dw-db-4", "not-ours", "sg-gone", "dw-db-sng-2", "dw-final-8-20261207000000", "deploy-wizard/db-8"]
+    assert left == ["dw-db-2", "dw-db-3", "dw-db-4", "not-ours", "sg-gone", "dw-db-sng-2", "dw-stop-2-20261101000000",
+                    "dw-final-3-20261207000000", "dw-final-8-20261207000000", "deploy-wizard/db-3", "deploy-wizard/db-8"]

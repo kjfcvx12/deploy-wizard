@@ -183,6 +183,7 @@ def test_restore_reuses_identifier_and_snapshot_and_recreates_groups():
     assert restore["VpcSecurityGroupIds"] == ["sg-new"]
     assert restore["DBSubnetGroupName"] == NAMES.subnet_group
     assert restore["PubliclyAccessible"] is False
+    assert restore["CopyTagsToSnapshot"] is True
     assert {"Key": "managed-by", "Value": "deploy-wizard"} in restore["Tags"]
     assert len(calls_of(aws, "create_db_subnet_group")) == 1 and len(calls_of(aws, "create_security_group")) == 1
     assert method_index(aws, "create_security_group") < method_index(aws, "restore_db_instance_from_db_snapshot")

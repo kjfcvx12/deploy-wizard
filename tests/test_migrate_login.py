@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session
 # 모델을 import 해야 Base.metadata 가 암호화 열·u_id 열을 안다
 from features.accounts import models as account_models
 from features.auth import models as auth_models
+from features.databases import models as database_models
 from features.deploys import models as deploy_models
 from features.envvars import models as envvar_models
 from features.health import models as health_models
@@ -246,6 +247,36 @@ def test_migrate_assign_owner_only_nulls(tmp_path):
 
         with pytest.raises(ValueError):
             migrate_assign_owner(conn, 999, dry_run=True)
+    engine.dispose()
+
+
+# DB 기록(deploy_databases)의 주인도 다른 표처럼 주인 없는 줄만 넘긴다 - 이미 주인이 있는 줄은 그대로
+def test_migrate_assign_owner_moves_deploy_databases(tmp_path):
+    db_path=make_old_db(tmp_path / "wizard.db")
+    conn=sqlite3.connect(db_path)
+    conn.executescript("""
+        CREATE TABLE deploy_databases (d_db_id INTEGER PRIMARY KEY, d_id INTEGER NOT NULL UNIQUE, u_id INTEGER, identifier VARCHAR(63) NOT NULL,
+                                       state VARCHAR(20) NOT NULL);
+        INSERT INTO deploy_databases (d_id, u_id, identifier, state) VALUES (1, NULL, 'dw-db-1', 'snapshotted');
+    """)
+    conn.commit()
+    conn.close()
+    engine=sync_engine(db_path)
+
+    with engine.begin() as conn:
+        migrate_bootstrap(conn)
+        migrate_encrypt_plaintext(conn, dry_run=False)
+    owner=add_user(engine, "owner@example.com", "sub-a")
+    other=add_user(engine, "other@example.com", "sub-b")
+
+    with engine.begin() as conn:
+        conn.execute(text("INSERT INTO deploy_databases (d_id, u_id, identifier, state) VALUES (2, :u, 'dw-db-2', 'snapshotted')"), {"u": other})
+
+        assert migrate_assign_owner(conn, owner, dry_run=True)["deploy_databases"] == 1
+        assert migrate_assign_owner(conn, owner, dry_run=False)["deploy_databases"] == 1
+
+        assert conn.execute(text("SELECT u_id FROM deploy_databases WHERE d_id=1")).scalar() == owner
+        assert conn.execute(text("SELECT u_id FROM deploy_databases WHERE d_id=2")).scalar() == other
     engine.dispose()
 
 

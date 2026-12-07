@@ -149,6 +149,7 @@ class Deploy_Service:
         await Env_Service.services_env_forget_deploys(db, forgettable)
         await Incident_Service.services_incident_forget_deploys(db, forgettable)
         await Health_Service.services_health_forget_deploys(db, forgettable)
+        await Database_Service.services_database_forget_deploys(db, forgettable)
 
         return await Deploy_Crud.crud_deploy_delete_forgettable(db, u_id, sorted(LIVE_STATUSES))
 

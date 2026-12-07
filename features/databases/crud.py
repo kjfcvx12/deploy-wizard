@@ -1,5 +1,6 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.future import select
+from sqlalchemy import delete
 
 from features.databases.models import Deploy_Database
 
@@ -27,6 +28,14 @@ class Database_Crud:
     async def crud_database_get_all(db:AsyncSession) -> list[Deploy_Database]:
         result=await db.execute(select(Deploy_Database))
         return result.scalars().all()
+
+
+    # 배포들(번호 목록 또는 하위 쿼리)의 DB 줄 지우기 - 배포 기록을 지울 때 같이 부른다 (SQLite 는 ON DELETE CASCADE 를 지키지 않고 배포 번호는 다시 쓰인다). flush 까지
+    @staticmethod
+    async def crud_database_delete_by_d_ids(db:AsyncSession, d_ids) -> int:
+        result=await db.execute(delete(Deploy_Database).where(Deploy_Database.d_id.in_(d_ids)).execution_options(synchronize_session=False))
+        await db.flush()
+        return result.rowcount
 
 
     # DB 줄 만들기
