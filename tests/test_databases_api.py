@@ -28,11 +28,17 @@ from test_watch_bad_commit import run_poll
 
 # DB 선택·삭제 방식·DB 멈춤 다시 시도 API, 응답에 비밀이 없는지 (가짜 파이프라인·가짜 AWS 경계, 실제 호출 없음)
 
+UNRELIABLE_CANCEL_MSG="DB 선택을 취소했지만 실행 중인 서비스의 이미지를 기록과 맞추지 못했어요. [다시 배포]로 다시 맞추세요"
 SECRET_ARN="arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:dw-db-secret-1-AbCdEf"
 PASSWORD="Sup3r-Secret-Pw-9"
 URL_NEED=Database_Need(engine="postgres", env_style="url", env_names=["DATABASE_URL"])
 DB_FOUND=[Env_Found(name="DATABASE_URL", required=True, has_default=False, kind="database", source="code", source_hint="app.py:1")]
 READ_KEYS={"d_id", "engine", "state", "endpoint", "port", "delete_policy", "snapshot_id", "env_names"}
+
+
+# 값을 바로 돌려주는 코루틴 (pipeline_resume_from 가짜)
+async def _async_value(value):
+    return value
 
 
 @pytest_asyncio.fixture
@@ -242,9 +248,9 @@ async def test_database_answer_cancel_stops_deploy_without_failing(client):
     assert any(l.level == "info" and l.message == "DB 선택을 취소해 배포를 멈췄어요" for l in logs)
 
 
-# 다시 배포하다 DB 를 묻는 중이면 옛 서비스가 아직 떠 있다 - 취소해도 멈추지 않고 running 으로 돌려 옛 이미지가 계속 서비스한다
+# 다시 배포하다 DB 를 묻는 중이면 옛 서비스가 아직 떠 있다 - 취소해도 멈추지 않는다. 서비스가 쓰는 값을 남겨 둔 것이 없으면 기록을 맞출 수 없어 failed(deploying) 로 두고 서비스는 그대로 둔다
 @pytest.mark.asyncio
-async def test_database_answer_cancel_with_live_service_without_snapshot_keeps_running_and_warns(client):
+async def test_database_answer_cancel_with_live_service_without_snapshot_fails_record_and_warns(client):
     arn="arn:aws:ecs:ap-northeast-2:1:service/x"
     d_id=await make(client, status="needs_input", service_arn=arn, endpoint="https://x.example", image_uri="img", repository_name="repo")
     await make_row(d_id)
@@ -253,15 +259,15 @@ async def test_database_answer_cancel_with_live_service_without_snapshot_keeps_r
 
     assert response.status_code == 200, response.text
     body=response.json()
-    assert body["deploy"]["status"] == "running" and body["deploy"]["service_arn"] == arn and body["deploy"]["endpoint"] == "https://x.example"
+    assert body["deploy"]["status"] == "failed" and body["deploy"]["error_step"] == "deploying" and body["deploy"]["service_arn"] == arn and body["deploy"]["endpoint"] == "https://x.example"
     assert "기존 서비스" in body["message"] and "계속" in body["message"] and "요금이 나가는 것은 없어요" not in body["message"]
     assert client.started == []
     deploy=await get_deploy(d_id)
-    assert deploy.status == "running" and deploy.service_arn == arn and deploy.db_mode is None and deploy.error_msg is None
+    assert deploy.status == "failed" and deploy.error_step == "deploying" and deploy.service_arn == arn and deploy.db_mode is None and deploy.error_msg == UNRELIABLE_CANCEL_MSG
     assert (await get_row(d_id)).state == "detected"
     logs=await get_logs(d_id)
     assert any(l.level == "info" and l.message == "DB 선택을 취소해 기존 서비스를 그대로 두었어요" for l in logs)
-    # 서비스가 쓰는 값을 남겨 둔 것이 없으면 기록을 되돌릴 수 없다 - 기록 그대로 두고 알린다
+    # 서비스가 쓰는 값을 남겨 둔 것이 없으면 기록을 되돌릴 수 없다 - 기록 그대로 두고 failed 로 알린다
     assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in logs)
     assert deploy.image_uri == "img"
 
@@ -768,8 +774,9 @@ async def test_resumed_run_without_snapshot_is_unreliable_and_cancel_does_not_re
     assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
 
     deploy=await get_deploy(d_id)
-    # 기록(이미 덮인 값)은 그대로, 상태는 running, 나쁜 커밋 표시 없음, 경고만 남긴다
-    assert deploy.status == "running" and deploy.service_arn == ARN and deploy.commit_sha == paused.commit_sha and deploy.bad_commit_sha is None
+    # 기록(이미 덮인 값)은 그대로 두되, 서비스가 쓰는 이미지와 맞지 않으니 running 이 아니라 failed(deploying) 로 두어 자동 복구·폴링이 건드리지 않게 한다. 서비스는 그대로
+    assert deploy.status == "failed" and deploy.error_step == "deploying" and deploy.error_msg == UNRELIABLE_CANCEL_MSG
+    assert deploy.service_arn == ARN and deploy.commit_sha == paused.commit_sha and deploy.bad_commit_sha is None and deploy.live_snapshot is None
     assert deploy.image_uri == paused.image_uri
     assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in await get_logs(d_id))
 
@@ -805,5 +812,48 @@ async def test_snapshot_unreliable_after_update_call_and_cancel_keeps_record(cli
 
     assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
     deploy=await get_deploy(d_id)
-    assert deploy.status == "running" and deploy.image_uri != OLD_IMAGE and deploy.bad_commit_sha is None
+    assert deploy.status == "failed" and deploy.error_step == "deploying" and deploy.error_msg == UNRELIABLE_CANCEL_MSG
+    assert deploy.image_uri != OLD_IMAGE and deploy.bad_commit_sha is None
     assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in await get_logs(d_id))
+
+
+# 되돌리지 못한 취소가 남긴 failed 배포는 자동 복구도 폴링도 건드리지 않는다 - 서비스가 쓰는 적 없는 새 이미지를 기록이 가리키기 때문 (재시작 = 같은 이미지 규칙)
+@pytest.mark.asyncio
+async def test_unreliable_cancel_failed_deploy_is_skipped_by_recovery_and_poller(client, monkeypatch, notified, aws_session):
+    d_id=await redeploy_until_db_question(client, monkeypatch, error_step="analyzing", error_msg="이전 실패")
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+    assert (await get_deploy(d_id)).status == "failed"
+
+    async with AsyncSessionLocal() as db:
+        assert d_id not in [deploy.d_id for deploy in await Deploy_Crud.crud_deploy_get_pollable(db)]
+        incident=Incident(d_id=d_id, kind="unhealthy", status="open", summary="문제")
+        db.add(incident)
+        await db.commit()
+        i_id=incident.i_id
+    fakes=Fakes(healthy_images=(OLD_IMAGE,))
+
+    async with AsyncSessionLocal() as db:
+        await Recovery_Service.services_recovery_start(db, i_id, **fakes.kwargs())
+
+    assert fakes.updates == []
+
+
+# 믿을 수 없다고 표시된 값은 나중에 처음(클론)부터 도는 실행이 새로 쓰지 않는다 - 취소가 그 값으로 되돌리지 않는 것 그대로다
+@pytest.mark.asyncio
+async def test_unreliable_snapshot_is_not_overwritten_by_run_from_cloning(client, monkeypatch):
+    import json as jsonlib
+
+    d_id=await redeploy_until_db_question(client, monkeypatch, error_step="analyzing", error_msg="이전 실패")
+    unreliable=(await get_deploy(d_id)).live_snapshot
+    assert jsonlib.loads(unreliable)["reliable"] is False
+
+    # 처음부터 도는 실행 - 클론부터. 기록이 새 빌드 값으로 이미 덮였지만 같은 서비스의 남겨 둔 값은 그대로여야 한다
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued", "db_mode": None, "image_uri": None, "error_step": None})
+        await db.commit()
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_resume_from", staticmethod(lambda d_id, deploy: _async_value("cloning")))
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    after=await get_deploy(d_id)
+    assert after.status == "needs_input" and after.live_snapshot == unreliable
+    assert jsonlib.loads(after.live_snapshot)["reliable"] is False

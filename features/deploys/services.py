@@ -485,7 +485,7 @@ class Deploy_Service:
     # DB 선택 - needs_input 이고 감지만 된(detected) DB 가 있을 때만. create·none 은 DB 단계부터 이어 돌리고, cancel 은 failed 가 아니라 멈춘다
     # cancel: 떠 있는 서비스(service_arn)가 있으면(다시 배포하다 물은 경우) 멈추지 않는다 - 서비스 없이 stopped 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 없으면 stopped
     # 다시 배포하다 물으면 파이프라인이 이미 기록(commit_sha·image_uri·port·dockerfile 등)을 새 빌드 값으로 덮었는데 서비스는 옛 이미지 그대로다 - 파이프라인이 시작 때 남긴 live_snapshot 으로 서비스가 쓰는 값을 되돌리고
-    # 다시 배포 전 상태(running, 서비스를 남긴 실패였으면 failed)로 둔다. 그래야 자동 복구·되돌리기·화면이 서비스가 실제로 쓰는 이미지를 본다. 값이 없으면(이 기능 전에 시작한 실행) 그대로 두고 warn 을 남긴다
+    # 다시 배포 전 상태(running, 서비스를 남긴 실패였으면 failed)로 둔다. 그래야 자동 복구·되돌리기·화면이 서비스가 실제로 쓰는 이미지를 본다. 값이 없으면(이 기능 전에 시작한 실행) 그대로 두되 failed(deploying)·warn 으로 남긴다
     # delete_policy 를 같이 보내면 기록한다 (안 보내면 만들 때 고른 값·기록된 값 그대로). 사용자가 버튼을 눌렀을 때만
     @staticmethod
     async def services_deploy_database_answer(db:AsyncSession, d_id:int, choice:Database_Choice, u_id:int|None=None) -> Deploy_Database_Answer:
@@ -506,7 +506,12 @@ class Deploy_Service:
                 if has_service:
                     snapshot=Deploy_Service.services_deploy_live_snapshot(deploy)
                     update_data={name: snapshot[name] for name in LIVE_SNAPSHOT_FIELDS if name in snapshot} if snapshot else {}
-                    update_data.update({"status": snapshot["status_before"] if snapshot else "running", "live_snapshot": None})
+                    # 값을 믿을 수 없으면 기록은 서비스가 쓴 적 없는 새 이미지를 가리킨다 - running 으로 두면 자동 복구(재시작 = 같은 이미지)·폴링이 그 이미지를 올릴 수 있어 failed(deploying) 로 막는다. 서비스는 바꾸지 않는다
+                    if snapshot:
+                        update_data.update({"status": snapshot["status_before"], "live_snapshot": None})
+                    else:
+                        update_data.update({"status": "failed", "error_step": "deploying", "live_snapshot": None,
+                                            "error_msg": "DB 선택을 취소했지만 실행 중인 서비스의 이미지를 기록과 맞추지 못했어요. [다시 배포]로 다시 맞추세요"})
                     log_rows.append(("info", "DB 선택을 취소해 기존 서비스를 그대로 두었어요"))
                     # 되돌린 기록의 커밋(서비스가 쓰는 것)과 취소한 커밋이 다르면, 감시가 새 커밋으로 보고 다시 배포하며 DB 를 또 묻지 않게 한다 - 더 새 커밋이 오면 풀린다
                     if snapshot and deploy.commit_sha and deploy.commit_sha != snapshot.get("commit_sha"):
