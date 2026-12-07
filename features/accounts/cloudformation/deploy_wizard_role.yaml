@@ -184,19 +184,35 @@ Resources:
                 Condition:
                   StringEquals:
                     aws:ResourceTag/managed-by: deploy-wizard
-              # RDS 스냅샷·서브넷 그룹 정리와 태그 - 이름 접두어로만 좁힌다. 태그 조건을 못 거는 이유: DB 삭제 때 AWS 가 만드는 최종 스냅샷(dw-final-*)에는 그 순간 우리 태그가 없다
+              # RDS 스냅샷·서브넷 그룹 정리 - 이름 접두어로만 좁힌다. 태그 조건을 못 거는 이유: DB 삭제 때 AWS 가 만드는 최종 스냅샷(dw-final-*)에는 그 순간 우리 태그가 없다
+              # db 자원은 일부러 뺐다: CreateDBSnapshot 의 원본 DB 는 위 RdsManageDb(태그 조건)가 연다. 여기 db 를 넣으면 이름만 맞는 DB 도 열려 그 태그 조건이 무의미해진다
               - Sid: RdsManageNamed
                 Effect: Allow
                 Action:
                   - rds:CreateDBSnapshot
                   - rds:DeleteDBSnapshot
                   - rds:DeleteDBSubnetGroup
-                  - rds:AddTagsToResource
+                Resource:
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:subgrp:dw-db-sng-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-stop-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-final-*
+              # RDS 태그 달기 - 만들 때 Tags 를 주면 AWS 가 이 동작도 부르는데 그 순간의 DB·스냅샷·서브넷 그룹에는 아직 우리 태그가 없어 태그 조건을 걸 수 없다 (만들 때 붙이는 용도뿐이라 이름 접두어로만 좁힌다)
+              - Sid: RdsTagOnCreate
+                Effect: Allow
+                Action: rds:AddTagsToResource
                 Resource:
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:db:dw-db-*
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:subgrp:dw-db-sng-*
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-stop-*
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-final-*
+              # RDS 서비스 연결 역할 - 새 계정에서 처음 DB 를 만들면 AWS 가 AWSServiceRoleForRDS 를 만든다. 그 역할 하나, rds.amazonaws.com 에 대해서만 (실제 AWS 확인 전)
+              - Sid: RdsServiceLinkedRole
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource: arn:aws:iam::*:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS
+                Condition:
+                  StringEquals:
+                    iam:AWSServiceName: rds.amazonaws.com
               # RDS 읽기 - 목록 조회라 리소스 조건을 걸 수 없다 (읽기 전용)
               - Sid: RdsRead
                 Effect: Allow

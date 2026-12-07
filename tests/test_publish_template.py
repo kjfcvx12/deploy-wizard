@@ -332,6 +332,15 @@ def test_template_db_write_actions_are_narrowed():
     named=statement_of(template, "RdsManageNamed")
     assert "Condition" not in named
     assert not any(r.endswith("snapshot:dw-*") for r in as_list(named["Resource"]))
+    # 이름만으로 허용하는 문장에는 db 자원이 없다 - 그러면 RdsManageDb 의 태그 조건이 무의미해진다 (CreateDBSnapshot 의 원본 DB 는 태그 조건 문장만 연다)
+    assert not any(":db:" in r for r in as_list(named["Resource"]))
+    assert "rds:AddTagsToResource" not in as_list(named["Action"])
+    assert "rds:CreateDBSnapshot" in as_list(managed_db["Action"]) and "rds:CreateDBSnapshot" in as_list(named["Action"])
+    # 태그 달기는 만들 때 붙이는 용도라 이름으로만 허용한다 (db 포함) - 이 동작은 다른 문장에 없다
+    tag_on_create=statement_of(template, "RdsTagOnCreate")
+    assert "Condition" not in tag_on_create and as_list(tag_on_create["Action"]) == ["rds:AddTagsToResource"]
+    assert any(":db:dw-db-*" in r for r in as_list(tag_on_create["Resource"]))
+    assert all(re.search(r":(db:dw-db-|subgrp:dw-db-sng-|snapshot:dw-stop-|snapshot:dw-final-)\*$", r) for r in as_list(tag_on_create["Resource"]))
 
     # EC2 - 새 보안그룹은 요청 태그, VPC 는 새로 만드는 것이 아니라 조건 없이 (조건을 걸면 요청 태그가 없어 거절된다)
     sg_create=statement_of(template, "Ec2SecurityGroupCreate")
@@ -375,3 +384,22 @@ def test_template_db_actions_match_aws_notes_table():
 
     assert primary and primary <= template_actions, sorted(primary - template_actions)
     assert template_actions <= documented, sorted(template_actions - documented)
+
+    # 표에 없는 서비스 연결 역할 동작(iam:)도 표 아래 문장 표에 적혀 있고 템플릿에 있다
+    assert "`iam:CreateServiceLinkedRole`" in section
+    assert any("iam:CreateServiceLinkedRole" in as_list(s["Action"]) for _, s in all_statements(load_template()))
+
+
+# RDS 서비스 연결 역할 - 새 계정의 첫 DB 를 만들 때 AWS 가 만든다. 그 역할 하나, rds.amazonaws.com 에 대해서만 허용한다
+def test_template_rds_service_linked_role_is_narrowed():
+    template=load_template()
+    statement=statement_of(template, "RdsServiceLinkedRole")
+
+    assert statement["Effect"] == "Allow"
+    assert as_list(statement["Action"]) == ["iam:CreateServiceLinkedRole"]
+    assert as_list(statement["Resource"]) == ["arn:aws:iam::*:role/aws-service-role/rds.amazonaws.com/AWSServiceRoleForRDS"]
+    assert statement["Condition"] == {"StringEquals": {"iam:AWSServiceName": "rds.amazonaws.com"}}
+
+    # 위임 역할의 IAM 동작은 이 셋뿐이다 (자기 역할 읽기, 두 실행 역할 넘기기, RDS 서비스 연결 역할)
+    iam_actions={a for _, s in all_statements(template) for a in as_list(s["Action"]) if a.startswith("iam:")}
+    assert iam_actions == {"iam:GetRole", "iam:PassRole", "iam:CreateServiceLinkedRole"}
