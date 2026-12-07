@@ -16,7 +16,7 @@ from features.auth import models as auth_models
 from features.databases import models as database_models
 
 from features.express.services import Express_Service, DATABASE_KINDS
-from features.databases.services import Database_Service, Database_Error, DB_SG_NAME_PREFIX, OWN_INSTANCE_RE, OWN_SECRET_RE
+from features.databases.services import Database_Service, Database_Error, OWN_SG_NAME_RE, OWN_INSTANCE_RE, OWN_SECRET_RE
 
 # 정리 스크립트 - 실습 끝날 때마다 한 번 (기획서 05장)
 # managed-by=deploy-wizard 태그가 붙은 것만 찾는다. 다른 리소스는 건드리지 않는다 (이름 모양만 보고 지우지 않는다 - 태그 API 가 준 목록만)
@@ -121,7 +121,7 @@ def delete_databases(session, resources:list) -> list[str]:
             continue
         if group_name is None:
             print(f"삭제 완료  {label(resource)} (이미 없음)")
-        elif not group_name.startswith(DB_SG_NAME_PREFIX):
+        elif not OWN_SG_NAME_RE.match(group_name):
             skip(resource, "이름이 우리 DB 보안그룹이 아님")
         else:
             _, error=retrying(lambda name=resource.name: ec2.delete_security_group(GroupId=name), SECURITY_GROUP_GONE)

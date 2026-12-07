@@ -74,9 +74,9 @@ async def stopped_deploy():
 
 
 # 가짜 세계에 물려 한 번 돌린다 - (종료 코드, 출력, 세계)
-async def run_session_end(monkeypatch, capsys, items:list[dict], dry_run:bool):
+async def run_session_end(monkeypatch, capsys, items:list[dict], dry_run:bool, foreign_name:str="ecs-express-gateway-abc"):
     script=load_script("session_end")
-    world=World_Aws(items, group_names={"sg-0orphan": "dw-db-sg-9", "sg-0express": "ecs-express-gateway-abc"})
+    world=World_Aws(items, group_names={"sg-0orphan": "dw-db-sg-9", "sg-0express": foreign_name})
 
     async def fake_bootstrap():
         return []
@@ -124,6 +124,16 @@ async def test_session_end_never_deletes_snapshots_or_secrets(stopped_deploy, mo
     assert "남아 있음" not in out
     assert "방금 내린 서비스" not in out
     assert code == 0
+
+
+# 이름이 접두어로만 시작하는 태그 보안그룹(dw-db-sg-foo)도 우리 것이 아니라고 알린다
+@pytest.mark.asyncio
+async def test_session_end_flags_group_with_prefix_only_name(stopped_deploy, monkeypatch, capsys):
+    code, out, world=await run_session_end(monkeypatch, capsys, items_of(FOREIGN_GROUP), False, foreign_name="dw-db-sg-foo")
+
+    line=[line for line in out.splitlines() if FOREIGN_GROUP in line][0]
+    assert "이름이 우리 DB 보안그룹이 아니라 마법사가 지우지 않아요" in line
+    assert world.deletes() == []
 
 
 # 알릴 것이 없으면 이 제목도 없다

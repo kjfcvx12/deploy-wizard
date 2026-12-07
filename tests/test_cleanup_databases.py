@@ -81,6 +81,19 @@ def test_cleanup_lists_only_our_tag(monkeypatch, capsys, yes):
         assert arn not in out
 
 
+# 이름이 접두어(dw-db-sg-)로 시작하기만 하고 번호가 아닌 보안그룹은 태그가 있어도 지우지 않는다 (이름 전체가 dw-db-sg-<번호> 여야 한다)
+@pytest.mark.parametrize("bad_name", ["dw-db-sg-foo", "dw-db-sg-7-extra", "dw-db-sg-", "xdw-db-sg-7"])
+def test_cleanup_skips_tagged_group_whose_name_is_not_exactly_ours(monkeypatch, capsys, bad_name):
+    world=World_Aws(make_items(), group_names={**GROUP_NAMES, "sg-0express": bad_name})
+
+    code, out=run_cleanup(monkeypatch, capsys, world, True)
+
+    assert code == 0, out
+    assert ("delete_security_group", "sg-0express") not in world.deletes()
+    assert ("delete_security_group", "sg-0abc123") in world.deletes()
+    assert "이름이 우리 DB 보안그룹이 아님" in out
+
+
 # 태그 있는 DB 자원만 지운다 - 태그가 없거나 다른 값인 자원은 호출 기록에도 없다. 차례는 DB -> 스냅샷·서브넷 그룹·보안그룹 -> 비밀
 def test_cleanup_deletes_only_tagged_database_resources(monkeypatch, capsys):
     world=World_Aws(make_items(), group_names=GROUP_NAMES)

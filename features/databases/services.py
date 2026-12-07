@@ -41,8 +41,10 @@ DENIED_CODES={'AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation', 
 CLEANUP_RETRY_CODES={'DependencyViolation', 'InvalidDBSubnetGroupStateFault', 'InvalidDBSubnetGroupState', 'InvalidDBSnapshotState'}
 # 연결·시간 초과 같은 botocore 오류는 코드가 없다 - 오류 글 앞에 이 말을 붙여 구분한다
 BOTO_ERROR_PREFIX="연결 오류"
-# 우리 DB 보안그룹 이름 앞부분 (dw-db-sg-<번호>) - 태그가 붙어 있어도 이 이름이 아니면 마법사가 지우지 않는다
+# 우리 DB 보안그룹 이름 앞부분 (dw-db-sg-<번호>) - 이름을 만들 때 쓴다
 DB_SG_NAME_PREFIX='dw-db-sg-'
+# 우리 DB 보안그룹 이름 전체 - 태그가 붙어 있어도 이 꼴(dw-db-sg-<번호>)이 아니면 마법사가 지우지 않는다. 접두어만 보면 dw-db-sg-foo 도 통과한다
+OWN_SG_NAME_RE=re.compile(r'^dw-db-sg-\d+$')
 CLEANUP_GONE_CODES={'InvalidGroup.NotFound', 'DBSubnetGroupNotFoundFault', 'DBSubnetGroupNotFound'}
 QUOTA_CODES={'InstanceQuotaExceeded', 'StorageQuotaExceeded', 'SecurityGroupLimitExceeded', 'SubnetGroupQuotaExceeded'}
 # 데이터베이스 변수로 보는 이름 - 종류가 database 가 아니어도 이 꼴이면 후보 (DB_PASSWORD 는 secret 으로 분류되기도 한다)
@@ -866,7 +868,7 @@ class Database_Service:
         return False
 
 
-    # 보안그룹 이름 - 없는 그룹이면 None, 그 밖의 오류는 그대로 올린다. 태그가 붙은 보안그룹이 우리 DB 보안그룹(이름이 DB_SG_NAME_PREFIX 로 시작)인지 가리는 데 쓴다
+    # 보안그룹 이름 - 없는 그룹이면 None, 그 밖의 오류는 그대로 올린다. 태그가 붙은 보안그룹이 우리 DB 보안그룹(이름이 OWN_SG_NAME_RE, 곧 dw-db-sg-<번호>)인지 가리는 데 쓴다
     @staticmethod
     def services_database_security_group_name(session:boto3.Session, group_id:str) -> str|None:
         try:

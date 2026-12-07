@@ -24,7 +24,7 @@ from features.databases import models as database_models
 from features.deploys.services import Deploy_Service
 from features.accounts.services import Aws_Account_Service
 from features.express.services import Express_Service, DATABASE_KINDS
-from features.databases.services import Database_Service, DB_SG_NAME_PREFIX
+from features.databases.services import Database_Service, OWN_SG_NAME_RE
 
 # 작업 종료 - 요금이 나가는 것을 모두 멈추고, 다음에 그대로 이어서 할 수 있게 한다 (CLAUDE.md "End of session")
 #   - 떠 있는 배포: ECS 서비스를 내린다. 기록은 `stopped`로 남는다
@@ -97,7 +97,7 @@ async def sweep_accounts(db, dry_run:bool) -> tuple[list[str], list[str], bool]:
                     if resource.kind == "security_group":
                         try:
                             group_name=await asyncio.to_thread(Database_Service.services_database_security_group_name, session, resource.name)
-                            if group_name is not None and not group_name.startswith(DB_SG_NAME_PREFIX):
+                            if group_name is not None and not OWN_SG_NAME_RE.match(group_name):
                                 note=" - 이름이 우리 DB 보안그룹이 아니라 마법사가 지우지 않아요"
                         except Exception:
                             note=" - 이름을 확인하지 못했어요"
