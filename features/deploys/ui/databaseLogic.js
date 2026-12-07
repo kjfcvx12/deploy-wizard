@@ -71,8 +71,9 @@ export const dbStateLabel = (state) => STATE_LABEL[state] ?? (typeof state === '
 // DB 상태 배지 - { label, tone } (tone 은 .badge 의 ok·run·err·exp 또는 빈 글)
 export const dbStatusBadge = (state) => ({ label: dbStateLabel(state), tone: STATE_TONE[state] ?? '' })
 
-// 지금 DB 를 만들지 물어야 하는 배포인가 - 입력 대기 중이고 감지만 된 DB 가 있을 때
-export const dbNeedsQuestion = (deploy) => deploy?.status === 'needs_input' && deploy?.database?.state === 'detected'
+// 지금 DB 를 만들지 물어야 하는 배포인가 - 입력 대기 중이고, 감지만 된 DB 가 있고, 아직 답하지 않았을 때 (db_mode 가 null)
+// 'none' 으로 답해도 DB 줄은 detected 로 남고 환경변수 때문에 다시 입력 대기가 될 수 있으니 db_mode 를 꼭 본다 (서버의 services_database_step 과 같은 조건)
+export const dbNeedsQuestion = (deploy) => deploy?.status === 'needs_input' && deploy?.database?.state === 'detected' && (deploy.db_mode ?? null) === null
 
 // 만들어져 있거나 흔적이 있는 DB 인가 - 감지만 됐거나 이미 지워진 것은 아니다 (삭제 때 방식을 묻는 기준)
 export const dbHasLive = (database) => Boolean(database) && !['detected', 'deleted'].includes(database.state)
@@ -129,8 +130,11 @@ export function dbCardSummary(database) {
   }
 }
 
-// 추정 응답 줄 중 DB 줄인지 - 서버가 이름을 정해 주고(docs/api-spec.md), 월 금액·멈춤 전용 표시도 DB 줄에만 있다
-const isDbComponent = (c) => Boolean(c) && (c.stopped_only === true || (typeof c.monthly_usd === 'number') || /^(RDS|DB |비밀 저장)/.test(String(c.name ?? '')))
+// 서버(features/pricing/services.py)가 DB 줄에 붙이는 이름 네 개 - 가격을 모르는 켜진 줄은 monthly_usd·stopped_only 가 모두 비어 구조로는 DB 줄을 알 수 없어 이름이 유일한 표시다 (docs/api-spec.md "이 이름 그대로")
+const DB_COMPONENT_NAMES = ['RDS (PostgreSQL)', 'RDS 저장소', 'DB 스냅샷(멈춤 중)', '비밀 저장(Secrets Manager)']
+
+// 추정 응답 줄 중 DB 줄인지 - 구조 표시(멈춤 전용·월 금액은 DB 줄에만 채운다)가 있으면 그것으로, 없으면 위 정확한 이름으로
+const isDbComponent = (c) => Boolean(c) && (c.stopped_only === true || typeof c.monthly_usd === 'number' || DB_COMPONENT_NAMES.includes(c.name))
 
 // 추정에서 DB 줄을 뺀 나머지 (기본 줄 표용) - 합계는 그대로 둔다
 export const withoutDbComponents = (estimate) => (estimate ? { ...estimate, components: (estimate.components || []).filter((c) => !isDbComponent(c)) } : estimate)

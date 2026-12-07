@@ -138,7 +138,7 @@ export default function CostPanel({ cost, onChange, disabled, database = false }
   let shown = null
   if (useCost) shown = fromCost
   else if (status === 'ready' || status === 'loading' || status === 'stale') shown = estimate
-  const view = useMemo(() => (shown ? describeEstimate(database ? withoutDbComponents(shown) : shown) : null), [shown, database])
+  const view = useMemo(() => (shown ? describeEstimate(withoutDbComponents(shown)) : null), [shown])
   const hourly = view && (useCost || status === 'ready') ? view.hourly : null
 
   const deployOptions = useMemo(() => buildDeployOptions(selection, cap, metrics), [selection, cap, metrics])

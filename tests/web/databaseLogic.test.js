@@ -5,7 +5,7 @@ import './useAlias.mjs'
 const {
   dbPolicyLabel, dbPolicyHelp, dbDeleteResult, dbStateLabel, dbStatusBadge, dbNeedsQuestion, dbAnswerPayload,
   dbDropConfirmOk, dbCardSummary, dbCostLines, dbLeftoverItems, dbLeftoverText, dbHasLive, dbCanRetryStop,
-  dbAdviceCreatable, dbCreateOptions, dbDeleteQuery, dbShowsStep, dbDeleteChoice,
+  dbAdviceCreatable, dbCreateOptions, dbDeleteQuery, dbShowsStep, dbDeleteChoice, withoutDbComponents,
 } = await import('../../features/deploys/ui/databaseLogic.js')
 const { STATUS_LABEL, STEPS, PROGRESS } = await import('../../features/deploys/ui/constants.js')
 
@@ -86,6 +86,11 @@ test('provisioning_db has a status label and a step; the step hides unless db_mo
 test('dbNeedsQuestion: only needs_input with a detected database', () => {
   assert.equal(dbNeedsQuestion({ status: 'needs_input', database: { state: 'detected' } }), true)
   assert.equal(dbNeedsQuestion({ status: 'needs_input', database: { state: 'available' } }), false)
+  assert.equal(dbNeedsQuestion({ status: 'needs_input', db_mode: null, database: { state: 'detected' } }), true)
+  assert.equal(dbNeedsQuestion({ status: 'needs_input', database: { state: 'detected' }, db_mode: undefined }), true)
+  // 'none'·'create' 로 답한 뒤 환경변수 때문에 다시 입력 대기가 돼도 DB 를 또 묻지 않는다 (환경변수 카드가 보여야 한다)
+  assert.equal(dbNeedsQuestion({ status: 'needs_input', db_mode: 'none', database: { state: 'detected' } }), false)
+  assert.equal(dbNeedsQuestion({ status: 'needs_input', db_mode: 'create', database: { state: 'detected' } }), false)
   assert.equal(dbNeedsQuestion({ status: 'needs_input', database: null }), false)
   assert.equal(dbNeedsQuestion({ status: 'running', database: { state: 'detected' } }), false)
   assert.equal(dbNeedsQuestion(null), false)
@@ -195,6 +200,20 @@ test('dbCostLines: unknown price is "가격 미확인" and the total is flagged 
   assert.doesNotMatch(JSON.stringify(out.rows[0]), /\$0\.00|\$-|NaN|null/)
   assert.match(out.partialText, /일부/)
   assert.match(out.stoppedText, /스냅샷 가격 미확인/)
+})
+
+test('dbCostLines: DB rows are recognised by structure first, then by the exact server names', () => {
+  // 구조 표시(월 금액·멈춤 전용)가 있으면 이름이 달라도 DB 줄
+  assert.equal(dbCostLines({ components: [{ name: 'x', hourly_usd: 0.01, monthly_usd: 7.3, stopped_only: false }] }).rows.length, 1)
+  assert.equal(dbCostLines({ components: [{ name: 'y', hourly_usd: null, stopped_only: true }] }).rows.length, 1)
+  // 가격 미확인인 켜진 줄은 구조 표시가 없어 정확한 이름으로만 안다
+  assert.equal(dbCostLines({ components: [{ name: 'RDS (PostgreSQL)', hourly_usd: null, monthly_usd: null, stopped_only: false }] }).rows.length, 1)
+  // 이름이 비슷하기만 한 다른 줄은 DB 줄이 아니다
+  assert.equal(dbCostLines({ components: [{ name: 'RDS proxy', hourly_usd: 0.01 }, { name: 'DB 문서', hourly_usd: 0.01 }] }).rows.length, 0)
+  const kept = withoutDbComponents({ hourly_usd: 1, components: [{ name: 'Fargate vCPU', hourly_usd: 0.01 }, { name: 'RDS (PostgreSQL)', hourly_usd: null }, { name: 'RDS proxy', hourly_usd: 0.01 }] })
+  assert.deepEqual(kept.components.map((c) => c.name), ['Fargate vCPU', 'RDS proxy'])
+  assert.equal(kept.hourly_usd, 1)
+  assert.equal(withoutDbComponents(null), null)
 })
 
 test('dbCostLines: no database rows, empty or broken estimate', () => {

@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import { DB_POLICIES, dbPolicyHelp, dbPolicyLabel } from './databaseLogic.js'
 
-// 분석 화면의 "데이터베이스" 영역 - 분석이 찾은 DB 한 줄, 만들지 고르기(ask 는 배포 뒤 입력 대기에서 묻는다), 삭제할 때 방식
+// 분석 화면의 "데이터베이스" 영역 - 분석이 찾은 DB 한 줄, 만들지 고르기(ask 는 배포 뒤 입력 대기에서 묻는다), 삭제할 때 방식(DB 만들기를 골랐을 때만 - ask 는 그때 물어본다)
 // value = { mode: 'ask'|'create'|'none', policy }. 금액은 바로 아래 비용 영역의 "데이터베이스 비용"에 나온다
 export default function DatabaseOption({ line, creatable, value, onChange, disabled }) {
   const uid = useId()
@@ -22,7 +22,7 @@ export default function DatabaseOption({ line, creatable, value, onChange, disab
               <option value="none">DB 없이 배포</option>
             </select>
           </div>
-          {value.mode !== 'none' && (
+          {value.mode === 'create' && (
             <div className="cost-field" style={{ marginTop: 8 }}>
               <label htmlFor={`${uid}-policy`}>나중에 삭제할 때 DB는</label>
               <select id={`${uid}-policy`} value={value.policy} disabled={disabled} onChange={(e) => onChange({ ...value, policy: e.target.value })}>
