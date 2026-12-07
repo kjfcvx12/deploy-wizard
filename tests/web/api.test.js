@@ -307,3 +307,18 @@ test('notificationApi other endpoints', async () => {
   assert.equal(patch.options.method, 'PATCH')
   assert.equal(patch.options.body, JSON.stringify({ notify_email: true }))
 })
+
+test('deployApi: DB 선택·멈춤 다시 시도·삭제 방식 쿼리', async () => {
+  await deployApi.answerDatabase(7, { mode: 'create', delete_policy: 'keep' })
+  assert.equal(calls[0].url, '/api/deploys/7/database')
+  assert.equal(calls[0].options.method, 'POST')
+  assert.equal(calls[0].options.body, JSON.stringify({ mode: 'create', delete_policy: 'keep' }))
+  await deployApi.stopDatabase(7)
+  assert.equal(calls[1].url, '/api/deploys/7/database/stop')
+  assert.equal(calls[1].options.method, 'POST')
+  await deployApi.remove(7)
+  assert.equal(calls[2].url, '/api/deploys/7')
+  assert.equal(calls[2].options.method, 'DELETE')
+  await deployApi.remove(7, '?db_policy=drop&confirm_drop=true')
+  assert.equal(calls[3].url, '/api/deploys/7?db_policy=drop&confirm_drop=true')
+})
