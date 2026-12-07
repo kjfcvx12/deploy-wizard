@@ -1,5 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 
+import DbCostLines from '@features/deploys/ui/DbCostLines.jsx'
+import { withoutDbComponents } from '@features/deploys/ui/databaseLogic.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { pricingApi } from './api.js'
@@ -18,7 +20,7 @@ const BLANK_SCALING_TEXT = '증설 값을 모두 적거나, 자동 증설 체크
 const scalingIsBlank = (scaling) => [scaling.min, scaling.max, scaling.metric, scaling.target].every((v) => String(v).trim() === '')
 
 // 구성 요소별 시간당 가격 표 - 좁은 화면에서는 이름이 줄바꿈된다
-function ComponentTable({ view }) {
+function ComponentTable({ view, withDb }) {
   return (
     <table className="cost-table" aria-label="구성 요소별 시간당 가격">
       <thead>
@@ -33,7 +35,7 @@ function ComponentTable({ view }) {
         ))}
       </tbody>
       <tfoot>
-        <tr><th scope="row">시간당 합계</th><td className="num">{view.hourly ?? '-'}</td></tr>
+        <tr><th scope="row">{withDb ? '시간당 합계 (DB 포함)' : '시간당 합계'}</th><td className="num">{view.hourly ?? '-'}</td></tr>
       </tfoot>
     </table>
   )
@@ -58,7 +60,8 @@ function PeriodTable({ view }) {
 
 // 배포 직전 비용 패널 - 분석 응답의 cost 로 처음 그리고, 사양·사용 계획·증설 옵션을 바꾸면 서버에 다시 추정을 묻는다
 // onChange(선택, 유효 여부, { options, hourly }) - options 는 배포 요청에 실을 값, hourly 는 시간당 금액 글자(없으면 null)
-export default function CostPanel({ cost, onChange, disabled }) {
+// database 가 true 면 DB(RDS) 비용을 합계에 넣어 다시 추정한다 (분석이 DB 를 만들 수 있다고 했고 만들지 않기로 하지 않았을 때)
+export default function CostPanel({ cost, onChange, disabled, database = false }) {
   const uid = useId()
   const [options, setOptions] = useState(null)
   const [optionsFailed, setOptionsFailed] = useState(false)
@@ -104,7 +107,8 @@ export default function CostPanel({ cost, onChange, disabled }) {
 
   const pristine = !specKey && !plannedText.trim() && !scaling.enabled
   const fromCost = useMemo(() => estimateFromCost(cost), [cost])
-  const useCost = Boolean(pristine && fromCost)
+  // 분석 비용에는 DB 가 없으므로 DB 를 넣을 때는 서버에 추정을 묻는다
+  const useCost = Boolean(pristine && fromCost && !database)
 
   // 옵션이 바뀌면 잠시 뒤 추정을 다시 부른다 (손대지 않았고 분석 비용이 있으면 부르지 않는다) - 낡은 응답은 요청 번호로 버린다
   useEffect(() => {
@@ -117,7 +121,7 @@ export default function CostPanel({ cost, onChange, disabled }) {
     setStatus('loading')
     const timer = setTimeout(async () => {
       try {
-        const data = await pricingApi.estimate(buildEstimateBody(selection))
+        const data = await pricingApi.estimate(database ? { ...buildEstimateBody(selection), database: true } : buildEstimateBody(selection))
         if (!latest.accept(id)) return
         setEstimate(data)
         setStatus('ready')
@@ -129,12 +133,12 @@ export default function CostPanel({ cost, onChange, disabled }) {
       }
     }, ESTIMATE_DEBOUNCE_MS)
     return () => clearTimeout(timer)
-  }, [selection, problem, useCost])
+  }, [selection, problem, useCost, database])
 
   let shown = null
   if (useCost) shown = fromCost
   else if (status === 'ready' || status === 'loading' || status === 'stale') shown = estimate
-  const view = useMemo(() => (shown ? describeEstimate(shown) : null), [shown])
+  const view = useMemo(() => (shown ? describeEstimate(database ? withoutDbComponents(shown) : shown) : null), [shown, database])
   const hourly = view && (useCost || status === 'ready') ? view.hourly : null
 
   const deployOptions = useMemo(() => buildDeployOptions(selection, cap, metrics), [selection, cap, metrics])
@@ -271,7 +275,8 @@ export default function CostPanel({ cost, onChange, disabled }) {
 
       {view && (
         <>
-          <ComponentTable view={view} />
+          <ComponentTable view={view} withDb={database} />
+          {database && <DbCostLines estimate={shown} />}
           <PeriodTable view={view} />
           {view.arm && <p className="muted small cost-hint">{view.arm}</p>}
           {(shown?.spec_label || !specKey) && (

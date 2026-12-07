@@ -653,3 +653,25 @@ details.env-group > summary { font-size: 14px; }
 .token-hint { font-size: 14px; overflow-wrap: anywhere; }
 .token-dialog-name { font-weight: 700; overflow-wrap: anywhere; }
 dialog p { overflow-wrap: anywhere; }
+
+/* DB(RDS) 카드·선택·삭제 창 - 좁은 화면에서 긴 호스트 이름이 넘치지 않게 줄바꿈한다 */
+.db-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 4px 12px; margin: 12px 0 0; }
+.db-facts dt { color: var(--muted); font-size: 14px; }
+.db-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.db-facts code { overflow-wrap: anywhere; word-break: break-all; }
+.db-card .notice, .db-question .notice { overflow-wrap: anywhere; }
+.db-card, .db-question { min-width: 0; }
+.db-cost .cost-table .num { white-space: normal; overflow-wrap: anywhere; }
+.db-actions > button { min-height: 40px; }
+.db-delete { margin: 12px 0; padding: 12px; border: 1px solid var(--border); border-radius: 8px; min-width: 0; }
+.db-delete legend { font-weight: 700; padding: 0 6px; }
+.db-policy-option { display: flex; gap: 8px; align-items: flex-start; margin: 8px 0; min-width: 0; }
+.db-policy-option input { flex: none; width: 18px; height: 18px; min-height: 0; padding: 0; margin-top: 2px; }
+.db-policy-option > span { min-width: 0; overflow-wrap: anywhere; }
+.db-policy-help { display: block; }
+.db-delete input[type="text"] { width: 100%; margin-top: 8px; }
+.db-delete code { overflow-wrap: anywhere; word-break: break-all; }
+@media (max-width: 640px) {
+  .db-facts { grid-template-columns: minmax(0, 1fr); }
+  .db-actions > button { flex: 1 1 100%; }
+}
