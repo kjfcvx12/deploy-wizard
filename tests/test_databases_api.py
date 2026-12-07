@@ -24,6 +24,7 @@ from features.incidents.models import Incident
 
 from recovery_helpers import notified, aws_session, Fakes  # noqa: F401 - 시험 도구(fixture)
 from test_pipeline_database import stub_boundaries
+from test_watch_bad_commit import run_poll
 
 # DB 선택·삭제 방식·DB 멈춤 다시 시도 API, 응답에 비밀이 없는지 (가짜 파이프라인·가짜 AWS 경계, 실제 호출 없음)
 
@@ -666,7 +667,8 @@ async def test_recovery_restart_after_cancel_uses_the_old_image(client, monkeypa
 # 서비스를 남긴 실패였으면 취소가 running 으로 바꾸지 않고 실패 그대로 되돌린다
 @pytest.mark.asyncio
 async def test_cancel_returns_failed_deploy_with_service_to_failed(client, monkeypatch):
-    d_id=await redeploy_until_db_question(client, monkeypatch, error_step="analyzing", error_msg="이전 실패 메시지")
+    # 커밋을 모르는 실패 - 처음(클론)부터 도는 실행이라 남겨 둔 값을 믿을 수 있다
+    d_id=await redeploy_until_db_question(client, monkeypatch, commit_sha=None, error_step="analyzing", error_msg="이전 실패 메시지")
 
     paused=await get_deploy(d_id)
     assert paused.status == "needs_input" and paused.error_step is None
@@ -676,7 +678,7 @@ async def test_cancel_returns_failed_deploy_with_service_to_failed(client, monke
     assert response.status_code == 200, response.text
     deploy=await get_deploy(d_id)
     assert deploy.status == "failed" and deploy.error_step == "analyzing" and deploy.error_msg == "이전 실패 메시지"
-    assert deploy.service_arn == ARN and deploy.image_uri == OLD_IMAGE and deploy.commit_sha == "b" * 40
+    assert deploy.service_arn == ARN and deploy.image_uri == OLD_IMAGE and deploy.commit_sha is None
 
 
 # DB 질문 뒤 이어서 도는 실행이 snapshot 을 새 값으로 덮지 않는다 (같은 서비스면 처음 값 그대로)
@@ -722,3 +724,86 @@ async def test_database_answer_busy_restores_row_policy(client, monkeypatch):
 
     assert (await get_row(d_id)).delete_policy == "keep"
     assert (await get_deploy(d_id)).db_delete_policy == "keep"
+
+
+# 취소한 커밋을 감시가 다시 배포하지 않는다 - 같은 원격 HEAD 는 건너뛰고(표시만), 더 새 커밋이 오면 다시 배포한다
+@pytest.mark.asyncio
+async def test_poll_after_cancel_skips_cancelled_commit_but_takes_newer(client, monkeypatch):
+    d_id=await redeploy_until_db_question(client, monkeypatch)
+    cancelled=(await get_deploy(d_id)).commit_sha
+    assert cancelled == "a" * 40
+
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+    deploy=await get_deploy(d_id)
+    assert deploy.commit_sha == "b" * 40 and deploy.bad_commit_sha == cancelled
+    assert any(l.level == "info" and l.message == "취소한 커밋(aaaaaaa)은 새 커밋이 올라오기 전까지 자동 재배포하지 않아요" for l in await get_logs(d_id))
+
+    redeployed, marked=await run_poll(monkeypatch, d_id, cancelled)
+    assert redeployed == [] and marked == [(d_id, cancelled)]
+
+    redeployed, marked=await run_poll(monkeypatch, d_id, "e" * 40)
+    assert redeployed == [d_id] and marked == []
+    assert (await get_deploy(d_id)).bad_commit_sha is None
+
+
+# 서비스 없이 멈춘 취소는 나쁜 커밋을 남기지 않는다
+@pytest.mark.asyncio
+async def test_cancel_without_service_sets_no_bad_commit(client):
+    d_id=await make(client, status="needs_input", commit_sha="a" * 40)
+    await make_row(d_id)
+
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+    assert (await get_deploy(d_id)).bad_commit_sha is None
+
+
+# 남겨 둔 값 없이 이어서 도는 실행(옛 방식으로 시작한 것)은 믿을 수 없는 값으로 표시하고, 취소는 기록을 되돌리지 않는다
+@pytest.mark.asyncio
+async def test_resumed_run_without_snapshot_is_unreliable_and_cancel_does_not_restore(client, monkeypatch):
+    import json as jsonlib
+
+    d_id=await redeploy_until_db_question(client, monkeypatch, error_step="analyzing", error_msg="이전 실패")
+    paused=await get_deploy(d_id)
+    assert jsonlib.loads(paused.live_snapshot)["reliable"] is False
+
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+
+    deploy=await get_deploy(d_id)
+    # 기록(이미 덮인 값)은 그대로, 상태는 running, 나쁜 커밋 표시 없음, 경고만 남긴다
+    assert deploy.status == "running" and deploy.service_arn == ARN and deploy.commit_sha == paused.commit_sha and deploy.bad_commit_sha is None
+    assert deploy.image_uri == paused.image_uri
+    assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in await get_logs(d_id))
+
+
+# ECS 에 새 이미지를 보낸 뒤 실패한 실행은 남겨 둔 값을 믿을 수 없게 표시한다 - 이어서 도는 실행이 DB 를 묻고 취소해도 기록을 되돌리지 않는다
+@pytest.mark.asyncio
+async def test_snapshot_unreliable_after_update_call_and_cancel_keeps_record(client, monkeypatch):
+    import json as jsonlib
+    from features.deploys import pipeline as pipeline_module
+
+    calls=stub_boundaries(monkeypatch, DB_FOUND, ["psycopg"])
+
+    def failing_update(*args, **kwargs):
+        raise pipeline_module.Express_Error("롤아웃 실패")
+
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_update", staticmethod(failing_update))
+    d_id=await make(client, status="queued", service_arn=ARN, service_name="dw-r-1", endpoint="https://x.example", db_mode="none", **OLD)
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    failed=await get_deploy(d_id)
+    assert failed.status == "failed" and failed.error_step == "deploying"
+    snapshot=jsonlib.loads(failed.live_snapshot)
+    assert snapshot["image_uri"] == OLD_IMAGE and snapshot["reliable"] is False
+
+    # 사용자가 [다시 배포] - 이번에는 DB 를 다시 묻는다. 이어서 도는 실행은 남겨 둔 값을 덮어쓰지 않는다
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "queued", "db_mode": None})
+        await db.commit()
+    await Deploy_Pipeline.pipeline_run(d_id)
+    assert (await get_deploy(d_id)).status == "needs_input"
+    assert jsonlib.loads((await get_deploy(d_id)).live_snapshot)["image_uri"] == OLD_IMAGE
+
+    assert (await client.post(f"/api/deploys/{d_id}/database", json={"mode": "cancel"})).status_code == 200
+    deploy=await get_deploy(d_id)
+    assert deploy.status == "running" and deploy.image_uri != OLD_IMAGE and deploy.bad_commit_sha is None
+    assert any(l.level == "warn" and "기록을 되돌리지 못했어요" in l.message for l in await get_logs(d_id))

@@ -469,6 +469,9 @@ class Deploy_Service:
             return None
         if not isinstance(snapshot, dict) or snapshot.get("service_arn") != deploy.service_arn or snapshot.get("status_before") not in ('running', 'failed'):
             return None
+        # 믿을 수 없다고 표시된 값(이어서 돈 실행·ECS 에 새 이미지를 보낸 뒤)은 쓰지 않는다
+        if snapshot.get("reliable") is False:
+            return None
         return snapshot
 
 
@@ -498,8 +501,12 @@ class Deploy_Service:
                     update_data={name: snapshot[name] for name in LIVE_SNAPSHOT_FIELDS if name in snapshot} if snapshot else {}
                     update_data.update({"status": snapshot["status_before"] if snapshot else "running", "live_snapshot": None})
                     log_rows.append(("info", "DB 선택을 취소해 기존 서비스를 그대로 두었어요"))
+                    # 되돌린 기록의 커밋(서비스가 쓰는 것)과 취소한 커밋이 다르면, 감시가 새 커밋으로 보고 다시 배포하며 DB 를 또 묻지 않게 한다 - 더 새 커밋이 오면 풀린다
+                    if snapshot and deploy.commit_sha and deploy.commit_sha != snapshot.get("commit_sha"):
+                        update_data["bad_commit_sha"]=deploy.commit_sha
+                        log_rows.append(("info", f"취소한 커밋({deploy.commit_sha[:7]})은 새 커밋이 올라오기 전까지 자동 재배포하지 않아요"))
                     if not snapshot:
-                        log_rows.append(("warn", "기존 서비스가 쓰는 이미지·설정을 따로 남겨 두지 못해 기록을 되돌리지 못했어요. 서비스는 옛 이미지 그대로이니 [다시 배포]로 기록을 맞춰 주세요"))
+                        log_rows.append(("warn", "기존 서비스가 쓰는 이미지·설정을 믿을 수 있게 남겨 두지 못해 기록을 되돌리지 못했어요. 서비스는 옛 이미지 그대로이니 [다시 배포]로 기록을 맞춰 주세요"))
                 else:
                     update_data={"status": "stopped"}
                     log_rows.append(("info", "DB 선택을 취소해 배포를 멈췄어요"))

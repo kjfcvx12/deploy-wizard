@@ -104,8 +104,9 @@ class Deploy_Pipeline:
 
     # 서비스가 지금 쓰는 값 남기기 - 서비스가 있는 배포를 다시 돌리기 시작할 때, 어떤 열도 덮기 전에 한 번. 같은 서비스에 대한 값이 이미 있으면(이어서 도는 실행) 새로 쓰지 않는다
     # 다시 돌리기 전 상태는 error_step 이 있으면 failed(서비스를 남긴 실패), 없으면 running
+    # reliable=False: 값이 서비스가 쓰는 것과 같다고 믿을 수 없다 (이어서 도는 실행인데 남겨 둔 값이 없어 기록이 이미 덮였을 수 있다) - 취소가 이 값으로 기록을 되돌리지 않는다
     @staticmethod
-    async def pipeline_snapshot_live(d_id:int, deploy) -> None:
+    async def pipeline_snapshot_live(d_id:int, deploy, reliable:bool=True) -> None:
         try:
             existing=json.loads(deploy.live_snapshot) if deploy.live_snapshot else None
         except ValueError:
@@ -116,7 +117,24 @@ class Deploy_Pipeline:
         data={name: getattr(deploy, name) for name in LIVE_SNAPSHOT_FIELDS}
         data["service_arn"]=deploy.service_arn
         data["status_before"]='failed' if deploy.error_step else 'running'
+        data["reliable"]=reliable
         await Deploy_Pipeline.pipeline_update(d_id, live_snapshot=json.dumps(data, ensure_ascii=False))
+
+
+    # ECS 에 새 이미지를 보내기 직전 - 이 뒤로는 서비스가 새 이미지를 쓸 수 있어(실패해도 모른다) 남겨 둔 값을 믿을 수 없다고 표시한다. 남겨 둔 값이 없으면 아무것도 하지 않는다
+    @staticmethod
+    async def pipeline_snapshot_unreliable(d_id:int) -> None:
+        async with AsyncSessionLocal() as db:
+            deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+            try:
+                data=json.loads(deploy.live_snapshot) if deploy and deploy.live_snapshot else None
+            except ValueError:
+                data=None
+            if not isinstance(data, dict) or data.get("reliable") is False:
+                return
+            data["reliable"]=False
+            await Deploy_Crud.crud_deploy_update(db, d_id, {"live_snapshot": json.dumps(data, ensure_ascii=False)})
+            await db.commit()
 
 
     # 상태·필드 저장 - 단계마다 짧은 세션을 따로 연다
@@ -277,8 +295,9 @@ class Deploy_Pipeline:
                 resume_index=0
 
         # 아래에서 기록이 새 빌드 값으로 바뀌므로, 떠 있는 서비스가 쓰는 값을 먼저 남긴다 (서비스는 배포 단계에 가서야 바뀐다)
+        # 처음부터 도는 실행이 아니면(이어서 돎) 기록이 앞선 실행에 이미 덮였을 수 있다 - 남겨 둔 값이 없었다면 믿을 수 없는 값으로 표시한다
         if service_arn:
-            await Deploy_Pipeline.pipeline_snapshot_live(d_id, deploy)
+            await Deploy_Pipeline.pipeline_snapshot_live(d_id, deploy, reliable=resume_index == 0)
 
         await Deploy_Pipeline.pipeline_update(d_id, error_step=None, error_msg=None, explain=None)
 
@@ -454,6 +473,8 @@ class Deploy_Pipeline:
                 await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "기존 서비스에 새 버전을 배포합니다")
                 # 보내기 직전 시각 - 대기가 이 뒤에 생긴 배포만 보게 한다 (직전 배포의 성공으로 바로 끝나지 않게)
                 since=datetime.now(timezone.utc)
+                # 서비스를 만드는 길에는 남겨 둔 값이 없다 (처음 만드는 서비스) - 갱신 길만 표시한다
+                await Deploy_Pipeline.pipeline_snapshot_unreliable(d_id)
                 await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
                                         result.port, result.health_check_path, environment=environment, secrets=secrets)
                 async with AsyncSessionLocal() as db:
