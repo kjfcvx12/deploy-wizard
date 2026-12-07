@@ -349,7 +349,7 @@ class Database_Service:
                 buffer_add("DB가 준비되길 기다립니다 (보통 5~10분 걸려요)")
                 endpoint=await asyncio.to_thread(Database_Service.services_database_wait_available, session, handles.identifier, buffer_add)
                 await asyncio.to_thread(Database_Service.services_database_publish_url, session, handles.secret_arn, need, endpoint,
-                                        on_progress=buffer_add)
+                                        on_progress=buffer_add, secret_label=names.secret_name)
                 if DB_NETWORK_STRATEGY == 'custom_sg':
                     await asyncio.to_thread(Database_Service.services_database_allow_from, session, handles.security_group_id,
                                             handles.security_group_id, endpoint.port)
@@ -688,15 +688,16 @@ class Database_Service:
 
 
     # url 형식 변수를 위해 비밀에 접속 주소를 덧붙인다 - 비밀번호는 읽은 값 그대로, 로그에는 남기지 않는다
+    # secret_label: 오류 글에 보일 비밀 이름 (names.secret_name) - ARN 은 계정 번호가 들어 있어 배포 로그에 넣지 않는다
     @staticmethod
     def services_database_publish_url(session:boto3.Session, secret_arn:str, need:Database_Need, endpoint:Database_Endpoint,
-                                      db_name:str=DB_NAME, on_progress:Callable[[str], None]|None=None) -> None:
+                                      db_name:str=DB_NAME, on_progress:Callable[[str], None]|None=None, secret_label:str='deploy-wizard/db-*') -> None:
         if need.env_style != 'url':
             return
         secretsmanager=session.client("secretsmanager")
         current={}
         try:
-            current=Database_Service.services_database_read_secret(secretsmanager, secret_arn, secret_arn)
+            current=Database_Service.services_database_read_secret(secretsmanager, secret_arn, secret_label)
             current["url"]=f"postgresql://{current['username']}:{current['password']}@{endpoint.host}:{endpoint.port}/{db_name}"
             secretsmanager.put_secret_value(SecretId=secret_arn, SecretString=json.dumps(current))
         except (ClientError, BotoCoreError) as e:
@@ -1026,7 +1027,8 @@ class Database_Service:
         try:
             endpoint=Database_Service.services_database_wait_available(session, record.identifier, on_progress)
             if url_style_need is not None and endpoint.host != record.endpoint:
-                Database_Service.services_database_publish_url(session, record.secret_arn, url_style_need, endpoint, on_progress=on_progress)
+                Database_Service.services_database_publish_url(session, record.secret_arn, url_style_need, endpoint, on_progress=on_progress,
+                                                                  secret_label=names.secret_name)
         except Database_Error as e:
             e.restore_requested=True
             raise

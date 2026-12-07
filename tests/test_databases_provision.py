@@ -299,10 +299,13 @@ def test_publish_url_broken_secret_raises_database_error(broken):
     aws.secret_value=broken
     need=Database_Need(engine="postgres", env_style="url", env_names=["DATABASE_URL"])
 
+    secret_arn="arn:aws:secretsmanager:ap-northeast-2:111122223333:secret:deploy-wizard/db-7-AbCdEf"
     with pytest.raises(Database_Error) as caught:
-        Database_Service.services_database_publish_url(aws, "arn:secret", need, Database_Endpoint(host="h", port=5432), "appdb")
+        Database_Service.services_database_publish_url(aws, secret_arn, need, Database_Endpoint(host="h", port=5432), "appdb", secret_label="deploy-wizard/db-7")
 
-    assert "arn:secret" in str(caught.value)
+    # 오류 문구(배포 로그에 남는다)에는 비밀 이름만 있고 ARN 은 없다 (규칙 6)
+    assert "deploy-wizard/db-7" in str(caught.value)
+    assert secret_arn not in str(caught.value) and "AbCdEf" not in str(caught.value) and "111122223333" not in str(caught.value)
     assert "LEAK-VALUE" not in str(caught.value)
     assert calls_of(aws, "put_secret_value") == []
 
