@@ -51,6 +51,8 @@ RDS_STORAGE_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:GP3-Storage$")
 RDS_BACKUP_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:ChargedBackupUsage$")
 RDS_INSTANCE_FAMILY="Database Instance"
 RDS_STORAGE_FAMILY="Database Storage"
+# 스냅샷(백업) 저장소는 실제 가격 파일(서울, 2026-12-07)에서 저장소와 다른 상품군이다
+RDS_SNAPSHOT_FAMILY="Storage Snapshot"
 RDS_ENGINE="PostgreSQL"
 RDS_SINGLE_AZ="Single-AZ"
 # 멈춰 있는 동안의 스냅샷 크기는 할당 저장소와 같다고 본다 (실제 사용량은 이보다 작을 수 있어 상한)
@@ -271,11 +273,15 @@ class Pricing_Service:
     def services_pricing_rds_parse(data:dict, region:str) -> Rds_Price_Table | None:
         try:
             find=Pricing_Service.services_pricing_find
-            engine_ok=lambda attrs: attrs.get("databaseEngine") == RDS_ENGINE and attrs.get("deploymentOption") == RDS_SINGLE_AZ
+
+            # PostgreSQL 단일 AZ 행인지 확인
+            def engine_ok(attrs:dict) -> bool:
+                return attrs.get("databaseEngine") == RDS_ENGINE and attrs.get("deploymentOption") == RDS_SINGLE_AZ
+
             instance=find(data, lambda usage, attrs: RDS_INSTANCE_PATTERN.fullmatch(usage) is not None and engine_ok(attrs), region, RDS_INSTANCE_FAMILY)
             storage=find(data, lambda usage, attrs: RDS_STORAGE_PATTERN.fullmatch(usage) is not None and engine_ok(attrs), region, RDS_STORAGE_FAMILY)
             snapshot=find(data, lambda usage, attrs: RDS_BACKUP_PATTERN.fullmatch(usage) is not None
-                          and attrs.get("databaseEngine") in (None, "Any", RDS_ENGINE), region, RDS_STORAGE_FAMILY)
+                          and attrs.get("databaseEngine") in (None, "Any", RDS_ENGINE), region, RDS_SNAPSHOT_FAMILY)
             if instance is None and storage is None and snapshot is None:
                 return None
             basis_date=str(data["publicationDate"])[:10]
@@ -364,15 +370,16 @@ class Pricing_Service:
             return table
 
 
-    # DB 비용 줄 만들기 (순수 함수) - (구성 요소 4개, 켜져 있을 때 시간당 합, 합계가 부분인지, 가정 문구). 가격을 모르는 줄은 None 으로 두고 합에 넣지 않는다
+    # DB 비용 줄 만들기 (순수 함수) - (구성 요소 4개, 켜져 있을 때 시간당 합, 합계가 부분인지, 가정 문구, 멈춰 있는 동안 월 금액). 가격을 모르는 줄은 None 으로 두고 합에 넣지 않는다
     @staticmethod
-    def services_pricing_database_lines(rds:Rds_Price_Table|None) -> tuple[list[Cost_Component], float, bool, list[str]]:
+    def services_pricing_database_lines(rds:Rds_Price_Table|None) -> tuple[list[Cost_Component], float, bool, list[str], float | None]:
         hours=PERIODS[-1][1]
         unknown="가격 미확인 (가격 파일에서 찾지 못했습니다)"
         instance_month=None if rds is None or rds.instance_hour is None else rds.instance_hour * hours
         storage_month=None if rds is None or rds.storage_gb_month is None else rds.storage_gb_month * DB_STORAGE_GB
         snapshot_month=None if rds is None or rds.snapshot_gb_month is None else rds.snapshot_gb_month * DB_SNAPSHOT_GB
 
+        # 월 금액 하나를 비용 줄로 만들기 - 모르면 시간당·월 금액을 None 으로 두고 가격 미확인 문구를 단다
         def line(name:str, month:float|None, note:str, stopped_only:bool=False) -> Cost_Component:
             if month is None:
                 return Cost_Component(name=name, hourly_usd=None, note=unknown, monthly_usd=None, stopped_only=stopped_only)
@@ -396,7 +403,8 @@ class Pricing_Service:
                                f"(스냅샷 상한 ${snapshot_month:.2f} + 비밀 ${SECRET_MONTHLY_USD:.2f}), 인스턴스·저장소 요금은 나가지 않습니다")
         if partial:
             assumptions.append("일부 DB 요금을 가격 파일에서 찾지 못해 가격 미확인으로 두었습니다. 합계는 그 부분이 빠진 부분 합계입니다")
-        return components, running_hourly, partial, assumptions
+        stopped_monthly=None if snapshot_month is None else round(snapshot_month + SECRET_MONTHLY_USD, 2)
+        return components, running_hourly, partial, assumptions, stopped_monthly
 
 
     # 사양 프리셋 4개 - Fargate 표준 작업 크기 중 안전한 조합만 (첫 실제 배포에서 Express 수용 여부 확인 전)
@@ -461,8 +469,9 @@ class Pricing_Service:
         db_hourly=0.0
         db_partial=False
         db_assumptions=[]
+        db_stopped_monthly=None
         if database:
-            db_components, db_hourly, db_partial, db_assumptions=Pricing_Service.services_pricing_database_lines(rds)
+            db_components, db_hourly, db_partial, db_assumptions, db_stopped_monthly=Pricing_Service.services_pricing_database_lines(rds)
         hourly=fargate + table.alb_hour + db_hourly
         arm_hourly=None
         arm_saving=None
@@ -510,7 +519,7 @@ class Pricing_Service:
             planned_usd=None if planned_hours is None else round(hourly * planned_hours, 2),
             max_tasks=max_tasks, max_hourly_usd=max_hourly, max_monthly_usd=max_monthly,
             arm64_hourly_usd=arm_hourly, arm64_saving_percent=arm_saving,
-            total_is_partial=db_partial,
+            total_is_partial=db_partial, stopped_monthly_usd=db_stopped_monthly,
             assumptions=assumptions,
             not_included=not_included,
         )

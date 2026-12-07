@@ -761,7 +761,9 @@ RDS_ROWS=[
     ("APN2-RDS:GP2-Storage", "Database Storage", 0.5, PG_SINGLE),
     ("APN2-RDS:GP3-Storage", "Database Storage", 0.9, {**PG_SINGLE, "databaseEngine": "MySQL"}),
     ("APN2-RDS:GP3-Storage", "Database Storage", 0.131, PG_SINGLE),
-    ("APN2-RDS:ChargedBackupUsage", "Database Storage", 0.095, {"databaseEngine": "Any"}),
+    ("APN2-RDSCustom:ChargedBackupUsage", "Storage Snapshot", 0.777, {"databaseEngine": "Any"}),
+    ("APN2-RDS:ChargedBackupUsage", "Database Storage", 0.666, {"databaseEngine": "Any"}),
+    ("APN2-RDS:ChargedBackupUsage", "Storage Snapshot", 0.095, {"databaseEngine": "Any", "deploymentOption": "Single-AZ"}),
 ]
 
 
@@ -817,6 +819,8 @@ def test_estimate_database_stopped_differs_from_running():
     # 멈춰 있는 동안: 스냅샷 1.90 + 비밀 0.40 = 월 2.30 (DB·저장소 요금은 없다)
     stopped=[a for a in estimate.assumptions if "멈춰 있는 동안" in a]
     assert len(stopped) == 1 and "$2.30" in stopped[0]
+    assert estimate.stopped_monthly_usd == 2.3
+    assert Pricing_Service.services_pricing_estimate(make_table()).stopped_monthly_usd is None
 
 
 def test_estimate_missing_rds_price_marks_unknown_not_zero():
@@ -830,6 +834,7 @@ def test_estimate_missing_rds_price_marks_unknown_not_zero():
     # 비밀 요금은 고정값이라 알고 있다
     assert by_name["비밀 저장(Secrets Manager)"].monthly_usd == 0.4
     assert estimate.total_is_partial is True
+    assert estimate.stopped_monthly_usd is None
     # 가격을 아는 줄(Fargate·ALB)의 값과 계산은 그대로, DB 요금이 0으로 들어가지 않는다
     assert [c.hourly_usd for c in estimate.components[:2]] == [c.hourly_usd for c in base.components]
     assert estimate.hourly_usd == round(0.036695 + 0.4 / 730, 4)

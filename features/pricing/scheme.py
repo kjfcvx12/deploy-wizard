@@ -69,6 +69,7 @@ class Cost_Estimate(BaseModel):
     arm64_hourly_usd: float | None = None
     arm64_saving_percent: float | None = None
     total_is_partial: bool = False
+    stopped_monthly_usd: float | None = None
     assumptions: list[str]
     not_included: list[str]
 

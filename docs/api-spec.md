@@ -549,9 +549,9 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 
 `planned_*`·`max_*`는 해당 입력이 없으면 `null`. `arm64_*`는 ARM64 단가가 없으면 `null`. 한 달은 730시간. 서비스마다 ALB가 하나씩 생긴다고 보고 계산한다(가장 비싼 경우).
 
-`components[]` 항목의 필드: `hourly_usd`(가격을 모르면 **`null`**, 0 이 아니다), `monthly_usd`(DB 줄만 채움, 아니면 `null`), `stopped_only`(멈춰 있는 동안만 나가는 줄이면 `true` - 켜져 있을 때의 합계·기간별 금액에 넣지 않는다), `note`. `total_is_partial`(기본 `false`)은 가격 미확인 줄 때문에 합계가 부분 합계이면 `true`.
+`components[]` 항목의 필드: `hourly_usd`(가격을 모르면 **`null`**, 0 이 아니다), `monthly_usd`(DB 줄만 채움, 아니면 `null`), `stopped_only`(멈춰 있는 동안만 나가는 줄이면 `true` - 켜져 있을 때의 합계·기간별 금액에 넣지 않는다), `note`. `total_is_partial`(기본 `false`)은 가격 미확인 줄 때문에 합계가 부분 합계이면 `true`. `stopped_monthly_usd`(기본 `null`)는 `database=true` 이고 스냅샷 가격을 알 때만 채우는, 멈춰 있는 동안의 월 금액(스냅샷 20GB 상한 + 비밀 $0.40)이다.
 
-`database=true` 일 때 `components` 뒤에 붙는 줄(이 이름 그대로): `RDS (PostgreSQL)`(시간당 단가 x 730), `RDS 저장소`(GB-월 x 20), `DB 스냅샷(멈춤 중)`(`stopped_only: true`, 크기를 저장소와 같은 20GB로 본 **상한**), `비밀 저장(Secrets Manager)`(월 $0.40 고정 상수, 가격 파일을 읽지 않는다). 멈춰 있는 동안의 금액(스냅샷 + 비밀, 인스턴스·저장소 없음)은 숫자 필드가 아니라 `assumptions` 의 `멈춰 있는 동안(...)` 문장에 있다. 가격 파일에 RDS 인스턴스·저장소 항목이 없으면 그 줄은 `hourly_usd: null`·`note: "가격 미확인 ..."` 이고 `total_is_partial: true` 이며 합계에는 알고 있는 값만 들어간다. 스냅샷 항목만 없으면 합계는 그대로 완전하고 `assumptions` 의 멈춤 문장만 `스냅샷 가격 미확인` 이다.
+`database=true` 일 때 `components` 뒤에 붙는 줄(이 이름 그대로): `RDS (PostgreSQL)`(시간당 단가 x 730), `RDS 저장소`(GB-월 x 20), `DB 스냅샷(멈춤 중)`(`stopped_only: true`, 크기를 저장소와 같은 20GB로 본 **상한**), `비밀 저장(Secrets Manager)`(월 $0.40 고정 상수, 가격 파일을 읽지 않는다). 멈춰 있는 동안의 금액(스냅샷 + 비밀, 인스턴스·저장소 없음)은 `stopped_monthly_usd` 필드와 같은 값을 적은 `assumptions` 의 `멈춰 있는 동안(...)` 문장에 있다. 가격 파일에 RDS 인스턴스·저장소 항목이 없으면 그 줄은 `hourly_usd: null`·`note: "가격 미확인 ..."` 이고 `total_is_partial: true` 이며 합계에는 알고 있는 값만 들어간다. 스냅샷 항목만 없으면 합계는 그대로 완전하고 `stopped_monthly_usd` 는 `null`, `assumptions` 의 멈춤 문장만 `스냅샷 가격 미확인` 이다.
 
 ### 상태 코드와 `detail`
 

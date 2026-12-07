@@ -584,6 +584,7 @@ def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|No
             {"name":"DB 스냅샷(멈춤 중)", "hourly_usd":0.0026, "monthly_usd":1.9, "note":"상한", "stopped_only":True},
         ]
         data["assumptions"]+=["멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30"]
+        data["stopped_monthly_usd"]=2.3
     return data
 
 
@@ -1624,7 +1625,7 @@ async def test_mcp_deploy_preview_shows_database_cost_lines():
     summary=preview["summary"]
     assert "- RDS (PostgreSQL): 시간당 $0.0260 (한 달 약 $18.98)" in summary
     assert "- DB 스냅샷(멈춤 중): 멈춰 있는 동안만 한 달 약 $1.90 (아래 합계에는 넣지 않음)" in summary
-    assert "멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30" in summary
+    assert "멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30 (스냅샷 상한 + 비밀)" in summary
 
 
 @pytest.mark.asyncio
@@ -1633,8 +1634,10 @@ async def test_mcp_cost_lines_mark_unknown_database_price_and_partial_total():
     estimate["components"][2]["hourly_usd"]=None
     estimate["components"][2]["monthly_usd"]=None
     estimate["total_is_partial"]=True
+    estimate["stopped_monthly_usd"]=None
     text=chr(10).join(Mcp_Service.services_mcp_cost_lines(estimate))
     assert "- RDS (PostgreSQL): 가격 미확인" in text
     assert "$0.0000" not in text.split("합계")[0]
     assert "합계: 시간당 $0.0348 (DB 일부 가격 미확인 - 부분 합계)" in text
+    assert "스냅샷 가격 미확인이라 금액을 모릅니다" in text
     assert "한 달 계속 켜 두면 약 $25.40 (DB 일부 가격 미확인 - 부분 합계)" in text

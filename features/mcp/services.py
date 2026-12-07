@@ -346,9 +346,11 @@ class Mcp_Service:
         if month is not None:
             lines.append(f"한 달 계속 켜 두면 약 ${float(month['usd']):.2f}{partial}")
         if any(item.get("stopped_only") for item in estimate.get("components") or []):
-            stopped=next((guard_text_clip(a) for a in estimate.get("assumptions") or [] if str(a).startswith("멈춰 있는 동안")), None)
-            if stopped:
-                lines.append(stopped)
+            stopped=estimate.get("stopped_monthly_usd")
+            if stopped is None:
+                lines.append("멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 스냅샷 가격 미확인이라 금액을 모릅니다")
+            else:
+                lines.append(f"멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 ${float(stopped):.2f} (스냅샷 상한 + 비밀)")
         if estimate.get("planned_hours") is not None and estimate.get("planned_usd") is not None:
             hours=float(estimate["planned_hours"])
             hours_text=str(int(hours)) if hours == int(hours) else str(hours)
