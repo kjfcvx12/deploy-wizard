@@ -718,3 +718,109 @@ def test_restore_clean_rejection_is_not_requested():
         Database_Service.services_database_restore(aws, make_record(snapshot_id="snap-1"), NAMES, lambda m: None)
 
     assert e.value.restore_requested is False
+
+
+# ---------- 최종 검토 3차 - 기다림 도중 끊김 견디기, DB 삭제를 받아들인 뒤의 실패 표시 ----------
+
+BOTO_ERROR=EndpointConnectionError(endpoint_url="https://rds.example")
+
+
+# 기다리는 중 botocore 오류가 한두 번 나와도 기다림을 이어 간다 (세 번 연달아 나오면 그때 멈춘다)
+def test_wait_snapshot_tolerates_two_consecutive_botocore_errors(fake_time):
+    aws=Life_Aws(snapshot_polls=0, fail={"describe_db_snapshots": [BOTO_ERROR, BOTO_ERROR, None]})
+    aws.add_snapshot("snap-1")
+
+    Database_Service.services_database_wait_snapshot(aws, "snap-1", lambda m: None)
+
+    assert len(calls_of(aws, "describe_db_snapshots")) == 3
+
+
+def test_wait_snapshot_raises_after_three_consecutive_botocore_errors(fake_time):
+    aws=Life_Aws(snapshot_polls=0, fail={"describe_db_snapshots": [BOTO_ERROR, BOTO_ERROR, BOTO_ERROR, None]})
+    aws.add_snapshot("snap-1")
+
+    with pytest.raises(Database_Error, match="AWS 오류"):
+        Database_Service.services_database_wait_snapshot(aws, "snap-1", lambda m: None)
+
+    assert len(calls_of(aws, "describe_db_snapshots")) == 3
+
+
+def test_wait_snapshot_error_count_resets_after_a_good_answer(fake_time):
+    aws=Life_Aws(snapshot_polls=2, fail={"describe_db_snapshots": [BOTO_ERROR, BOTO_ERROR, None, BOTO_ERROR, BOTO_ERROR, None]})
+    aws.add_snapshot("snap-1")
+    aws.snapshots["snap-1"]["polls"]=2
+
+    Database_Service.services_database_wait_snapshot(aws, "snap-1", lambda m: None)
+
+
+def test_wait_gone_tolerates_two_consecutive_botocore_errors_then_raises_on_third(fake_time):
+    aws=Life_Aws(instance="deleting", delete_polls=1, fail={"describe_db_instances": [BOTO_ERROR, BOTO_ERROR, None]})
+
+    Database_Service.services_database_wait_gone(aws, NAMES.identifier, lambda m: None)
+
+    aws=Life_Aws(instance="deleting", delete_polls=1, fail={"describe_db_instances": [BOTO_ERROR, BOTO_ERROR, BOTO_ERROR, None]})
+    with pytest.raises(Database_Error, match="AWS 오류"):
+        Database_Service.services_database_wait_gone(aws, NAMES.identifier, lambda m: None)
+
+
+# 삭제 호출이 받아들여진 뒤의 실패는 delete_requested 를 달고 올라간다 - 부른 쪽이 기록을 예전 상태로 되돌리지 않는다
+def test_delete_failure_after_request_accepted_is_marked_delete_requested_with_final_snapshot():
+    aws=seeded(delete_polls=10**6)
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True and e.value.snapshot_id.startswith("dw-final-7-")
+
+
+def test_delete_listing_failure_with_instance_already_gone_is_marked_delete_requested():
+    aws=seeded(instance=None, fail={"describe_db_snapshots": client_error("ThrottlingException")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(state="available"), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True and calls_of(aws, "delete_db_instance") == []
+
+
+def test_delete_drop_failing_after_instance_gone_is_marked_delete_requested():
+    aws=seeded(fail={"describe_db_snapshots": [None, client_error("InternalFailure")]})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(), NAMES, "drop", lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is True and calls_of(aws, "delete_db_instance")
+
+
+def test_delete_clean_rejection_before_request_is_not_delete_requested():
+    aws=seeded(fail={"delete_db_instance": client_error("InvalidDBInstanceState")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False
+
+
+def test_delete_ambiguous_failure_with_db_deleting_is_delete_requested_and_alive_is_not():
+    aws=seeded()
+
+    def fail():
+        aws.instance={"DBInstanceStatus": "deleting"}
+        return ReadTimeoutError(endpoint_url="https://rds.example")
+    aws.fail["delete_db_instance"]=fail
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(), NAMES, "snapshot", lambda m: None, now=NOW)
+    assert e.value.delete_requested is True
+
+    alive=seeded(fail={"delete_db_instance": ReadTimeoutError(endpoint_url="https://rds.example")})
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(alive, make_record(), NAMES, "snapshot", lambda m: None, now=NOW)
+    assert e.value.delete_requested is False
+
+
+def test_delete_on_snapshotted_record_failing_is_not_delete_requested():
+    aws=seeded(instance=None, fail={"describe_db_snapshots": client_error("ThrottlingException")})
+
+    with pytest.raises(Database_Error) as e:
+        Database_Service.services_database_delete(aws, make_record(state="snapshotted"), NAMES, "snapshot", lambda m: None, now=NOW)
+
+    assert e.value.delete_requested is False

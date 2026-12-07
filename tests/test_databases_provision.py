@@ -336,3 +336,28 @@ def test_allow_from_botocore_error_becomes_database_error():
 
     with pytest.raises(Database_Error, match="DB 준비 중 AWS 오류"):
         Database_Service.services_database_allow_from(aws, "sg-db", "sg-svc")
+
+
+# 기다리는 중 연결 오류가 한두 번 나와도 7분을 기다린 일을 버리지 않는다 - 세 번 연달아 나오면 그때 멈춘다
+def test_wait_available_tolerates_two_consecutive_botocore_errors_then_raises_on_third(fake_time):
+    from botocore.exceptions import EndpointConnectionError
+    error=EndpointConnectionError(endpoint_url="https://rds.example")
+    good={"DBInstanceStatus": "available", "Endpoint": {"Address": "h", "Port": 5432}}
+
+    aws=Fake_Aws()
+    aws.statuses=[error, error, good]
+    assert Database_Service.services_database_wait_available(aws, NAMES.identifier, lambda m: None).host == "h"
+
+    aws=Fake_Aws()
+    aws.statuses=[error, error, error, good]
+    with pytest.raises(Database_Error, match="DB 준비 중 AWS 오류"):
+        Database_Service.services_database_wait_available(aws, NAMES.identifier, lambda m: None)
+
+
+def test_wait_available_botocore_error_count_resets_after_a_response(fake_time):
+    from botocore.exceptions import EndpointConnectionError
+    error=EndpointConnectionError(endpoint_url="https://rds.example")
+    aws=Fake_Aws()
+    aws.statuses=[error, error, {"DBInstanceStatus": "creating"}, error, error, {"DBInstanceStatus": "available", "Endpoint": {"Address": "h", "Port": 5432}}]
+
+    assert Database_Service.services_database_wait_available(aws, NAMES.identifier, lambda m: None).host == "h"

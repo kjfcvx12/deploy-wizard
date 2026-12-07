@@ -30,6 +30,8 @@ DB_SNAPSHOT_TIMEOUT_SECONDS=3600
 DB_DELETE_TIMEOUT_SECONDS=1800
 # 보안그룹·서브넷 그룹은 DB 가 사라진 직후엔 잠깐 못 지운다 - 이만큼 다시 시도한다
 DB_CLEANUP_RETRIES=5
+# 기다리는 중 연결·시간 초과 같은 botocore 오류가 이만큼 연달아 나오면 그때 멈춘다 (한 번 끊겼다고 몇 분 기다린 일을 버리지 않는다)
+DB_POLL_BOTO_TOLERANCE=3
 DB_CLEANUP_RETRY_SECONDS=15
 # 앱 작업이 DB 에 닿는 방법 - read_service_sg: Express 가 만든 서비스 보안그룹을 읽어 DB 보안그룹에 허용 / custom_sg: 우리 보안그룹을 작업에 직접 붙인다 (실제 확인 결과로 고른다)
 DB_NETWORK_STRATEGY:Literal['read_service_sg', 'custom_sg']='read_service_sg'
@@ -631,23 +633,29 @@ class Database_Service:
                                 secret_arn=secret_arn, identifier=names.identifier)
 
 
-    # DB 가 available 이고 주소가 나올 때까지 기다린다 - 아직 안 보이는 순간(DBInstanceNotFound)은 계속 기다린다
+    # DB 가 available 이고 주소가 나올 때까지 기다린다 - 아직 안 보이는 순간(DBInstanceNotFound)·한도(스로틀)·연결 오류 한두 번(DB_POLL_BOTO_TOLERANCE 번 연달아면 멈춘다)은 계속 기다린다
     @staticmethod
     def services_database_wait_available(session:boto3.Session, identifier:str, on_progress:Callable[[str], None],
                                          timeout_seconds:int=1800) -> Database_Endpoint:
         rds=session.client("rds")
         deadline=time.monotonic() + timeout_seconds
         last_status=None
+        boto_errors=0
 
         while True:
             try:
                 instances=rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"]
+                boto_errors=0
             except ClientError as e:
+                boto_errors=0
                 if e.response["Error"]["Code"] not in THROTTLE_CODES | {"DBInstanceNotFound"}:
                     raise Database_Service.services_database_aws_error(e) from None
                 instances=[]
             except BotoCoreError as e:
-                raise Database_Service.services_database_aws_error(e) from None
+                boto_errors+=1
+                if boto_errors >= DB_POLL_BOTO_TOLERANCE:
+                    raise Database_Service.services_database_aws_error(e) from None
+                instances=[]
 
             if instances:
                 status=instances[0]["DBInstanceStatus"]
@@ -770,23 +778,29 @@ class Database_Service:
             raise Database_Service.services_database_aws_error(e) from None
 
 
-    # 스냅샷이 available 이 될 때까지 기다린다 - 실패·시간 초과면 Database_Error (이때 DB 는 아직 그대로다)
+    # 스냅샷이 available 이 될 때까지 기다린다 - 실패·시간 초과면 Database_Error (이때 DB 는 아직 그대로다). 연결 오류 한두 번은 견딘다 (DB_POLL_BOTO_TOLERANCE 번 연달아면 멈춘다)
     @staticmethod
     def services_database_wait_snapshot(session:boto3.Session, snapshot_id:str, on_progress:Callable[[str], None],
                                         timeout_seconds:int=DB_SNAPSHOT_TIMEOUT_SECONDS) -> None:
         rds=session.client("rds")
         deadline=time.monotonic() + timeout_seconds
         last_status=None
+        boto_errors=0
 
         while True:
             try:
                 snaps=rds.describe_db_snapshots(DBSnapshotIdentifier=snapshot_id)["DBSnapshots"]
+                boto_errors=0
             except ClientError as e:
+                boto_errors=0
                 if e.response["Error"]["Code"] not in THROTTLE_CODES | {"DBSnapshotNotFound"}:
                     raise Database_Service.services_database_aws_error(e) from None
                 snaps=[]
             except BotoCoreError as e:
-                raise Database_Service.services_database_aws_error(e) from None
+                boto_errors+=1
+                if boto_errors >= DB_POLL_BOTO_TOLERANCE:
+                    raise Database_Service.services_database_aws_error(e) from None
+                snaps=[]
 
             if snaps:
                 status=snaps[0]["Status"]
@@ -803,18 +817,21 @@ class Database_Service:
             time.sleep(settings.deploy_poll_seconds)
 
 
-    # DB 가 완전히 사라질 때까지 기다린다 (DBInstanceNotFound 가 나오면 끝)
+    # DB 가 완전히 사라질 때까지 기다린다 (DBInstanceNotFound 가 나오면 끝). 연결 오류 한두 번은 견딘다 (DB_POLL_BOTO_TOLERANCE 번 연달아면 멈춘다)
     @staticmethod
     def services_database_wait_gone(session:boto3.Session, identifier:str, on_progress:Callable[[str], None],
                                     timeout_seconds:int=DB_DELETE_TIMEOUT_SECONDS) -> None:
         rds=session.client("rds")
         deadline=time.monotonic() + timeout_seconds
         last_status=None
+        boto_errors=0
 
         while True:
             try:
                 instances=rds.describe_db_instances(DBInstanceIdentifier=identifier)["DBInstances"]
+                boto_errors=0
             except ClientError as e:
+                boto_errors=0
                 code=e.response["Error"]["Code"]
                 if code == "DBInstanceNotFound":
                     return
@@ -822,7 +839,10 @@ class Database_Service:
                     raise Database_Service.services_database_aws_error(e) from None
                 instances=[]
             except BotoCoreError as e:
-                raise Database_Service.services_database_aws_error(e) from None
+                boto_errors+=1
+                if boto_errors >= DB_POLL_BOTO_TOLERANCE:
+                    raise Database_Service.services_database_aws_error(e) from None
+                instances=[]
 
             if instances and instances[0]["DBInstanceStatus"] != last_status:
                 last_status=instances[0]["DBInstanceStatus"]
@@ -1087,9 +1107,15 @@ class Database_Service:
             snapshot_id=Database_Service.services_database_newest_snapshot(own_ids, names) or record.snapshot_id
             return {"policy": policy, "deleted": deleted, "kept": kept + own_ids + [names.secret_name], "snapshot_id": snapshot_id}
 
+        # DB 삭제 요청이 받아들여졌거나 이미 지워지는 중(또는 사라진 available 기록)이다 - 이 뒤의 실패는 DB 가 살아 있다는 뜻이 아니라 부른 쪽이 기록을 되돌리면 안 된다
+        requested=status == "deleting" or (not exists and record.state in ("available", "deleting"))
         own_ids=[]
         if policy == "snapshot":
-            own_ids=Database_Service.services_database_list_snapshots(rds, own_prefixes)
+            try:
+                own_ids=Database_Service.services_database_list_snapshots(rds, own_prefixes)
+            except Database_Error as e:
+                e.delete_requested=e.delete_requested or requested
+                raise
         final_id=None
         try:
             # 이미 지우는 중(deleting)이면 다시 지우라고 하지 않고 끝나기만 기다린다 - 이전 시도의 최종 스냅샷은 목록에 이미 있다
@@ -1102,56 +1128,79 @@ class Database_Service:
                 else:
                     on_progress("DB 를 지웁니다 (스냅샷 없이)")
                     rds.delete_db_instance(DBInstanceIdentifier=names.identifier, SkipFinalSnapshot=True, DeleteAutomatedBackups=True)
+                requested=True
         except (ClientError, BotoCoreError) as e:
-            raise Database_Service.services_database_aws_error(e) from None
-        if exists:
-            Database_Service.services_database_wait_gone(session, names.identifier, on_progress)
-            deleted.append(names.identifier)
+            error=Database_Service.services_database_aws_error(e)
+            # 깨끗한 거절(4xx)이 아니면 삭제가 갔는지 모른다 - DB 를 한 번 확인해 사라졌거나 지우는 중이면 요청이 간 것으로 본다 (확인을 못 했거나 살아 있으면 가지 않은 것으로 본다)
+            if isinstance(e, BotoCoreError) or e.response.get("ResponseMetadata", {}).get("HTTPStatusCode", 0) >= 500:
+                known, now_status=Database_Service.services_database_probe(rds, names.identifier)
+                if known and now_status in (None, "deleting"):
+                    error.delete_requested=True
+                    error.snapshot_id=final_id
+            raise error from None
 
-        deleted+=Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
-
-        if policy == "snapshot":
-            if final_id:
-                own_ids.append(final_id)
-            snapshot_id=final_id or Database_Service.services_database_newest_snapshot(own_ids, names) or record.snapshot_id
-            return {"policy": policy, "deleted": deleted, "kept": own_ids + [names.secret_name], "snapshot_id": snapshot_id}
-
-        # drop - 멈춤·최종 스냅샷을 모두 지우고 비밀도 지운다
-        all_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix, names.final_snapshot_prefix))
-        for old_id in all_ids:
-            try:
-                rds.delete_db_snapshot(DBSnapshotIdentifier=old_id)
-                deleted.append(old_id)
-            except (ClientError, BotoCoreError):
-                kept.append(old_id)
-                on_progress(f"경고: 스냅샷 {old_id}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
         try:
-            session.client("secretsmanager").delete_secret(SecretId=names.secret_name, ForceDeleteWithoutRecovery=True)
-            deleted.append(names.secret_name)
-        except ClientError as e:
-            if e.response["Error"]["Code"] != "ResourceNotFoundException":
+            if exists:
+                Database_Service.services_database_wait_gone(session, names.identifier, on_progress)
+                deleted.append(names.identifier)
+
+            deleted+=Database_Service.services_database_remove_groups(session, names, record.security_group_id, on_progress)
+
+            if policy == "snapshot":
+                if final_id:
+                    own_ids.append(final_id)
+                snapshot_id=final_id or Database_Service.services_database_newest_snapshot(own_ids, names) or record.snapshot_id
+                return {"policy": policy, "deleted": deleted, "kept": own_ids + [names.secret_name], "snapshot_id": snapshot_id}
+
+            # drop - 멈춤·최종 스냅샷을 모두 지우고 비밀도 지운다
+            all_ids=Database_Service.services_database_list_snapshots(rds, (names.stop_snapshot_prefix, names.final_snapshot_prefix))
+            for old_id in all_ids:
+                try:
+                    rds.delete_db_snapshot(DBSnapshotIdentifier=old_id)
+                    deleted.append(old_id)
+                except (ClientError, BotoCoreError):
+                    kept.append(old_id)
+                    on_progress(f"경고: 스냅샷 {old_id}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
+            try:
+                session.client("secretsmanager").delete_secret(SecretId=names.secret_name, ForceDeleteWithoutRecovery=True)
+                deleted.append(names.secret_name)
+            except ClientError as e:
+                if e.response["Error"]["Code"] != "ResourceNotFoundException":
+                    kept.append(names.secret_name)
+                    on_progress(f"경고: 비밀 {names.secret_name}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
+            except BotoCoreError:
                 kept.append(names.secret_name)
                 on_progress(f"경고: 비밀 {names.secret_name}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
-        except BotoCoreError:
-            kept.append(names.secret_name)
-            on_progress(f"경고: 비밀 {names.secret_name}을(를) 지우지 못했어요. AWS 콘솔에서 지워 주세요")
-        return {"policy": policy, "deleted": deleted, "kept": kept, "snapshot_id": None}
+            return {"policy": policy, "deleted": deleted, "kept": kept, "snapshot_id": None}
+        except Database_Error as e:
+            if requested:
+                e.delete_requested=True
+                e.snapshot_id=e.snapshot_id or final_id
+            raise
 
 
     # ---------- 배포 단위 오케스트레이션 - DB 줄을 읽고, 동기 AWS 함수를 스레드로 돌리고, 상태를 커밋한다 ----------
 
-    # 멈춤 - available 인 DB(또는 끊긴 멈춤을 이어갈 snapshotting)만. 스냅샷 이름을 AWS 를 부르기 전에 기록해 두고(snapshotting), 스냅샷 -> DB 삭제가 끝나면 snapshotted. 스냅샷 id (할 일이 없으면 None)
+    # 멈춤 - available 인 DB(또는 끊긴 멈춤을 이어갈 snapshotting)만 (allow_failed 면 만들다 실패한 기록도 인스턴스가 available 일 때). 스냅샷 이름을 AWS 를 부르기 전에 기록해 두고(snapshotting), 스냅샷 -> DB 삭제가 끝나면 snapshotted. 스냅샷 id (할 일이 없으면 None)
     # 이름을 먼저 기록하므로 서버가 꺼져도 snapshotting 으로 남아 같은 이름으로 이어서 끝낼 수 있다 (여기서 Exception 을 넓게 잡지 않는다)
     # Database_Error: 처음 하는 멈춤이 DB 삭제 요청 전에 실패하면 DB 가 살아 있으니 available (이번 스냅샷 이름은 기록에서 뺀다 - 남은 스냅샷은 다음 정리가 맡는다),
     # 이어서 하던 멈춤(snapshotting + 기록된 이름)의 실패는 이름을 지우지 않고 snapshotting 그대로 둔다,
     # 삭제 요청이 받아들여진 뒤면 DB 는 곧 사라지고 스냅샷은 안전하니 snapshotted 로 스냅샷 id 와 함께 남긴다. 어느 쪽이든 다시 올린다
     @staticmethod
-    async def services_database_stop_for_deploy(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None]|None=None) -> str | None:
+    async def services_database_stop_for_deploy(db:AsyncSession, session:boto3.Session, deploy, buffer_add:Callable[..., None]|None=None,
+                                                allow_failed:bool=False) -> str | None:
         d_id=deploy.d_id
         row=await Database_Crud.crud_database_get_by_d_id(db, d_id)
-        if row is None or row.state not in DB_STOPPABLE_STATES:
+        if row is None:
             return None
         names=Database_Service.services_database_names(d_id)
+        was_failed=row.state == 'failed'
+        if was_failed:
+            # 만들다 실패한 기록(failed)도 인스턴스가 살아 있고 쓸 수 있으면(available) 멈춘다 - 명시적으로 허락했을 때만, AWS 에서 인스턴스를 확인한 뒤에
+            if not allow_failed or await Database_Service.services_database_live_instance(session, deploy) != 'available':
+                return None
+        elif row.state not in DB_STOPPABLE_STATES:
+            return None
         on_progress=buffer_add or (lambda message, level='info': None)
 
         # 끊긴 멈춤은 기록해 둔 이름으로 잇는다. 이름이 없으면 새로 짓는다
@@ -1162,7 +1211,7 @@ class Database_Service:
             snapshot_id=f"{names.stop_snapshot_prefix}{Database_Service.services_database_stamp()}"
             await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotting', "snapshot_id": snapshot_id})
             await db.commit()
-        record=Database_Record.model_validate(row).model_copy(update={"state": 'snapshotting', "snapshot_id": snapshot_id})
+        record=Database_Record.model_validate(row).model_copy(update={"state": 'snapshotting', "snapshot_id": snapshot_id, "identifier": names.identifier})
 
         try:
             await asyncio.to_thread(Database_Service.services_database_stop, session, record, on_progress, None, snapshot_id)
@@ -1171,7 +1220,7 @@ class Database_Service:
             if e.delete_requested:
                 await Database_Crud.crud_database_update(db, d_id, {"state": 'snapshotted', "snapshot_id": e.snapshot_id or snapshot_id})
             elif not resumed and not e.resumable:
-                await Database_Crud.crud_database_update(db, d_id, {"state": 'available', "snapshot_id": None})
+                await Database_Crud.crud_database_update(db, d_id, {"state": 'failed' if was_failed else 'available', "snapshot_id": None})
             # 이어서 하던 멈춤, 또는 DB 가 사라졌다고 확인하지 못한 모호한 실패는 기록을 그대로 둔다 - DB 가 이미 지워지는 중일 수 있어 snapshotting(이름 포함)으로 남겨야 다시 이어갈 수 있다
             await db.commit()
             raise
@@ -1247,7 +1296,8 @@ class Database_Service:
 
 
     # 삭제 - 정책은 인자, 없으면 기록의 값, 없으면 snapshot. 잘못된 값은 ValueError. DB 줄이 없거나 만든 적 없으면(detected) 아무것도 하지 않고 None
-    # 실패하면 상태를 처음대로 되돌리고 다시 올린다 - 다시 부르면 이어서 지운다. keep 은 DB·스냅샷·비밀을 그대로 두고 정책만 기록한다
+    # 실패하면 다시 올린다 - 다시 부르면 이어서 지운다. AWS 가 DB 삭제를 받아들이기 전의 실패는 상태를 처음대로 되돌리고, 받아들인 뒤의 실패는 deleting 으로 남긴다 (DB 는 곧 사라진다)
+    # keep 은 DB·스냅샷·비밀을 그대로 두고 정책만 기록한다
     @staticmethod
     async def services_database_delete_for_deploy(db:AsyncSession, session:boto3.Session, deploy, policy:str|None=None,
                                                   buffer_add:Callable[..., None]|None=None) -> dict | None:
@@ -1272,9 +1322,16 @@ class Database_Service:
         await db.commit()
         try:
             result=await asyncio.to_thread(Database_Service.services_database_delete, session, record, names, chosen, on_progress)
-        except Exception:
+        except Exception as e:
             await db.rollback()
-            await Database_Crud.crud_database_update(db, d_id, {"state": previous})
+            if getattr(e, "delete_requested", False):
+                # AWS 가 DB 삭제를 받아들였다 - 예전 상태(available 등)로 되돌리면 곧 사라질 DB 를 살아 있다고 남긴다. deleting 으로 두고 다시 지우면 이어서 끝낸다
+                data={"state": 'deleting'}
+                if getattr(e, "snapshot_id", None):
+                    data["snapshot_id"]=e.snapshot_id
+                await Database_Crud.crud_database_update(db, d_id, data)
+            else:
+                await Database_Crud.crud_database_update(db, d_id, {"state": previous})
             await db.commit()
             raise
         if chosen != 'keep':
