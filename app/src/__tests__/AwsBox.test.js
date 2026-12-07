@@ -1,3 +1,4 @@
+import { dbLeftoverNotice } from '../databaseLogic'
 import { useRef, useState } from 'react'
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { accountApi } from '../api'
@@ -467,6 +468,7 @@ describe('AWS 상자 - 연결된 계정', () => {
   })
 })
 
+
 describe('AWS 상자 - 연결 해제', () => {
   test('다른 블록도 쓰는 계정이면 확인 없이 이 블록에서만 뗀다', async () => {
     const mine = blockOf(aws())
@@ -508,6 +510,24 @@ describe('AWS 상자 - 연결 해제', () => {
     await act(async () => { confirmAction.mock.calls[0][0].onConfirm() })
     expect(accountApi.deleteAws).toHaveBeenCalledWith(1)
     expect(reload).toHaveBeenCalledTimes(1)
+  })
+
+  test('지운 계정에 DB 자원이 남았다고 하면 알림으로 줄 목록과 안내를 알린다', async () => {
+    const line = '#7 https://github.com/o/r DB(snapshotted, 스냅샷 dw-stop-7-20261207010101, 비밀 남음)'
+    accountApi.deleteAws.mockResolvedValue({ leftover_database_resources: [line] })
+    await show(blockOf(aws()))
+    await fireEvent.press(btn('운영 계정 AWS 연결 해제'))
+    await act(async () => { confirmAction.mock.calls[0][0].onConfirm() })
+    expect(setNotice).toHaveBeenCalledWith(dbLeftoverNotice([line]))
+    expect(setNotice.mock.calls.some(([text]) => text.includes(line))).toBe(true)
+  })
+
+  test('남은 DB 자원이 없으면 알림을 더하지 않는다', async () => {
+    accountApi.deleteAws.mockResolvedValue({ leftover_database_resources: [] })
+    await show(blockOf(aws()))
+    await fireEvent.press(btn('운영 계정 AWS 연결 해제'))
+    await act(async () => { confirmAction.mock.calls[0][0].onConfirm() })
+    expect(setNotice.mock.calls.filter(([text]) => text !== '')).toEqual([])
   })
 
   test('지우기가 실패하면 서버 메시지를 보이고 버튼이 풀린다', async () => {

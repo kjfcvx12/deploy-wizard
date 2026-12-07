@@ -13,6 +13,7 @@ import BlockTabs from '../src/components/accounts/BlockTabs'
 import GithubBox from '../src/components/accounts/GithubBox'
 import { Button, Notice } from '../src/components/ui'
 import { confirmAction } from '../src/confirm'
+import { dbLeftoverNotice } from '../src/databaseLogic'
 import { useOnForeground } from '../src/hooks/useOnForeground'
 import { spacing, useColors } from '../src/theme'
 
@@ -168,7 +169,10 @@ export default function AccountsScreen() {
     confirmText: '블록 삭제',
     onConfirm: () => {
       run(async () => {
-        await accountApi.deleteConnection(block.c_id)
+        const result = await accountApi.deleteConnection(block.c_id)
+        // 지운 계정에 DB 자원이 남았으면 알린다 - 서버는 지우지 않고 알려 줄 뿐이다
+        const leftover = dbLeftoverNotice(result?.leftover_database_resources)
+        if (leftover) setNotice(leftover)
         const list = data?.connections || []
         const at = list.findIndex((item) => item.c_id === block.c_id)
         const neighbor = list[at + 1] || list[at - 1]

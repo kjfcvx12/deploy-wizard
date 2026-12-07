@@ -4,6 +4,9 @@ import { Text } from '../../src/components/Text'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Stack, useFocusEffect, useLocalSearchParams, useRouter } from 'expo-router'
 import { deployApi } from '../../src/api'
+import DatabaseCard from '../../src/components/DatabaseCard'
+import DatabaseQuestionCard from '../../src/components/DatabaseQuestionCard'
+import DeleteDbPanel from '../../src/components/DeleteDbPanel'
 import EndpointCard from '../../src/components/EndpointCard'
 import EnvVarsCard from '../../src/components/EnvVarsCard'
 import ExplainCard from '../../src/components/ExplainCard'
@@ -19,6 +22,7 @@ import StepProgress from '../../src/components/StepProgress'
 import { Button, Card, Collapsible, Notice } from '../../src/components/ui'
 import { isProgress, repoName, showsEnvCard } from '../../src/constants'
 import { confirmAction } from '../../src/confirm'
+import { dbDeleteQuery, dbDeleteResult, dbHasLive, dbNeedsQuestion, dbShowsStep } from '../../src/databaseLogic'
 import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
 import { useAuthReady } from '../../src/auth/readyContext'
@@ -51,6 +55,9 @@ function DeployDetail({ d_id }) {
   const insets = useSafeAreaInsets()
   const afterRef = useRef(0)
   const busyRef = useRef(false)
+  const scrollRef = useRef(null)
+  // 삭제 방식 패널을 열었을 때 그 자리까지 내려가도록 - 내용 크기가 정해진 다음에 한 번
+  const scrollDownRef = useRef(false)
 
   const [logs, setLogs] = useState([])
   const [issues, setIssues] = useState([])
@@ -59,6 +66,10 @@ function DeployDetail({ d_id }) {
   const [actionError, setActionError] = useState('')
   const [round, setRound] = useState(0)
   const [pulling, setPulling] = useState(false)
+  // DB 선택 뒤 서버가 준 안내 글, 삭제 방식 패널이 열려 있는지, DB 를 처리한 삭제의 결과 - { message, database }
+  const [dbNotice, setDbNotice] = useState('')
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [removed, setRemoved] = useState(null)
 
   // 상태와 로그를 함께 폴링 - 로그는 마지막 d_l_id 이후 것만 받는다
   const { data, error, loading, refresh } = usePolling(async () => {
@@ -147,14 +158,37 @@ function DeployDetail({ d_id }) {
   // 없는 배포 화면에서 돌아간다 - 아래 화면이 없으면(주소로 바로 들어온 경우) 목록으로
   const leave = () => { if (router.canGoBack()) router.back(); else router.replace('/') }
 
-  // 삭제 - AWS 리소스까지 지우므로 확인 뒤에만 부른다
-  const askRemove = () => confirmAction({
-    title: '이 배포를 삭제할까요?',
-    message: 'AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.',
-    cancelText: '그대로 두기',
-    confirmText: '삭제',
-    onConfirm: () => { perform(() => deployApi.remove(d_id), backToList) },
-  })
+  // DB 선택 응답 - 안내를 보이고 바로 다시 읽는다 (서버가 준 새 배포가 폴링으로 들어온다)
+  const answeredDatabase = (nextDeploy, message) => {
+    setDbNotice(message || '')
+    bumpRound()
+  }
+
+  // 삭제 - AWS 리소스까지 지우므로 확인 뒤에만 부른다. 지울 DB 가 있으면 확인 창 대신 DB 를 어떻게 할지 고르는 패널을 연다
+  const askRemove = () => {
+    if (dbHasLive(deploy?.database)) {
+      scrollDownRef.current = true
+      setDeleteOpen(true)
+      return
+    }
+    confirmAction({
+      title: '이 배포를 삭제할까요?',
+      message: 'AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.',
+      cancelText: '그대로 두기',
+      confirmText: '삭제',
+      onConfirm: () => { perform(() => deployApi.remove(d_id), backToList) },
+    })
+  }
+
+  // 패널에서 고른 방식으로 삭제 - DB 를 처리했으면 결과 문장을 먼저 보여 주고, 아니면 바로 목록으로
+  const removeWithDb = (policy) => {
+    let result = null
+    perform(async () => { result = await deployApi.remove(d_id, dbDeleteQuery(true, policy)) }, () => {
+      setDeleteOpen(false)
+      if (result?.database) setRemoved({ message: result.message || '', database: dbDeleteResult(result.database) })
+      else backToList()
+    })
+  }
 
   // 끌어당겨 새로고침
   const onPull = async () => {
@@ -167,7 +201,16 @@ function DeployDetail({ d_id }) {
   }
 
   let body
-  if (error?.status === 404) {
+  if (removed) {
+    body = (
+      <Card style={styles.stack}>
+        <Text accessibilityRole="header" style={[styles.name, { color: colors.text }]}>삭제했습니다</Text>
+        {!!removed.message && <Text style={[styles.bodyText, { color: colors.text }]}>{removed.message}</Text>}
+        {!!removed.database && <Notice tone="warn">{removed.database}</Notice>}
+        <Button variant="primary" label="목록으로" onPress={backToList} />
+      </Card>
+    )
+  } else if (error?.status === 404) {
     // 배포가 지워졌다 - 처음 열 때든 보던 중이든 같은 안내
     body = (
       <View style={styles.stack}>
@@ -187,11 +230,17 @@ function DeployDetail({ d_id }) {
   } else {
     const hasResources = Boolean(deploy.service_arn || deploy.image_uri)
     const idle = !isProgress(status) && status !== 'failed'
+    const needsDb = dbNeedsQuestion(deploy)
     body = (
       <View style={styles.stack}>
         {status === 'needs_input' && (
-          <Notice tone="info">환경변수 입력이 필요합니다. 아래에서 값을 입력하거나 건너뛴 뒤 [이어서 배포]를 누르세요.</Notice>
+          <Notice tone="info">
+            {needsDb
+              ? 'DB를 만들지 먼저 골라 주세요. 고른 뒤 이어서 배포합니다.'
+              : '환경변수 입력이 필요합니다. 아래에서 값을 입력하거나 건너뛴 뒤 [이어서 배포]를 누르세요.'}
+          </Notice>
         )}
+        {!!dbNotice && <Notice tone="info">{dbNotice}</Notice>}
 
         <Card>
           <View style={styles.headTop}>
@@ -212,12 +261,16 @@ function DeployDetail({ d_id }) {
             {deploy.fix_count > 0 && <Tag text={`자가수정 ${deploy.fix_count}회`} />}
             {status === 'running' && <HealthDot state={deploy.health_state} withLabel />}
           </View>
-          <StepProgress status={status} errorStep={deploy.error_step} />
+          <StepProgress status={status} errorStep={deploy.error_step} showDb={dbShowsStep(deploy)} />
         </Card>
 
         <PushSetupCard active={status === 'running'} />
 
-        {showsEnvCard(status) && <EnvVarsCard deploy={deploy} onContinued={bumpRound} onRedeploy={redeployNow} />}
+        {needsDb && <DatabaseQuestionCard deploy={deploy} onAnswered={answeredDatabase} />}
+
+        {showsEnvCard(status) && !needsDb && <EnvVarsCard deploy={deploy} onContinued={bumpRound} onRedeploy={redeployNow} />}
+
+        <DatabaseCard deploy={deploy} onChanged={bumpRound} />
 
         {status === 'running' && deploy.endpoint && (
           <EndpointCard endpoint={deploy.endpoint} health={health} onError={setActionError} />
@@ -276,6 +329,10 @@ function DeployDetail({ d_id }) {
             <Button variant="danger" label="삭제" onPress={askRemove} disabled={busy} />
           </View>
         )}
+
+        {deleteOpen && (
+          <DeleteDbPanel deploy={deploy} name={repoName(deploy.repo_url)} busy={busy} onDelete={removeWithDb} onCancel={() => setDeleteOpen(false)} />
+        )}
       </View>
     )
   }
@@ -285,7 +342,13 @@ function DeployDetail({ d_id }) {
       <Stack.Screen options={{ title: `배포 #${d_id}` }} />
       <KeyboardAvoidingView testID="keyboard-avoiding" behavior={Platform.OS === 'android' ? 'height' : undefined} style={styles.flex}>
         <ScrollView
+          ref={scrollRef}
           testID="detail-scroll"
+          onContentSizeChange={() => {
+            if (!scrollDownRef.current) return
+            scrollDownRef.current = false
+            scrollRef.current?.scrollToEnd?.({ animated: true })
+          }}
           refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={colors.accent} colors={[colors.accent]} />}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
@@ -326,6 +389,7 @@ const styles = StyleSheet.create({
   stoppedRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: spacing.sm },
   stoppedText: { flexShrink: 1 },
   small: { fontSize: 13, lineHeight: 19 },
+  bodyText: { fontSize: 14, lineHeight: 21 },
   code: { borderRadius: radius.sm, marginTop: spacing.sm },
   codeContent: { padding: spacing.md },
   codeText: { fontFamily: monoFont, fontSize: 12.5, lineHeight: 18 },

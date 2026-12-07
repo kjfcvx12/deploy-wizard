@@ -1,3 +1,4 @@
+import { dbLeftoverText } from '../databaseLogic'
 import { Alert, Platform, StyleSheet } from 'react-native'
 import AsyncStorage from '@react-native-async-storage/async-storage'
 import * as SecureStore from 'expo-secure-store'
@@ -272,6 +273,28 @@ describe('계정 삭제 화면', () => {
     expect(await screen.findByText('다 지웠습니다')).toBeTruthy()
     expect(screen.queryByText(ECR_GUIDE)).toBeNull()
     expect(screen.queryByRole('button', { name: '저장소 이름 복사' })).toBeNull()
+  })
+
+  test('남은 DB 자원이 있으면 줄 목록과 안내를 ECR 목록과 따로 보인다 (긴 줄도 줄바꿈)', async () => {
+    const line = '#7 https://github.com/o/r DB(snapshotted, 스냅샷 dw-stop-7-20261207010101, 비밀 남음)'
+    authApi.deleteMe.mockResolvedValue({ ...DONE, leftover_database_resources: [line, line, ' '] })
+    await signedInStart()
+    await confirmDelete()
+    expect(await screen.findByText('남아 있는 DB 자원')).toBeTruthy()
+    const row = screen.getByText(line)
+    expect(row.props.numberOfLines).toBeUndefined()
+    expect(row.props.selectable).toBe(true)
+    expect(screen.getByText(dbLeftoverText([line]))).toBeTruthy()
+    // ECR 안내는 그대로 있다
+    expect(screen.getByText(ECR_GUIDE)).toBeTruthy()
+  })
+
+  test('남은 DB 자원이 없거나 응답에 없으면 DB 안내는 나오지 않는다', async () => {
+    authApi.deleteMe.mockResolvedValue({ ...DONE, leftover_database_resources: [] })
+    await signedInStart()
+    await confirmDelete()
+    expect(await screen.findByText('계정 삭제 완료')).toBeTruthy()
+    expect(screen.queryByText('남아 있는 DB 자원')).toBeNull()
   })
 
   test('처음으로: 로그인이 필요한 서버는 로그인 화면, 끔 모드는 처음 화면', async () => {
