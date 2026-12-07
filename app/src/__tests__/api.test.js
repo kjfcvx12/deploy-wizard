@@ -1,7 +1,7 @@
 import * as SecureStore from 'expo-secure-store'
 import { Platform } from 'react-native'
 import {
-  request, deployApi, envApi, adviceApi, accountApi, authApi,
+  request, deployApi, envApi, adviceApi, accountApi, authApi, pricingApi,
   AUTH_NO_RETRY_PATHS, onUnauthorized, resetUnauthorizedForTest,
 } from '../api'
 import { getAccessToken, getSessionStatus, setSession, setRefresher, markBooted, resetSessionForTest } from '../auth/session'
@@ -400,5 +400,38 @@ describe('authApi', () => {
     expect(lastCall()[0]).toBe('http://localhost:8081/api/me')
     expect(lastCall()[1].method).toBe('DELETE')
     expect(JSON.parse(lastCall()[1].body)).toEqual({ confirm: true })
+  })
+})
+
+describe('DB(RDS) 호출', () => {
+  const lastCall = () => global.fetch.mock.calls[global.fetch.mock.calls.length - 1]
+  beforeEach(() => { global.fetch.mockResolvedValue(okResponse({ ok: true })) })
+
+  test('answerDatabase: POST /database 에 본문 그대로', async () => {
+    await deployApi.answerDatabase(7, { mode: 'create', delete_policy: 'keep' })
+    expect(lastCall()[0]).toBe('http://localhost:8081/api/deploys/7/database')
+    expect(lastCall()[1].method).toBe('POST')
+    expect(JSON.parse(lastCall()[1].body)).toEqual({ mode: 'create', delete_policy: 'keep' })
+  })
+
+  test('stopDatabase: POST /database/stop', async () => {
+    await deployApi.stopDatabase(7)
+    expect(lastCall()[0]).toBe('http://localhost:8081/api/deploys/7/database/stop')
+    expect(lastCall()[1].method).toBe('POST')
+  })
+
+  test('remove: 쿼리가 있으면 그대로 붙이고, 없으면 붙이지 않는다', async () => {
+    await deployApi.remove(7, '?db_policy=drop&confirm_drop=true')
+    expect(lastCall()[0]).toBe('http://localhost:8081/api/deploys/7?db_policy=drop&confirm_drop=true')
+    expect(lastCall()[1].method).toBe('DELETE')
+    await deployApi.remove(7)
+    expect(lastCall()[0]).toBe('http://localhost:8081/api/deploys/7')
+  })
+
+  test('pricingApi.estimate: POST /pricing/estimate', async () => {
+    await pricingApi.estimate({ database: true })
+    expect(lastCall()[0]).toBe('http://localhost:8081/api/pricing/estimate')
+    expect(lastCall()[1].method).toBe('POST')
+    expect(JSON.parse(lastCall()[1].body)).toEqual({ database: true })
   })
 })
