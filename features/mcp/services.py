@@ -291,10 +291,20 @@ class Mcp_Service:
         if given and len(given) != 4:
             raise Wizard_Error(SCALING_ERROR)
 
-    # 비용 추정을 부른다 - 값이 잘못된 요청(400·422)은 그대로 던지고, 가격을 못 얻은 경우(503·연결 실패 등)는 None
+    # DB 를 만들게 되는 배포인지 - db_mode 를 create 로 골랐거나, 고르지 않았는데 분석이 PostgreSQL 을 만들 수 있다고 본 경우 (none 이면 아니다)
     @staticmethod
-    async def services_mcp_estimate(client:Wizard_Client, options:dict) -> dict|None:
+    def services_mcp_wants_database(advice:dict, db_options:dict) -> bool:
+        mode=db_options.get("db_mode")
+        if mode is not None:
+            return mode == "create"
+        return any(isinstance(need, dict) and need.get("kind") == "database" and need.get("supported") is True for need in advice.get("needs") or [])
+
+    # 비용 추정을 부른다 - 값이 잘못된 요청(400·422)은 그대로 던지고, 가격을 못 얻은 경우(503·연결 실패 등)는 None. database 가 참일 때만 DB 줄을 요청한다
+    @staticmethod
+    async def services_mcp_estimate(client:Wizard_Client, options:dict, database:bool=False) -> dict|None:
         body={name:options[name] for name in ("cpu", "memory", "planned_hours", "max_tasks") if name in options}
+        if database:
+            body["database"]=True
         try:
             return await client.client_request("POST", "/api/pricing/estimate", json=body)
         except Wizard_Error as e:
@@ -319,12 +329,26 @@ class Mcp_Service:
             spec+=f" - {DEFAULT_SPEC_NOTE}"
         lines.append(spec)
         for item in estimate.get("components") or []:
-            lines.append(f"- {guard_text_clip(item.get('name'))}: 시간당 {usd(item.get('hourly_usd'))}")
-        lines.append(f"합계: 시간당 {usd(estimate.get('hourly_usd'))}")
+            name=guard_text_clip(item.get("name"))
+            monthly=item.get("monthly_usd")
+            if item.get("hourly_usd") is None:
+                lines.append(f"- {name}: 가격 미확인")
+            elif item.get("stopped_only"):
+                lines.append(f"- {name}: 멈춰 있는 동안만 한 달 약 ${float(monthly or 0):.2f} (아래 합계에는 넣지 않음)")
+            elif monthly is not None:
+                lines.append(f"- {name}: 시간당 {usd(item.get('hourly_usd'))} (한 달 약 ${float(monthly):.2f})")
+            else:
+                lines.append(f"- {name}: 시간당 {usd(item.get('hourly_usd'))}")
+        partial=" (DB 일부 가격 미확인 - 부분 합계)" if estimate.get("total_is_partial") else ""
+        lines.append(f"합계: 시간당 {usd(estimate.get('hourly_usd'))}{partial}")
         periods=estimate.get("periods") or []
         month=next((p for p in periods if p.get("label") == MONTH_LABEL), None)
         if month is not None:
-            lines.append(f"한 달 계속 켜 두면 약 ${float(month['usd']):.2f}")
+            lines.append(f"한 달 계속 켜 두면 약 ${float(month['usd']):.2f}{partial}")
+        if any(item.get("stopped_only") for item in estimate.get("components") or []):
+            stopped=next((guard_text_clip(a) for a in estimate.get("assumptions") or [] if str(a).startswith("멈춰 있는 동안")), None)
+            if stopped:
+                lines.append(stopped)
         if estimate.get("planned_hours") is not None and estimate.get("planned_usd") is not None:
             hours=float(estimate["planned_hours"])
             hours_text=str(int(hours)) if hours == int(hours) else str(hours)
@@ -399,8 +423,8 @@ class Mcp_Service:
             raw=await client.client_request("POST", "/api/deploys", json=body)
             return Mcp_Service.services_mcp_done(raw)
 
-        estimate=await Mcp_Service.services_mcp_estimate(client, options)
         advice=await Mcp_Service.services_mcp_analyze(client, repo_url, branch, github_id)
+        estimate=await Mcp_Service.services_mcp_estimate(client, options, Mcp_Service.services_mcp_wants_database(advice, db_options))
         spec=f"추천 사양 {advice.get('tier') or '알 수 없음'}"
         if advice.get("cpu") and advice.get("memory"):
             spec+=f" (CPU {advice['cpu']}, 메모리 {advice['memory']})"

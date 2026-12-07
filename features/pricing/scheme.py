@@ -1,4 +1,4 @@
-from pydantic import BaseModel, StrictFloat, StrictInt, StrictStr
+from pydantic import BaseModel, StrictBool, StrictFloat, StrictInt, StrictStr
 
 
 # AWS 공개 가격 파일에서 읽은 시간당 단가 표 (USD) - 기준일(basis_date)은 가격 파일 발행일
@@ -13,6 +13,16 @@ class Price_Table(BaseModel):
     lcu_hour: float | None = None
 
 
+# AWS 공개 가격 파일(AmazonRDS)에서 읽은 DB 단가 - 인스턴스는 시간당, 저장소·스냅샷은 GB-월 (USD). 파일에 없는 항목은 None (0 이 아니다)
+class Rds_Price_Table(BaseModel):
+    region: str
+    basis_date: str
+    instance_class: str
+    instance_hour: float | None = None
+    storage_gb_month: float | None = None
+    snapshot_gb_month: float | None = None
+
+
 # 사양 프리셋 하나 - cpu 는 CPU 단위 문자열("256"=0.25 vCPU), memory 는 MiB 문자열
 class Spec_Option(BaseModel):
     label: str
@@ -22,11 +32,14 @@ class Spec_Option(BaseModel):
     memory_gb: float
 
 
-# 비용 구성 요소 하나 (Fargate, ALB 등) - 시간당 USD
+# 비용 구성 요소 하나 (Fargate, ALB, DB 등) - 시간당 USD. 가격을 모르면 hourly_usd 가 None (0 이 아니다)
+# monthly_usd 는 DB 줄만 채운다 (스냅샷·비밀은 월 단위가 기준). stopped_only 는 멈춰 있는 동안만 나가는 줄 (켜져 있을 때 합계에 넣지 않는다)
 class Cost_Component(BaseModel):
     name: str
-    hourly_usd: float
+    hourly_usd: float | None
     note: str | None = None
+    monthly_usd: float | None = None
+    stopped_only: bool = False
 
 
 # 기간별 금액 (1시간·1일·1주·한 달)
@@ -55,6 +68,7 @@ class Cost_Estimate(BaseModel):
     max_monthly_usd: float | None = None
     arm64_hourly_usd: float | None = None
     arm64_saving_percent: float | None = None
+    total_is_partial: bool = False
     assumptions: list[str]
     not_included: list[str]
 
@@ -85,3 +99,4 @@ class Estimate_Request(BaseModel):
     memory: StrictStr | None = None
     planned_hours: StrictInt | StrictFloat | None = None
     max_tasks: StrictInt | None = None
+    database: StrictBool = False

@@ -528,6 +528,7 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | `cpu` `memory` | 글자, 선택 | 둘 다 비우면(생략·`""`·공백만) 기본 사양 — 서버 `.env`의 `ECS_CPU`/`ECS_MEMORY`가 둘 다 있고 프리셋 쌍이면 그 값(`spec_is_default`는 true, `assumptions`에 `.env` 설정이라고 적는다), 아니면 256/512. 값을 주면 `options`의 프리셋 조합이어야 한다. 한쪽만 주면 400 |
 | `planned_hours` | 숫자, 선택 | 사용할 시간. 0보다 크고 8760 이하. 주면 `planned_usd`를 채운다 |
 | `max_tasks` | 정수, 선택 | 자동 증설 최대 작업 수. 1 이상 `MAX_TASKS_CAP`(기본 4) 이하. 주면 `max_hourly_usd`·`max_monthly_usd`를 채운다 |
+| `database` | 불리언, 선택 (기본 `false`) | `true` 면 RDS PostgreSQL(`db.t4g.micro`·단일 AZ·저장소 20GB gp3) 줄 4개를 `components`에 더하고 합계·기간별 금액·`max_*`·`arm64_*`에 켜져 있을 때의 DB 요금을 포함한다. 불리언만 받는다(글자·숫자는 422). RDS 가격 파일(`AmazonRDS`)은 `database=true` 일 때만 읽고(캐시 파일 `pricing-rds-<리전>.json`, `PRICING_CACHE_HOURS`), 못 읽어도 503 이 아니라 DB 줄만 가격 미확인이다 |
 
 ### `Cost_Estimate`
 
@@ -547,6 +548,10 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 ```
 
 `planned_*`·`max_*`는 해당 입력이 없으면 `null`. `arm64_*`는 ARM64 단가가 없으면 `null`. 한 달은 730시간. 서비스마다 ALB가 하나씩 생긴다고 보고 계산한다(가장 비싼 경우).
+
+`components[]` 항목의 필드: `hourly_usd`(가격을 모르면 **`null`**, 0 이 아니다), `monthly_usd`(DB 줄만 채움, 아니면 `null`), `stopped_only`(멈춰 있는 동안만 나가는 줄이면 `true` - 켜져 있을 때의 합계·기간별 금액에 넣지 않는다), `note`. `total_is_partial`(기본 `false`)은 가격 미확인 줄 때문에 합계가 부분 합계이면 `true`.
+
+`database=true` 일 때 `components` 뒤에 붙는 줄(이 이름 그대로): `RDS (PostgreSQL)`(시간당 단가 x 730), `RDS 저장소`(GB-월 x 20), `DB 스냅샷(멈춤 중)`(`stopped_only: true`, 크기를 저장소와 같은 20GB로 본 **상한**), `비밀 저장(Secrets Manager)`(월 $0.40 고정 상수, 가격 파일을 읽지 않는다). 멈춰 있는 동안의 금액(스냅샷 + 비밀, 인스턴스·저장소 없음)은 숫자 필드가 아니라 `assumptions` 의 `멈춰 있는 동안(...)` 문장에 있다. 가격 파일에 RDS 인스턴스·저장소 항목이 없으면 그 줄은 `hourly_usd: null`·`note: "가격 미확인 ..."` 이고 `total_is_partial: true` 이며 합계에는 알고 있는 값만 들어간다. 스냅샷 항목만 없으면 합계는 그대로 완전하고 `assumptions` 의 멈춤 문장만 `스냅샷 가격 미확인` 이다.
 
 ### 상태 코드와 `detail`
 

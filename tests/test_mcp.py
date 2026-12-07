@@ -558,8 +558,8 @@ async def test_mcp_connections_hides_sensitive():
 
 
 # 비용 추정 응답 한 건 (가짜 가격) - 요청에 max_tasks·planned_hours 가 있으면 그 줄도 채운다
-def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None) -> dict:
-    return {
+def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None, database:bool=False) -> dict:
+    data={
         "basis_date":"2026-11-11", "region":"ap-northeast-2", "currency":"USD",
         "cpu":cpu or "256", "memory":memory or "512",
         "spec_label":"0.25 vCPU / 0.5 GB", "spec_is_default":cpu is None,
@@ -578,6 +578,13 @@ def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|No
         "assumptions":["온디맨드 가격으로 계산했습니다"],
         "not_included":["트래픽에 따른 LCU 요금 (ALB 사용량)", "데이터 전송·로그 저장 비용"],
     }
+    if database:
+        data["components"]+=[
+            {"name":"RDS (PostgreSQL)", "hourly_usd":0.026, "monthly_usd":18.98, "note":"db.t4g.micro", "stopped_only":False},
+            {"name":"DB 스냅샷(멈춤 중)", "hourly_usd":0.0026, "monthly_usd":1.9, "note":"상한", "stopped_only":True},
+        ]
+        data["assumptions"]+=["멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30"]
+    return data
 
 
 # 행동 도구 시험용 가짜 서버 - 요청을 모두 기록하고 경로별로 응답한다
@@ -1585,3 +1592,49 @@ async def test_mcp_delete_rejects_unknown_policy():
     finally:
         await client.aclose()
     assert "snapshot" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_asks_estimate_with_database_only_when_db_is_made():
+    advice_db={"needs":[{"kind":"database", "supported":True, "message":"마법사가 PostgreSQL을 만들어 줍니다"}]}
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="create")
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none")
+        await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        fake.advice_extra=advice_db
+        await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none")
+    finally:
+        await client.aclose()
+    estimates=[b for m, p, b in fake.requests if m == "POST" and p == "/api/pricing/estimate"]
+    assert estimates == [{"database":True}, {}, {}, {"database":True}, {}]
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_shows_database_cost_lines():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO, db_mode="create")
+    finally:
+        await client.aclose()
+    summary=preview["summary"]
+    assert "- RDS (PostgreSQL): 시간당 $0.0260 (한 달 약 $18.98)" in summary
+    assert "- DB 스냅샷(멈춤 중): 멈춰 있는 동안만 한 달 약 $1.90 (아래 합계에는 넣지 않음)" in summary
+    assert "멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30" in summary
+
+
+@pytest.mark.asyncio
+async def test_mcp_cost_lines_mark_unknown_database_price_and_partial_total():
+    estimate=raw_estimate(database=True)
+    estimate["components"][2]["hourly_usd"]=None
+    estimate["components"][2]["monthly_usd"]=None
+    estimate["total_is_partial"]=True
+    text=chr(10).join(Mcp_Service.services_mcp_cost_lines(estimate))
+    assert "- RDS (PostgreSQL): 가격 미확인" in text
+    assert "$0.0000" not in text.split("합계")[0]
+    assert "합계: 시간당 $0.0348 (DB 일부 가격 미확인 - 부분 합계)" in text
+    assert "한 달 계속 켜 두면 약 $25.40 (DB 일부 가격 미확인 - 부분 합계)" in text

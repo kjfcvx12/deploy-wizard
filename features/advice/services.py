@@ -346,7 +346,7 @@ class Advice_Service:
 
         result.cost=Advice_Cost(monthly_min=monthly, monthly_max=monthly, basis_date=estimate.basis_date,
                                 hourly_usd=estimate.hourly_usd,
-                                components=[component.model_dump() for component in estimate.components],
+                                components=[component.model_dump(include={"name", "hourly_usd", "note"}) for component in estimate.components],
                                 not_included=list(estimate.not_included), arm64_hourly_usd=estimate.arm64_hourly_usd,
                                 spec_label=estimate.spec_label, spec_is_default=estimate.spec_is_default)
         return result

@@ -310,6 +310,8 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | ALB 고정 | 0.0225 / 시간 |
 | ALB LCU | 0.008 / LCU·시간 (추정에는 넣지 않는다) |
 
+RDS(2026-12-07, **가격 파일은 아직 한 번도 읽어 보지 못했다**): `database=true` 일 때만 `.../AmazonRDS/current/{region}/index.json` 을 읽는다 (`features/pricing/services.py` 의 `services_pricing_rds_*`, 캐시 `pricing-rds-<리전>.json`). 고르는 기준(가정): 인스턴스 `usagetype` `*InstanceUsage:db.t4g.micro` + 상품군 `Database Instance` + `databaseEngine=PostgreSQL` + `deploymentOption=Single-AZ`, 저장소 `*RDS:GP3-Storage` (코드가 `create_db_instance` 에 `StorageType` 을 주지 않고 서비스 모델의 기본값이 `gp3` 라서), 스냅샷 `*RDS:ChargedBackupUsage`. 속성 이름·행 모양이 실제 파일과 다르면 해당 줄은 `가격 미확인` 이 된다 (0 으로 두지 않는다). 파일 크기도 미확인이라 내려받기 상한을 256MB 로 따로 두었다. Secrets Manager 비밀 월 $0.40 은 AWS 요금표에서 아는 값을 상수로 넣은 것이며 이 저장소에서 확인한 근거는 없다.
+
 기본 사양(0.25 vCPU / 0.5 GB) 시간당 약 $0.0367 (Fargate 0.0142 + ALB 0.0225), 한 달(730시간) 약 $26.79. 계산식과 빠지는 요금은 [`architecture.md`](./architecture.md) "비용 확인". 이 값들은 추정치이고 실제 청구서와 대조한 적 없다.
 
 ### 실제로 본 것 (2026-11-15, 실제 AWS)

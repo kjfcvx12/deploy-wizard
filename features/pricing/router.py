@@ -35,4 +35,6 @@ async def router_pricing_estimate(req: Estimate_Request, user:Current_User=Depen
                             detail="가격 정보를 가져오지 못했습니다. 잠시 뒤 다시 시도하세요")
 
     planned_hours=None if req.planned_hours is None else float(req.planned_hours)
-    return Pricing_Service.services_pricing_estimate(table, cpu, memory, planned_hours, req.max_tasks)
+    # DB 를 고른 경우에만 RDS 단가를 읽는다 - 못 얻으면 DB 줄만 가격 미확인 (503 이 아니다)
+    rds=await Pricing_Service.services_pricing_rds_table(table.region) if req.database else None
+    return Pricing_Service.services_pricing_estimate(table, cpu, memory, planned_hours, req.max_tasks, req.database, rds)
