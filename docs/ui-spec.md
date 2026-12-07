@@ -325,7 +325,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 |---|---|---|
 | `/` 목록 | `app/app/index.js` | `features/deploys/ui/DeployListPage.jsx` (목록) |
 | `/new` 새 배포 | `app/app/new.js`, `app/src/components/AdvicePanel.js`, `ConnectionPicker.js` | `DeployForm.jsx`, `features/advice/ui/AdvicePanel.jsx` (S-20) |
-| `/deploys/[d_id]` 상세 | `app/app/deploys/[d_id].js`, `StepProgress` `LogTerminal` `ExplainCard` `IssueHistory` `EndpointCard` `EnvVarsCard` `EnvRow` | `DeployDetailPage.jsx`, `StepProgress.jsx` `LogTerminal.jsx` `IssueHistory.jsx`, `features/envvars/ui/EnvVarsCard.jsx` (S-19) |
+| `/deploys/[d_id]` 상세 | `app/app/deploys/[d_id].js`, `StepProgress` `LogTerminal` `ExplainCard` `IssueHistory` `EndpointCard` `EnvVarsCard` `EnvRow`, DB(M7): `DatabaseCard` `DatabaseQuestionCard` `DeleteDbPanel` `PolicyChoice` `DbCostLines` `app/src/databaseLogic.js` | `DeployDetailPage.jsx`, `StepProgress.jsx` `LogTerminal.jsx` `IssueHistory.jsx`, `features/envvars/ui/EnvVarsCard.jsx` (S-19), DB(M7): `DatabaseCard.jsx` `DatabaseQuestionCard.jsx` `DeleteDialog.jsx` `DbCostLines.jsx` `databaseLogic.js` |
 | `/incidents/[i_id]` 인시던트 (D2) | `app/app/incidents/[i_id].js`, `app/src/components/ops/` (`HealthBar` `IncidentCard` `IncidentFacts` `IncidentTabs` `IncidentTimeline` `ProblemBanner` `HealthDot`), `app/src/ops/` `features/incidents/ui/IncidentDetailPage.jsx`, `IncidentCard` `IncidentTimeline` `HealthBar` `ProblemBanner`, `features/deploys/ui/HealthDot.jsx` (S-13, D-07·D-08, 계획 E) |
 | `/deploy-settings/[d_id]` 배포 설정 (D2) | `app/app/deploy-settings/[d_id].js`, `app/src/components/SettingSwitch.js` `features/deploys/ui/DeploySettingsPage.jsx`, `shared/ui/SettingSwitch.jsx` (S-14, D-09, 계획 E) |
 | `/notifications` 알림 (D2) | `app/app/notifications.js`, `app/src/components/ops/NotificationItem.js` `BellButton.js` `features/notifications/ui/NotificationsPage.jsx` `NotificationItem.jsx` `BellLink.jsx` (S-12, 계획 E) |
@@ -333,7 +333,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 | `/accounts` 계정 연결 (C2) | `app/app/accounts.js`, `app/src/components/accounts/` (`BlockCard` `BlockTabs` `AddBlockForm` `AwsBox` `AwsGuide` `AwsUpdateGuide` `GithubBox` `ExistingPicker` `GuideParts` `QuickConnect`), `app/src/accounts/` (앱 AWS 연결 안내: `quick_create_url`(https)이 있으면 맨 위에 "빠른 방법"(계정 번호 12자리 입력 → [AWS에서 만들기] → [연결 확인], 5초마다 5분까지 자동 확인, 안내 창을 닫으면 멈춤)이 오고 기존 7단계는 접힌 "직접 하기 (파일 업로드)" 안에 둔다. 없으면 예전 7단계 그대로) | `features/accounts/ui/AccountsPage.jsx` `AccountBox.jsx` `AwsStackGuide.jsx` `AwsStackUpdateGuide.jsx` (B-01~B-07, S-08~S-11) |
 | `/login` 로그인 (로그인 화면 계획) | `app/app/login.js`, `app/src/auth/` (`AuthProvider` `session` `google` `google.web` `GoogleWebButton` `logic` `platform` `tokenStore` `userData`), 루트 경로 보호 `app/app/_layout.js` | `features/auth/ui/LoginPage.jsx` + `AuthProvider.jsx` `RequireAuth.jsx` (S-01, A-01·A-02) |
 | `/me` 내 정보 (메뉴 `알림 설정`·`계정 삭제`, 로그아웃은 목록의 이름 줄 `AccountBar.js`) | `app/app/me.js` | `features/auth/ui/MePage.jsx` (S-15, A-03·A-05) |
-| `/delete-account` 계정 삭제 (로그인 화면 계획) | `app/app/delete-account.js` | `features/auth/ui/DeleteAccountCard.jsx` (S-16, A-04) |
+| `/delete-account` 계정 삭제 (로그인 화면 계획) | `app/app/delete-account.js` (결과에 남은 DB 자원 목록, M7) | `features/auth/ui/DeleteAccountCard.jsx` (S-16, A-04) |
 
 **양쪽을 같이 고친다**: 웹의 위 파일이나 `constants.js`(`features/deploys/ui/`, `features/envvars/ui/`, `features/advice/ui/`)의 문구·상태·규칙을 바꾸면 `app/src/`의 같은 곳도 바꾼다 (앱은 웹 파일을 가져오지 않고 옮겨 적었다). 상태 값을 바꿀 때는 `CLAUDE.md`의 세 곳에 앱 `src/constants.js`가 더해진다.
 

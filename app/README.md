@@ -45,8 +45,9 @@ app/              Expo Router 화면 (파일 이름이 주소)
 src/api.js        서버 호출 (웹의 api.js 와 같은 의미)
 src/constants.js  상태·환경변수·분석 라벨 (웹 constants.js 와 같은 값)
 src/envGroups.js  환경변수 행 묶음 규칙
+src/databaseLogic.js  DB(RDS) 화면의 순수 로직 - 라벨·문구·요청 모양·카드 요약·비용 줄 (웹 `features/deploys/ui/databaseLogic.js` 와 같다)
 src/theme.js      색 토큰, 간격, useColors()
-src/components/   화면 조각 (StatusBadge, AdvicePanel, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, ui)
+src/components/   화면 조각 (StatusBadge, AdvicePanel, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, DatabaseCard, DatabaseQuestionCard, DeleteDbPanel, PolicyChoice, DbCostLines, ui)
 src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, FormModal, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
 src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
@@ -67,7 +68,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 |---|---|---|
 | `/` | 배포 목록 (진행 중 3초, 아니면 15초마다 갱신) | `/` 의 목록 |
 | `/new` | 새 배포: 주소 입력 → `분석` → 결과 패널 → `이 레포로 배포` | `/` 의 새 배포 폼 + 분석 패널 (S-20) |
-| `/deploys/[d_id]` | 배포 상세: 진행 단계, 주소, 로그, 해설, 이력, 다시 배포·멈춤·다시 켜기·삭제, 환경변수 카드 (S-19). 진행 중이거나 로그가 들어오면 1.5초, `running` 이면 30초마다 다시 받고(새 문제 카드·헬스 점이 나타나도록), 다른 화면에서 돌아오면 한 번 더 받는다. 404(지워진 배포)는 한국어 안내 + `돌아가기` 로 멈춘다 | `/deploys/:d_id` |
+| `/deploys/[d_id]` | 배포 상세: 진행 단계(`DB 준비` 칸은 `db_mode` 가 `create` 이거나 그 단계에 있을 때만), 주소, 로그, 해설, 이력, 다시 배포·멈춤·다시 켜기·삭제, 환경변수 카드 (S-19), DB 카드·DB 선택 카드·삭제 방식 패널 (M7, 아래 "DB(RDS) 화면"). 진행 중이거나 로그가 들어오면 1.5초, `running` 이면 30초마다 다시 받고(새 문제 카드·헬스 점이 나타나도록), 다른 화면에서 돌아오면 한 번 더 받는다. 404(지워진 배포)는 한국어 안내 + `돌아가기` 로 멈춘다 | `/deploys/:d_id` |
 | `/incidents/[i_id]` | 인시던트 상세 (D2, 계획 G 에서 탭 2개로 나눔): 탭 줄(`문제`·`원인`, 처음엔 `문제`) 아래 가운데 상자에 선택한 탭이 나온다. **문제 탭**: `배포`(`#번호`)·`문제`(상태 배지)·`날짜`(`11월 9일`)·`시간`(`12:12`)·`원인`(원인 종류 이름) 한 줄씩 `이름 | 값` (해결됐으면 `해결` 줄 하나 더), 진행 중(`open`·`recovering`)이면 안내 글, `마법사가 한 일` 타임라인(감지, 재시작·되돌리기 시도와 결과, 해결·확인 필요). **원인 탭**: 한 줄 요약(머리글) + 원인·고칠 곳(복사)·해야 할 일. 탭 밖 아래에는 최근 24시간 헬스체크 막대, 안내, 버튼이 고정된다. 진행 중이면 5초마다 갱신하고 `resolved`·`needs_action` 이 되면 멈춘다. 불러오기가 실패하면 404 일 때 멈추고, 그 밖의 실패는 5→10→20→30초로 늘려 가며 다시 시도한다. `needs_action` 이면 `다시 배포`·`멈춤`(확인 창)·`그대로 두기`. 앱이 스스로 하는 조치는 없고 모두 사용자가 누른 버튼이다. 한 화면에 맞춤: 위 탭 줄 고정, 가운데 상자(탭 내용)만 넘칠 때 스크롤, 아래 헬스 막대·버튼 고정. 탭을 바꾸면 가운데 상자의 스크롤은 맨 위로 돌아간다. 아래로 당겨 새로고침은 그대로 (아래 "한 화면 규칙") | 웹 대응은 계획 E 에서 만들었다 (`docs/ui-spec.md` "4. 운영 화면"). 웹에는 탭이 없다 |
 | `/notifications` | 알림 목록 (D2): 안 읽은 것은 굵게, 누르면 읽음 처리(`POST /notifications/{n_id}/read`)하고 인시던트·배포 화면으로 이동, `모두 읽음`, `더 보기`(`after` 로 이어 받기), 아래로 당겨 새로고침 | 웹 `/notifications` |
 | `/notification-settings` | 알림 설정 (D2): 메일·푸시 스위치, 알림 종류 6개 스위치(바꾸면 전체 종류 배열을 `PATCH /notifications/settings` 로 보냄). 푸시 줄에서만 OS 권한을 묻는다 (아래 "푸시 알림"). 한 화면에 맞춤: 종류는 2열 타일이고 종류별 설명은 `설명 보기` 를 눌러야 펼친다 (스크린리더에는 항상 읽힘), 저장·오류 안내는 맨 아래 자리 (아래 "한 화면 규칙"). 360×740 에서는 설명을 펼치거나 오류 안내가 2줄이면 안 맞아 스크롤된다 | 웹 `/notification-settings` |
@@ -75,7 +76,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `/accounts` | 계정 연결 (C2): 블록 카드 목록(추가·삭제·`선택`), 블록마다 AWS 상자(7단계 안내, 역할 ARN, 연결 확인, 스택 업데이트 안내, 템플릿 파일 삭제, 연결 해제, 기존 계정 고르기)와 GitHub 상자(설치 열기, 돌아오면 확인, 연결 해제, 기존 계정 고르기). 아래로 당겨 새로고침 | `/accounts` (M6, B-01~B-07) |
 | `/login` | 로그인 (S-01, 로그인 화면 계획): 한 화면(`FitScreen`)에 Google 로그인 버튼(웹 번들은 GIS 버튼), 끈 서버면 `로그인하지 않고 계속`. 서버가 로그인 필수일 때 로그인하지 않으면 모든 화면이 이쪽으로 온다 | `/login` |
 | `/me` | 내 정보 (S-15): 이름·이메일·사진과 메뉴 두 줄(`알림 설정`, `계정 삭제`). 목록 머리 밑 이름 줄(이름 + `로그아웃`)의 이름으로 들어온다. 로그아웃은 목록의 이름 줄에서 (확인 창 뒤, 푸시 기기 등록도 해제), 서버에서 못 끝냈으면 이 화면이 안내를 보인다. 개인 토큰 화면은 없다 (웹에서 만든다) | `/me` |
-| `/delete-account` | 계정 삭제 (S-16, 로그인 화면 계획): 확인 창 뒤 삭제, 409 면 살아 있는 서비스 버튼, 성공하면 결과와 남은 ECR 저장소 목록 | `/me` 의 `계정 삭제` 카드 |
+| `/delete-account` | 계정 삭제 (S-16, 로그인 화면 계획): 확인 창 뒤 삭제, 409 면 살아 있는 서비스 버튼, 성공하면 결과와 남은 ECR 저장소 목록, 남은 DB 자원 줄 목록과 안내 (`leftover_database_resources`) | `/me` 의 `계정 삭제` 카드 |
 
 목록 머리줄에는 알림 종(`🔔`, 안 읽은 수 배지 `99+` 까지)과 `＋ 새 배포` 가 있고, 그 밑 줄에 `계정 연결`·`알림 설정` 칩이 있다. 끝나지 않은 인시던트가 있는 배포는 목록 위에 `{레포}에 문제가 있습니다 · 자동 복구 중` (자동 복구가 꺼져 있거나 인시던트가 `needs_action` 이면 `확인이 필요합니다`) 배너가 한 줄씩 나오고 누르면 인시던트 화면으로 간다. `running` 카드에는 헬스 점이 붙는다. 배포 상세에는 인시던트 카드가 있다. 목록은 화면에 다시 올 때마다 새로 읽는다. `/new` 는 `계정 연결` 에서 `선택`한 블록(없으면 쓸 수 있는 블록이 하나뿐일 때 그것)을 미리 고르고, 쓸 수 있는 연결이 없으면 `계정 연결 열기` 안내를 보여 준다. `계정 연결` 에 다녀와 다시 보이면 연결 목록을 다시 읽는다 (직접 고른 선택은 덮지 않고, 고른 블록이 사라지거나 쓸 수 없게 되면 선택과 분석 결과를 비운다).
 
@@ -139,13 +140,31 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 **확인한 것 (푸시, 목 테스트와 모의 웹):** `npx jest` 로 `expo-notifications` 를 목(mock)으로 바꾼 테스트 - 권한은 버튼에서만, 등록 한 번(연타 포함)·해제(404·오프라인 허용), 토큰이 화면·콘솔·저장소·오류에 없음, 알림 탭 경로 표(허용·허용 밖·다른 스킴·`data` 없음·문자열 아님·첫 실행), 설정 스위치 적용·되돌림, 안내 카드 조건. `expo export --platform web` 빌드, 웹 번들을 Playwright(390x844, 라이트·다크)로 열어 `/api/**` 를 모의하고 목록 `알림 설정` → 설정 화면(푸시 줄에 `unsupported` 안내) → 메일·종류 스위치 PATCH 본문 확인 → 실패 되돌림 → 뒤로.
 **확인 못 한 것 (전부, 푸시):** 실제 안드로이드 기기·에뮬레이터에서의 실행, 실제 OS 권한 창과 설정 열기, 실제 `getExpoPushTokenAsync` 와 Expo 푸시 서비스로 보낸 알림, 알림 채널(안드로이드), 앞에서·뒤에서·꺼진 상태에서 알림을 눌렀을 때의 실제 이동(특히 첫 실행에서 `router.push` 가 내비게이션 준비 전에 불리는지), 실제 백엔드·SMTP. 푸시는 검증되지 않았다.
 
+## DB(RDS) 화면 (M7, 2026-12-07)
+
+웹 `docs/ui-spec.md` "DB(RDS) 화면 (M7)" 을 앱으로 옮겼다. 문구는 웹과 같고 (`src/databaseLogic.js`, 어긋나면 드리프트 시험이 실패한다), 서버·API 는 그대로다 (`POST /api/deploys/{d_id}/database`, `POST .../database/stop`, `DELETE /api/deploys/{d_id}?db_policy=&confirm_drop=`, `POST /api/pricing/estimate`).
+
+| 어디 | 무엇 |
+|---|---|
+| 상세, `needs_input` + DB 감지(`database.state` `detected`) + 아직 답 안 함(`db_mode` 없음) | `DB를 만들지 먼저 골라 주세요 ...` 안내 + `DatabaseQuestionCard`: 삭제 방식 3택(처음 `snapshot`, 고른 것의 설명), DB 비용 줄, 눌러서 [DB 만들기](방식 포함)·[DB 없이 계속] 두 버튼과 그 아래 [취소]. 이 동안 환경변수 카드는 숨는다. `none`·`create` 로 답한 뒤 다시 입력 대기가 되면 DB 를 다시 묻지 않고 환경변수 카드가 보인다 (`dbNeedsQuestion`) |
+| 상세, DB 가 만들어졌거나 흔적이 있을 때 | `DatabaseCard`: 상태 배지, `접속 주소` 호스트:포트, 스냅샷 이름, `삭제할 때` 방식. 서버가 주지 않는 비밀번호·비밀 ARN·접속 URL 은 화면에 쓰지 않고, 혹시 와도 `dbCardSummary` 가 걸러 낸다. 멈춘 배포인데 DB 가 `available`·`snapshotting` 이면 [DB 멈춤 다시 시도] |
+| 상세, 삭제 | 지울 DB 가 있으면(`dbHasLive`) 확인 창(`Alert`) 대신 `DeleteDbPanel` 이 화면 맨 아래에 열린다 (Alert 는 고르기·입력칸을 못 담는다): 방식 3택과 설명 셋 모두, `drop` 이면 레포 이름(`owner/repo`)을 똑같이 쳐야 [삭제]가 열리고 `confirm_drop=true` 를 보낸다. DB 를 처리한 응답(`database`)이면 `삭제했습니다` 결과(서버 문구 + 방식별 문장)를 먼저 보이고 [목록으로]. DB 가 없거나 `detected` 면 예전 확인 창 그대로 |
+| 상세, 상태 `provisioning_db` | 배지 `DB 준비 중`, 단계 막대의 `DB 준비` 칸, 진행 중이라 1.5초 폴링 |
+| `/delete-account` 결과, `/accounts` 의 블록 삭제·AWS 연결 해제 | `leftover_database_resources` 가 있으면 `남아 있는 DB 자원` 줄 목록과 `AWS 콘솔의 RDS·Secrets Manager 에서 ...` 안내 (계정 화면은 알림 한 덩이) |
+
+한 화면 규칙: 호스트 이름·스냅샷 이름·남은 자원 줄·정책 설명은 모두 줄바꿈되고 (`numberOfLines`·말줄임 없음, 웹 번들은 `wrapAnywhere`), 접힌 곳이 없다. DB 비용 줄은 웹의 표 대신 줄마다 이름 위·요금 아래로 쌓는다. 새 배포 화면의 분석 DB 영역(웹 `DatabaseOption`)과 비용 패널 연동은 앱에 비용 패널이 없어 옮기지 않았다 (DB 선택은 배포 뒤 입력 대기에서 묻는다. `dbCreateOptions`·`dbAdviceCreatable` 은 옮겨 두었으나 화면에서 쓰지 않는다).
+
+확인 못 한 것: 실제 기기·에뮬레이터·웹 번들에서의 배치(긴 호스트 줄바꿈, 패널이 열릴 때 맨 아래로 스크롤, 키보드가 이름 칸을 가리는지), 실제 서버와의 왕복. jest(`databaseLogic*.test.js`, `DatabaseParts.test.js`, `DeployDetailDatabase.test.js`, 계정·삭제 화면 시험)만 돌렸다.
+
 ## 웹과 겹치는 파일
 
 문구와 상수는 웹 파일을 보고 옮겨 적은 것이라, 한쪽을 바꾸면 반대쪽도 같이 바꿔야 한다 (앱은 `app/` 밖의 파일을 가져오지 않는다).
 
 | 앱 | 웹 |
 |---|---|
-| `src/api.js` | `features/deploys/ui/api.js`, `features/envvars/ui/api.js`, `features/advice/ui/api.js` |
+| `src/api.js` | `features/deploys/ui/api.js`, `features/envvars/ui/api.js`, `features/advice/ui/api.js`, `features/pricing/ui/api.js` (`estimate` 만) |
+| `src/databaseLogic.js` | `features/deploys/ui/databaseLogic.js` (+ `features/pricing/ui/costLogic.js` 의 `formatUsd`) - `src/__tests__/databaseLogic.drift.test.js` 가 웹 파일을 읽어 같은 입력에 같은 출력인지 겨룬다 (앱 전용 `dbLeftoverNotice` 만 예외) |
+| `DatabaseCard`, `DatabaseQuestionCard`, `DeleteDbPanel`, `PolicyChoice`, `DbCostLines` | `DatabaseCard.jsx`, `DatabaseQuestionCard.jsx`, `DeleteDialog.jsx`, `DatabaseOption.jsx`(삭제 방식 고르기), `DbCostLines.jsx` (`features/deploys/ui/`) |
 | `src/constants.js` (상태 이름·진행 단계·`needs_input`·환경변수 종류·분석 라벨) | `features/deploys/ui/constants.js`, `features/envvars/ui/constants.js`, `features/advice/ui/constants.js` |
 | `app/index.js`, `app/new.js`, `app/deploys/[d_id].js` | `DeployListPage.jsx`, `DeployForm.jsx`, `DeployDetailPage.jsx` |
 | `StatusBadge`, `StepProgress`, `LogTerminal`, `IssueHistory` | 웹의 같은 이름 `.jsx` (`features/deploys/ui/`) |
