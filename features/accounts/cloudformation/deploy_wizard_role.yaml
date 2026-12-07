@@ -32,7 +32,7 @@ Resources:
         # 이 템플릿의 버전 - 권한을 바꿀 때마다 올린다 (features/accounts/services.py 의 TEMPLATE_VERSION 과 같아야 한다)
         # 배포 마법사가 이 값을 읽어 낮으면 "스택 업데이트 필요"를 띄운다
         - Key: template-version
-          Value: '5'
+          Value: '6'
       Policies:
         - PolicyName: DeployWizardPermissions
           PolicyDocument:
@@ -146,6 +146,102 @@ Resources:
                 Action: s3:DeleteObject
                 Resource: arn:aws:s3:::cf-templates-*/*-deploy_wizard_role.yaml
 
+              # DB 기능 (v6) - 아래 동작은 docs/aws-notes.md 의 "필요한 IAM 동작" 표와 같아야 한다 (테스트가 확인). 서비스 전체(rds:*, ec2:*, secretsmanager:*)는 주지 않는다
+              # RDS 만들기 - 우리 이름 접두어(dw-db-*)의 DB·서브넷 그룹만, 요청에 우리 태그가 있을 때만. pg/og 의 default.* 는 파라미터·옵션 그룹을 안 고를 때 기본값이 쓰여서 (실제 AWS 확인 전)
+              - Sid: RdsCreate
+                Effect: Allow
+                Action:
+                  - rds:CreateDBInstance
+                  - rds:RestoreDBInstanceFromDBSnapshot
+                  - rds:CreateDBSubnetGroup
+                Resource:
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:db:dw-db-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:subgrp:dw-db-sng-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:pg:default.*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:og:default:*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/managed-by: deploy-wizard
+              # RDS 스냅샷·삭제·태그 - 이름 접두어로만 좁힌다 (DB 삭제 때 AWS 가 만드는 최종 스냅샷에는 우리 태그가 안 실려 태그 조건을 못 건다)
+              - Sid: RdsManage
+                Effect: Allow
+                Action:
+                  - rds:CreateDBSnapshot
+                  - rds:DeleteDBInstance
+                  - rds:DeleteDBSnapshot
+                  - rds:DeleteDBSubnetGroup
+                  - rds:AddTagsToResource
+                  - rds:ListTagsForResource
+                Resource:
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:db:dw-db-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:subgrp:dw-db-sng-*
+                  - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-*
+              # RDS 읽기 - 목록 조회라 리소스 조건을 걸 수 없다 (읽기 전용)
+              - Sid: RdsRead
+                Effect: Allow
+                Action:
+                  - rds:DescribeDBInstances
+                  - rds:DescribeDBSnapshots
+                  - rds:DescribeDBSubnetGroups
+                Resource: "*"
+
+              # EC2 보안그룹 만들기 - 우리 태그를 붙인 것만 (보안그룹은 VPC 안에 만들어서 vpc 도 리소스에 든다)
+              - Sid: Ec2SecurityGroupCreate
+                Effect: Allow
+                Action: ec2:CreateSecurityGroup
+                Resource:
+                  - !Sub arn:aws:ec2:*:${AWS::AccountId}:security-group/*
+                  - !Sub arn:aws:ec2:*:${AWS::AccountId}:vpc/*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/managed-by: deploy-wizard
+              # 만들면서 붙이는 태그만 허용 - 이미 있는 보안그룹의 태그는 못 바꾼다
+              - Sid: Ec2SecurityGroupTagOnCreate
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub arn:aws:ec2:*:${AWS::AccountId}:security-group/*
+                Condition:
+                  StringEquals:
+                    ec2:CreateAction: CreateSecurityGroup
+              # 규칙 추가·삭제는 우리 태그가 붙은 보안그룹만
+              - Sid: Ec2SecurityGroupManage
+                Effect: Allow
+                Action:
+                  - ec2:AuthorizeSecurityGroupIngress
+                  - ec2:DeleteSecurityGroup
+                Resource: !Sub arn:aws:ec2:*:${AWS::AccountId}:security-group/*
+                Condition:
+                  StringEquals:
+                    aws:ResourceTag/managed-by: deploy-wizard
+              # EC2 읽기 - 기본 VPC·서브넷을 찾고 이미 만든 보안그룹을 다시 찾는다. 목록 조회라 리소스 조건을 걸 수 없다 (읽기 전용)
+              - Sid: Ec2Read
+                Effect: Allow
+                Action:
+                  - ec2:DescribeSecurityGroups
+                  - ec2:DescribeVpcs
+                  - ec2:DescribeSubnets
+                Resource: "*"
+
+              # Secrets Manager - 우리 접두어(deploy-wizard/)의 비밀만. 만들 때는 우리 태그가 있어야 한다
+              - Sid: SecretsCreate
+                Effect: Allow
+                Action:
+                  - secretsmanager:CreateSecret
+                  - secretsmanager:TagResource
+                Resource: !Sub arn:aws:secretsmanager:*:${AWS::AccountId}:secret:deploy-wizard/*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/managed-by: deploy-wizard
+              - Sid: SecretsManage
+                Effect: Allow
+                Action:
+                  - secretsmanager:PutSecretValue
+                  - secretsmanager:GetSecretValue
+                  - secretsmanager:DescribeSecret
+                  - secretsmanager:DeleteSecret
+                Resource: !Sub arn:aws:secretsmanager:*:${AWS::AccountId}:secret:deploy-wizard/*
+
               # ECS가 아래 두 역할을 쓸 수 있게 넘겨준다 - 없으면 create_express_gateway_service 가 막힌다
               - Sid: PassExecutionRoles
                 Effect: Allow
@@ -169,6 +265,16 @@ Resources:
             Action: sts:AssumeRole
       ManagedPolicyArns:
         - arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy
+      # 컨테이너가 시작할 때 ECS 가 이 역할로 우리 DB 비밀(secrets)을 읽어 환경변수로 넣는다 - 우리 접두어의 비밀만 (v6)
+      Policies:
+        - PolicyName: DeployWizardReadOwnSecrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ReadDeployWizardSecrets
+                Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: !Sub arn:aws:secretsmanager:*:${AWS::AccountId}:secret:deploy-wizard/*
       Tags:
         - Key: managed-by
           Value: deploy-wizard

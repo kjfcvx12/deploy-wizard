@@ -10,7 +10,7 @@ from urllib.parse import quote, urlparse
 import boto3
 import httpx
 import jwt
-from botocore.exceptions import ClientError, ParamValidationError
+from botocore.exceptions import BotoCoreError, ClientError, ParamValidationError
 from fastapi import HTTPException, status
 
 from sqlalchemy.exc import IntegrityError
@@ -57,7 +57,10 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 3: ecs:CreateCluster(cluster/default 만), tag:GetResources (2026-12-06)
 # 4: ecs:RegisterTaskDefinition, ecs:CreateGateway, ecs:AssociateGatewayWithCluster - Express Mode 가 호출한 쪽 권한으로 부르는 동작 (2026-12-06)
 # 5: cloudwatch:DescribeAlarms, ecs:DescribeServices (읽기 전용) - 자동 복구의 배포 경보 대기, 연결된 계정의 INACTIVE 서비스 거르기 (2026-12-06)
-TEMPLATE_VERSION=5
+# 6: RDS·EC2 보안그룹·Secrets Manager 권한(우리 이름 접두어·태그로 좁힘), 실행 역할의 우리 비밀 읽기 - DB 기능 (2026-12-07)
+TEMPLATE_VERSION=6
+# DB 를 만들 수 있는 가장 낮은 템플릿 버전 - 이보다 낮은 연결 계정은 DB 단계에서 멈춘다
+DB_TEMPLATE_VERSION=6
 TEMPLATE_VERSION_TAG="template-version"
 
 # GitHub 설치 state (로그인 계획 Task 6) - 공개 콜백이 믿을 수 있게 (사용자, 블록)을 서명한 짧은 JWT. 액세스 토큰과 종류(typ)로 구분한다
@@ -117,6 +120,11 @@ ROLE_ASSUME_REJECTED_CODES=ROLE_ASSUME_DENIED_CODES + ("ValidationError",)
 MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
 # 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
 MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
+
+
+# 연결된 계정의 스택이 DB 권한이 들어오기 전 버전일 때 - ValueError 의 하위형이라 파이프라인이 한국어 메시지를 그대로 실패 사유로 쓴다
+class Aws_Template_Outdated(ValueError):
+    pass
 
 
 # 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
@@ -219,6 +227,28 @@ class Aws_Account_Service:
                 return int(tag["Value"])
 
         return 0
+
+
+    # DB 를 만들기 전 관문 - 연결된 계정의 템플릿이 DB 권한 버전보다 낮으면 Aws_Template_Outdated. 연결이 없는 서버 계정(개발·소유자)은 버전이 없어 묻지 않는다
+    # 버전을 읽지 못한 일시 오류는 막지 않는다 - 진짜 권한 부족은 DB 호출의 AccessDenied 가 같은 안내로 받는다
+    @staticmethod
+    async def services_aws_account_assert_db_template(db:AsyncSession, session:boto3.Session, aws_account_id:int|None) -> None:
+        if aws_account_id is None:
+            return
+
+        account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
+
+        if not account or not account.role_arn:
+            return
+
+        try:
+            current=await asyncio.to_thread(Aws_Account_Service.services_aws_account_template_version, session, account.role_arn)
+        except (ClientError, BotoCoreError):
+            return
+
+        if current < DB_TEMPLATE_VERSION:
+            shown=f"v{current}" if current else "버전 표시 전"
+            raise Aws_Template_Outdated(f"이 계정은 DB 권한이 없는 옛 템플릿({shown})이에요. [스택 업데이트] 후 다시 시도하세요 (설정 > 계정 연결 > 스택 업데이트)")
 
 
     # 스택 업데이트가 필요한지 - 화면이 연결된 계정마다 물어보고, 필요하면 안내와 버튼을 띄운다. 남의 계정은 AWS 에 묻기 전에 404

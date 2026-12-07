@@ -168,11 +168,30 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | `describe_secret` | `secretsmanager:DescribeSecret` | |
 | `delete_secret` | `secretsmanager:DeleteSecret` | |
 
-- 리소스 수준 한정: Secrets Manager 동작은 모두 `Secret` 리소스를 받고 `aws:ResourceTag/${TagKey}`·`aws:RequestTag/${TagKey}` 조건 키를 지원한다 (확인). `rds:CreateDBInstance` 는 `aws:RequestTag/${TagKey}` 를 지원하고 `rds:DeleteDBInstance` 의 리소스 유형은 `db` 하나다 (확인). **그 밖의 RDS·EC2 동작의 리소스 유형·태그 조건 키 지원은 미확인** - Task 9 가 "태그 기준으로 한정"할 수 있는 동작을 정하기 전에 확인해야 한다.
+**템플릿 v6 에서 실제로 준 권한** (`deploy_wizard_role.yaml`, 테스트 `test_template_db_actions_match_aws_notes_table` 가 위 표와 맞는지 확인한다). 위 표의 "같이 필요한 동작" 중 템플릿에 **넣은 것**: `rds:AddTagsToResource`, `rds:CreateDBSnapshot`, `ec2:CreateTags`, `secretsmanager:TagResource`. **넣지 않은 것**: `iam:PassRole`(RDS 에 역할을 넘기지 않는다), `rds:CreateTenantDatabase`·`DeleteTenantDatabase`(멀티테넌트용으로 보여 뺐다 - 일반 인스턴스에도 필요한지는 **미확인**, 실제 AWS 에서 AccessDenied 가 나면 그때 넣는다), `secretsmanager:PutResourcePolicy`·`ReplicateSecretToRegions`(안 쓴다). 쓰지 않아 뺀 것: `rds:ModifyDBInstance`, `ec2:RevokeSecurityGroupIngress`·`DeleteTags`, `secretsmanager:GetRandomPassword` (코드가 부르지 않는다).
+
+| 문장(Sid) | 동작 | 범위 |
+|-----------|------|------|
+| `RdsCreate` | `rds:CreateDBInstance` `RestoreDBInstanceFromDBSnapshot` `CreateDBSubnetGroup` | **이름 접두어** `db:dw-db-*` `subgrp:dw-db-sng-*` `snapshot:dw-*` + 기본 `pg:default.*` `og:default:*` **+ 태그** `aws:RequestTag/managed-by` |
+| `RdsManage` | `rds:CreateDBSnapshot` `DeleteDBInstance` `DeleteDBSnapshot` `DeleteDBSubnetGroup` `AddTagsToResource` `ListTagsForResource` | **이름 접두어** (위와 같은 db·subgrp·snapshot). 태그 조건은 못 건다: DB 삭제 때 AWS 가 만드는 최종 스냅샷(`dw-final-*`)에는 우리 태그가 실리지 않는다 |
+| `RdsRead` | `rds:DescribeDBInstances` `DescribeDBSnapshots` `DescribeDBSubnetGroups` | `*` (목록 조회, 읽기 전용) |
+| `Ec2SecurityGroupCreate` | `ec2:CreateSecurityGroup` | `security-group/*` `vpc/*` **+ 태그** `aws:RequestTag/managed-by` |
+| `Ec2SecurityGroupTagOnCreate` | `ec2:CreateTags` | `security-group/*` **+** `ec2:CreateAction=CreateSecurityGroup` (만들면서 붙이는 태그만) |
+| `Ec2SecurityGroupManage` | `ec2:AuthorizeSecurityGroupIngress` `DeleteSecurityGroup` | `security-group/*` **+ 태그** `aws:ResourceTag/managed-by` |
+| `Ec2Read` | `ec2:DescribeSecurityGroups` `DescribeVpcs` `DescribeSubnets` | `*` (목록 조회, 읽기 전용) |
+| `SecretsCreate` | `secretsmanager:CreateSecret` `TagResource` | `secret:deploy-wizard/*` **+ 태그** `aws:RequestTag/managed-by` |
+| `SecretsManage` | `secretsmanager:PutSecretValue` `GetSecretValue` `DescribeSecret` `DeleteSecret` | `secret:deploy-wizard/*` (이름 접두어) |
+| 실행 역할 `DeployWizardReadOwnSecrets` | `secretsmanager:GetSecretValue` 하나 | `arn:aws:secretsmanager:*:<계정>:secret:deploy-wizard/*` 만 |
+
+- 실행 역할 선택 근거: `features/express/services.py` 가 `create_express_gateway_service` 에 `executionRoleArn`(= `DeployWizardEcsTaskExecutionRole`, 템플릿의 `DeployWizardEcsExecutionRole`)을 넘기고, ECS 가 컨테이너 시작 때 `secrets` 를 풀어 넣는 일은 작업 **실행 역할**이 한다(ECS 안내서 *Required IAM permissions for Amazon ECS secrets*). 인프라 역할(`...InfrastructureRole`)은 ALB·보안그룹 같은 Express 인프라용이라 비밀 권한을 주지 않았다. 관리형 정책 `AmazonECSTaskExecutionRolePolicy` 에 `GetSecretValue` 가 들어 있다고 가정하지 않고 접두어 범위로 직접 줬다. 개발(자기 계정) 실행 역할은 `scripts/setup_roles.py` 가 같은 정책을 붙인다 (`put_role_policy`, 여러 번 해도 같다).
+- 그룹 정책 평가 주의 (실제 AWS 확인 전): `RdsCreate` 의 리소스에 `pg:default.*`·`og:default:*` 를 넣은 것은 파라미터·옵션 그룹을 고르지 않을 때 기본 그룹이 함께 검사되기 때문이다. 실제 DB 를 만들어 보고 AccessDenied 문구에 다른 리소스가 나오면 그것을 더한다.
+
+- 리소스 수준 한정: Secrets Manager 동작은 모두 `Secret` 리소스를 받고 `aws:ResourceTag/${TagKey}`·`aws:RequestTag/${TagKey}` 조건 키를 지원한다 (확인). `rds:CreateDBInstance` 는 `aws:RequestTag/${TagKey}` 를 지원하고 `rds:DeleteDBInstance` 의 리소스 유형은 `db` 하나다 (확인). **그 밖의 RDS·EC2 동작의 리소스 유형·태그 조건 키 지원은 부분 확인** (Service Authorization Reference 서비스 참조 JSON, 2026-12-07: `CreateDBInstance`·`RestoreDBInstanceFromDBSnapshot`·`CreateDBSnapshot`·`CreateDBSubnetGroup` 은 `aws:RequestTag/${TagKey}` 지원, `DeleteDBInstance`·`DeleteDBSnapshot`·`DeleteDBSubnetGroup`·`Describe*` 는 조건 키 없음 → 이름 접두어로 좁힌다. EC2 는 `CreateSecurityGroup` 의 `aws:RequestTag`, `AuthorizeSecurityGroupIngress`·`DeleteSecurityGroup` 의 `aws:ResourceTag`, `CreateTags` 의 `ec2:CreateAction` 을 문서 지식으로 썼고 이 세션에서 표를 직접 보지는 못했다 - **실제 AWS 확인 전**).
 - **미확인 (소유자 확인 필요)**:
-  - 작업 실행 역할(`DeployWizardEcsTaskExecutionRole`)이 `secrets` 를 주입받으려면 `secretsmanager:GetSecretValue` 가 필요하다고 알려져 있으나(ECS 안내서 *Required IAM permissions for Amazon ECS secrets*), 이 세션에서 안내서를 읽지 않았다. 관리형 정책 `AmazonECSTaskExecutionRolePolicy` 에 이미 들어 있는지도 **미확인**.
+  - **`kms:Decrypt` 가 실행 역할에 필요한가** - 비밀이 기본 키(`aws/secretsmanager`)로 암호화돼 있으면 필요 없다고 알려져 있다(우리는 고객 관리 키를 쓰지 않는다). **미검증** - Task 13 실제 확인에서 `secrets` 주입이 AccessDenied(KMS)로 막히면 그때 넣는다.
+  - (v6 에서 처리: 실행 역할에 우리 접두어 비밀 읽기를 직접 줬다. 실제 주입은 Task 13 에서 확인) 작업 실행 역할(`DeployWizardEcsTaskExecutionRole`)이 `secrets` 를 주입받으려면 `secretsmanager:GetSecretValue` 가 필요하다고 알려져 있으나(ECS 안내서 *Required IAM permissions for Amazon ECS secrets*), 이 세션에서 안내서를 읽지 않았다. 관리형 정책 `AmazonECSTaskExecutionRolePolicy` 에 이미 들어 있는지도 **미확인**.
   - Express Mode 가 우리 `networkConfiguration` 의 보안그룹·서브넷을 쓰려고 호출자 권한으로 부르는 EC2 동작이 더 있는지 **미확인** (v4 에서 `ecs:RegisterTaskDefinition` 등을 이렇게 찾았다 - `CreateExpressGatewayService` 행 다시 확인).
-  - `rds:CreateTenantDatabase`·`rds:DeleteTenantDatabase` 는 표에 "같이 필요"로 적혀 있지만 멀티테넌트 DB 용으로 보인다. 일반 인스턴스에도 필요한지 **미확인** (Task 9 에서 소유자에게 묻는다).
+  - `rds:CreateTenantDatabase`·`rds:DeleteTenantDatabase` 는 표에 "같이 필요"로 적혀 있지만 멀티테넌트 DB 용으로 보인다. 템플릿 v6 에는 넣지 않았다 - 일반 인스턴스에도 필요한지 **미확인** (Task 13 실제 확인에서 AccessDenied 가 나면 넣는다).
   - 에러 코드 이름(`DBInstanceAlreadyExists`, `InvalidDBInstanceState`, `DBSnapshotAlreadyExists`, `ResourceNotFoundException` 등)은 이 세션에서 확인하지 않았다 - 코드에서 쓰기 전에 서비스 모델의 `errors` 로 확인한다.
 
 ### M7에서 확인할 것 (전부 미검증)
@@ -221,6 +240,9 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | 2026-12-06 | v3: `ecs:CreateCluster`(`cluster/default`만), `tag:GetResources` | 계정에 default 클러스터가 없으면 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:CreateCluster`, 실제 확인) / `session_end.py`·`cleanup.py`가 연결된 계정 리소스를 "확인 못 함" |
 | 2026-12-06 | v4: `ecs:RegisterTaskDefinition`, `ecs:CreateGateway`, `ecs:AssociateGatewayWithCluster` - Express Mode 가 호출한 쪽 권한으로 부르는 동작 ([Service Authorization Reference](https://docs.aws.amazon.com/service-authorization/latest/reference/list_amazonelasticcontainerservice.html) 의 `CreateExpressGatewayService`·`UpdateExpressGatewayService` 행) | 연결된 계정 배포가 `deploying`에서 AccessDenied(`ecs:RegisterTaskDefinition`, 실제 확인) |
 | 2026-12-06 | v5: `cloudwatch:DescribeAlarms`, `ecs:DescribeServices` (Sid `RecoveryRead`, 읽기 전용) - 자동 복구가 Express 배포 경보(`RollbackAlarm`)가 꺼지기를 기다리는 데 쓴다 | 경보 상태를 못 읽어(AccessDenied → `None`) 자동 복구가 경보를 기다리지 않고 예전처럼 진행된다. `ecs:DescribeServices` 가 없으면 `services_express_list_managed` 의 INACTIVE 거르기도 연결된 계정에서 조용히 "남겨 둠"으로 떨어진다 (v5 부터 동작) |
+| 2026-12-07 | v6: DB 기능 - 위임 역할에 RDS(`RdsCreate`·`RdsManage`·`RdsRead`)·EC2 보안그룹(`Ec2*`)·Secrets Manager(`Secrets*`) 권한, 실행 역할에 우리 비밀 읽기(`DeployWizardReadOwnSecrets`). 위 "템플릿 v6 에서 실제로 준 권한" 표 참고 (실제 AWS 미검증) | v5 스택의 연결 계정에서 DB 를 만들려는 배포가 `provisioning_db` 단계에서 "이 계정은 DB 권한이 없는 옛 템플릿(v5)이에요. [스택 업데이트] 후 다시 시도하세요"로 멈춘다 (DB 없는 배포는 그대로 된다). 스택 업데이트 뒤에도 실행 역할에 비밀 읽기가 없으면 컨테이너가 시작하지 못한다 |
+
+**소유자 몫 (v6, AWS 쓰기라 소유자가 확인한 뒤에만):** 연결된 계정마다 [스택 업데이트] → 퀵 생성 링크를 쓰는 서버라면 `python scripts/publish_template.py --yes` 로 `templates/deploy_wizard_role-v6.yaml` 을 공개하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꾼다. 개발(자기 계정) 실행 역할에는 `python scripts/setup_roles.py` 를 한 번 다시 실행한다 (비밀 읽기 정책 추가, 여러 번 해도 같다). 이 작업은 에이전트가 하지 않았다.
 
 **템플릿의 권한을 바꾸면 반드시 함께:** 템플릿의 `template-version` 태그 값과 `features/accounts/services.py`의 `TEMPLATE_VERSION`을 같이 올린다(어긋나면 테스트가 깨진다). 그러면 기존 연결의 화면에 "스택 업데이트 필요"와 [스택 업데이트] 버튼이 자동으로 뜬다. 사용자 계정의 역할은 사용자만 바꿀 수 있어서 우리가 대신 업데이트할 수 없다. **퀵 생성 링크를 쓰는 서버라면 한 가지 더:** 공개되는 객체 이름이 `templates/deploy_wizard_role-v<TEMPLATE_VERSION>.yaml` 이므로, 버전을 올린 뒤에는 `python scripts/publish_template.py --yes` 를 다시 실행하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꿔야 한다. 안 하면 새로 연결하는 계정이 옛 템플릿으로 스택을 만들어 곧바로 "스택 업데이트 필요"가 뜬다.
 

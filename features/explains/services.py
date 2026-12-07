@@ -125,7 +125,7 @@ EXPLAIN_RULES=[
 
 # DB 준비(provisioning_db) 단계 전용 규칙 - 이 단계의 오류 문구는 Database_Service 가 한국어로 만든다. 마지막 규칙은 어떤 문구든 받는다 (LLM 을 부르지 않는다)
 EXPLAIN_RULES_DB=[
-    (re.compile(r"DB를 만들 권한|AccessDenied|is not authorized to perform|UnauthorizedOperation", re.I),
+    (re.compile(r"DB를 만들 권한|옛 템플릿|AccessDenied|is not authorized to perform|UnauthorizedOperation", re.I),
      "DB를 만들 권한이 없습니다.",
      "연결된 AWS 계정에 마법사가 받은 권한에는 DB(RDS)·보안그룹·비밀(Secrets Manager)을 만드는 권한이 아직 없습니다. 마법사에 DB 기능이 생기기 전에 연결한 계정이면 권한이 예전 그대로입니다.",
      ["계정 화면에서 해당 계정의 [스택 업데이트]를 눌러 권한을 새로 받습니다.", "스택 업데이트가 끝나면 배포 화면에서 [다시 배포]를 누릅니다 (DB 준비 단계부터 이어서 합니다)."]),

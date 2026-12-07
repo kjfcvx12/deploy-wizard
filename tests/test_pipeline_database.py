@@ -402,3 +402,79 @@ async def test_resume_at_deploying_announces_step_when_db_is_not_available(clien
     assert calls["order"][:2] == ["db_step", "create"]
     assert (await get_status(client, d_id))["status"] == "running"
 
+
+
+# ---- 템플릿 v6 관문 - 연결된 계정의 스택이 옛 버전이면 DB 를 만들기 전에 provisioning_db 에서 한국어로 멈춘다 ----
+
+OUTDATED_MESSAGE="이 계정은 DB 권한이 없는 옛 템플릿(v5)이에요. [스택 업데이트] 후 다시 시도하세요 (설정 > 계정 연결 > 스택 업데이트)"
+
+
+# 관문을 가짜로 바꾼다 - 호출 기록을 돌려준다. outdated 면 옛 템플릿 오류를 낸다
+def stub_template_gate(monkeypatch, outdated:bool) -> list:
+    from features.accounts.services import Aws_Template_Outdated
+
+    asked=[]
+
+    async def fake_gate(db, session, aws_account_id):
+        asked.append(aws_account_id)
+        if outdated:
+            raise Aws_Template_Outdated(OUTDATED_MESSAGE)
+
+    async def fake_role_arns(db, aws_account_id):
+        return None
+
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_assert_db_template", staticmethod(fake_gate))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_role_arns", staticmethod(fake_role_arns))
+    return asked
+
+
+@pytest.mark.asyncio
+async def test_db_feature_blocked_with_korean_message_on_v5_account(client, monkeypatch):
+    d_id=await make_deploy(client)
+    calls=stub_boundaries(monkeypatch, DB_FOUND, ["psycopg"])
+    await set_deploy(d_id, db_mode="create", aws_account_id=77)
+    asked=stub_template_gate(monkeypatch, outdated=True)
+    stepped=[]
+
+    async def fake_step(db, session, deploy, buffer_add, info=None):
+        stepped.append(True)
+        return {}, {}, None
+
+    monkeypatch.setattr(Database_Service, "services_database_step", staticmethod(fake_step))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=await get_status(client, d_id)
+    assert body["status"] == "failed" and body["error_step"] == "provisioning_db"
+    assert body["error_msg"] == OUTDATED_MESSAGE
+    assert asked == [77] and stepped == []
+    # 이미지는 올렸고 서비스는 만들지 않았다 - [스택 업데이트] 뒤 [다시 배포]가 DB 준비 단계부터 이어서 한다
+    assert calls["order"] == ["push"]
+    # 해설은 고칠 곳(스택 업데이트)을 알려 준다
+    assert "스택 업데이트" in json.dumps(body["explain"], ensure_ascii=False)
+
+
+@pytest.mark.asyncio
+async def test_non_db_deploy_on_v5_account_still_runs(client, monkeypatch):
+    d_id=await make_deploy(client)
+    calls=stub_boundaries(monkeypatch)
+    await set_deploy(d_id, aws_account_id=77)
+    asked=stub_template_gate(monkeypatch, outdated=True)
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    assert (await get_status(client, d_id))["status"] == "running"
+    assert asked == [] and calls["order"] == ["push", "create", "wait"]
+
+
+@pytest.mark.asyncio
+async def test_db_mode_none_on_v5_account_skips_gate(client, monkeypatch):
+    d_id=await make_deploy(client)
+    stub_boundaries(monkeypatch, [Env_Found(name="DATABASE_URL", required=False, has_default=True, kind="database", source="code")], ["psycopg"])
+    await set_deploy(d_id, db_mode="none", aws_account_id=77)
+    asked=stub_template_gate(monkeypatch, outdated=True)
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    assert (await get_status(client, d_id))["status"] == "running"
+    assert asked == []

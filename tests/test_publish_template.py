@@ -1,4 +1,7 @@
+import re
 import json
+import yaml
+from pathlib import Path
 
 import pytest
 from botocore.exceptions import ClientError
@@ -213,3 +216,124 @@ def test_main_default_is_dry_run_and_prints_env_line(monkeypatch, capsys):
 def test_template_key_follows_template_version():
     assert publish_template.template_key() == f"templates/deploy_wizard_role-v{TEMPLATE_VERSION}.yaml"
     assert publish_template.TEMPLATE_PATH.is_file()
+
+
+# ---- 템플릿 v6 (M7 DB 권한) - 파일을 읽기만 한다. CloudFormation 의 ! 태그(!Sub 등)는 값을 그대로 둔 채 읽는다 ----
+
+TEMPLATE_FILE=Path(__file__).resolve().parent.parent / "features" / "accounts" / "cloudformation" / "deploy_wizard_role.yaml"
+AWS_NOTES_FILE=Path(__file__).resolve().parent.parent / "docs" / "aws-notes.md"
+# 서비스 이름 접두어 - DB 기능이 쓰는 세 서비스
+DB_SERVICES=("rds:", "ec2:", "secretsmanager:")
+# 리소스를 좁힐 수 없는 읽기 전용 목록 조회 - 이 밖의 DB 서비스 동작은 Resource '*' 에 둘 수 없다
+DB_STAR_ALLOWED={"rds:DescribeDBInstances", "rds:DescribeDBSnapshots", "rds:DescribeDBSubnetGroups",
+                 "ec2:DescribeSecurityGroups", "ec2:DescribeVpcs", "ec2:DescribeSubnets"}
+SECRET_ARN_TAIL=":secret:deploy-wizard/*"
+
+
+# ! 태그를 가진 CloudFormation 템플릿 읽기 (!Sub 는 문자열, !GetAtt·!Ref 도 값 그대로)
+class Cfn_Loader(yaml.SafeLoader):
+    pass
+
+
+def cfn_tag(loader, tag_suffix, node):
+    if isinstance(node, yaml.ScalarNode):
+        return loader.construct_scalar(node)
+    if isinstance(node, yaml.SequenceNode):
+        return loader.construct_sequence(node)
+    return loader.construct_mapping(node)
+
+
+Cfn_Loader.add_multi_constructor("!", cfn_tag)
+
+
+def load_template() -> dict:
+    return yaml.load(TEMPLATE_FILE.read_text(encoding="utf-8"), Loader=Cfn_Loader)
+
+
+def as_list(value) -> list:
+    return value if isinstance(value, list) else [value]
+
+
+# 역할이 가진 모든 인라인 정책 문장 - (역할 이름, 문장)
+def all_statements(template:dict) -> list[tuple[str, dict]]:
+    rows=[]
+    for name, resource in template["Resources"].items():
+        for policy in resource["Properties"].get("Policies", []):
+            for statement in policy["PolicyDocument"]["Statement"]:
+                rows.append((name, statement))
+    return rows
+
+
+# 템플릿의 template-version 태그 값과 코드의 TEMPLATE_VERSION 은 같고 6 이다
+def test_template_version_and_tag_match():
+    template=load_template()
+    tags={tag["Key"]: tag["Value"] for tag in template["Resources"]["DeployWizardTrustRole"]["Properties"]["Tags"]}
+
+    assert TEMPLATE_VERSION == 6
+    assert tags["template-version"] == str(TEMPLATE_VERSION) == "6"
+
+
+# 모든 동작 이름은 서비스:동작 꼴이고, 전체 허용(Action '*')·서비스 전체(rds:* 등)는 없다. Resource '*' 에 둔 DB 서비스 동작은 읽기 전용 목록뿐
+def test_template_has_no_wildcard_admin_actions():
+    star_db_actions=set()
+
+    for role, statement in all_statements(load_template()):
+        assert statement["Effect"] == "Allow"
+        for action in as_list(statement["Action"]):
+            assert action != "*" and not action.endswith(":*"), (role, statement.get("Sid"), action)
+        if "*" in as_list(statement.get("Resource", [])):
+            star_db_actions.update(a for a in as_list(statement["Action"]) if a.startswith(DB_SERVICES))
+
+    assert star_db_actions <= DB_STAR_ALLOWED, sorted(star_db_actions - DB_STAR_ALLOWED)
+    assert star_db_actions == DB_STAR_ALLOWED
+
+
+# DB 쓰기 동작은 이름 접두어나 태그 조건으로 좁혀 있다 - 리소스가 '*' 인 쓰기 동작이 없다
+def test_template_db_write_actions_are_narrowed():
+    for role, statement in all_statements(load_template()):
+        actions=[a for a in as_list(statement["Action"]) if a.startswith(DB_SERVICES) and a not in DB_STAR_ALLOWED]
+        if not actions:
+            continue
+        resources=as_list(statement["Resource"])
+        assert "*" not in resources, (statement["Sid"], actions)
+        if statement["Sid"] in ("RdsCreate", "Ec2SecurityGroupCreate", "SecretsCreate"):
+            assert statement["Condition"]["StringEquals"]["aws:RequestTag/managed-by"] == "deploy-wizard"
+        if statement["Sid"] == "Ec2SecurityGroupManage":
+            assert statement["Condition"]["StringEquals"]["aws:ResourceTag/managed-by"] == "deploy-wizard"
+        if actions[0].startswith("rds:"):
+            assert all(":db:dw-db-" in r or ":subgrp:dw-db-sng-" in r or ":snapshot:dw-" in r
+                       or ":pg:default." in r or ":og:default:" in r for r in resources), resources
+        if actions[0].startswith("secretsmanager:"):
+            assert all(r.endswith(SECRET_ARN_TAIL) for r in resources), resources
+
+
+# 실행 역할(ECS 가 컨테이너를 시작할 때 쓰는 역할)은 우리 접두어의 비밀 읽기 하나만 더 갖는다 - 위임 역할에는 다른 곳의 비밀 읽기가 없다
+def test_template_secret_read_scoped_to_deploy_wizard_prefix():
+    template=load_template()
+    execution=template["Resources"]["DeployWizardEcsExecutionRole"]["Properties"]["Policies"]
+    statements=[s for p in execution for s in p["PolicyDocument"]["Statement"]]
+
+    assert len(statements) == 1
+    assert statements[0]["Action"] == "secretsmanager:GetSecretValue"
+    assert statements[0]["Resource"] == "arn:aws:secretsmanager:*:${AWS::AccountId}:secret:deploy-wizard/*"
+
+    # 인프라 역할에는 비밀 권한이 없고, 모든 비밀 동작의 리소스가 우리 접두어다
+    assert "Policies" not in template["Resources"]["DeployWizardEcsInfrastructureRole"]["Properties"]
+    for role, statement in all_statements(template):
+        if any(a.startswith("secretsmanager:") for a in as_list(statement["Action"])):
+            assert as_list(statement["Resource"]) == [f"arn:aws:secretsmanager:*:${{AWS::AccountId}}{SECRET_ARN_TAIL}"], (role, statement["Sid"])
+
+
+# 템플릿과 docs/aws-notes.md 의 IAM 동작 표가 어긋나지 않는다 - 표의 첫 번째 열(우리가 부르는 동작)은 템플릿에 모두 있고, 템플릿의 DB 동작은 표에 적힌 것뿐이다
+def test_template_db_actions_match_aws_notes_table():
+    notes=AWS_NOTES_FILE.read_text(encoding="utf-8")
+    section=notes.split("### 필요한 IAM 동작", 1)[1].split("\n### ", 1)[0]
+    action_re=re.compile(r"`((?:rds|ec2|secretsmanager):[A-Za-z]+)`")
+    rows=[line for line in section.splitlines() if line.startswith("| ") and "`" in line.split("|")[2]]
+    primary={m for line in rows for m in action_re.findall(line.split("|")[2])}
+    documented=set(action_re.findall(section))
+
+    template_actions={a for _, s in all_statements(load_template()) for a in as_list(s["Action"]) if a.startswith(DB_SERVICES)}
+
+    assert primary and primary <= template_actions, sorted(primary - template_actions)
+    assert template_actions <= documented, sorted(template_actions - documented)
