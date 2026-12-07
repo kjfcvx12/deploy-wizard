@@ -13,7 +13,7 @@
 | M4 | 웹 UI와 실시간 진행률 | ✅ 2026-11-15 브라우저로 분석→배포→7단계 진행·로그→완료→[삭제] 확인 (public 레포, 같은 계정) | 브라우저에서 처음부터 끝까지, 목록에 남는다 |
 | M5 | 실패해도 죽지 않는다 | ✅ 완료 (2026-09-22 실제 테스트) | 망가뜨린 레포에서 원인이 한국어로 나온다 |
 | M6 | 사용자의 GitHub·AWS 권한 받기 | 🟨 **같은 계정 기준 실제 검증 완료**(2026-12-06: 위임 역할로 private 레포 빌드·배포·`running` HTTP 200, 템플릿 v5) · **다른(두 번째) AWS 계정은 미검증** | 내 계정이 아닌 곳에, private 레포로 배포 |
-| M7 | RDS 자동 생성 | ⬜ | DB 쓰는 앱이 무설정으로 뜬다 |
+| M7 | RDS 자동 생성 | 🟨 **코드 완료**(2026-12-07, 브랜치 `feat/rds`) · 실제 AWS 일부 확인(R1) · **합격 시험(DB 앱이 `running`·접속 성공)은 아직** | DB 쓰는 앱이 무설정으로 뜬다 |
 | M8 | 프론트+백 동시 배포 | ⬜ (`other_apps` 감지만) | 풀스택 레포가 통째로 뜬다 |
 | M9 | 운영 비서 | 🟨 **실제 AWS 확인**(2026-12-06: 불량 릴리스 감지·설명·앱 안 알림·자동 되돌리기→`resolved`, 응답 없음·프로세스 종료 시험 — `docs/fault-drills.md`) · SMTP·FCM·Expo **미검증** · 앱 화면 없음 | 죽였을 때 알림이 오고 복구된다 |
 | M10 | 학습 모드 | ⬜ | |
@@ -71,6 +71,19 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 
 - **확인한 것**: `pytest` 1503개 통과·2개 건너뜀 (가짜 SMTP·가짜 푸시·가짜 가격 파일, 시계 고정), `npm run test:web` 277개 통과, `npm run build` 성공, 앱 `npx jest` 53개 묶음 1523개 통과 (처음 한 번은 `MainLogout.test.js` 한 개가 CPU 가 바쁠 때 실패했고 그 파일만 다시 돌리면, 전체를 다시 돌려도 통과 - 흔들리는 시험으로 보인다). 모두 가짜 값이다.
 - **하지 않은 것**: 실제 SMTP 발송(소유자가 `.env`에 `MAIL_HOST`·`MAIL_FROM`·`MAIL_USER`·`MAIL_PASSWORD`를 채워야 하고 지금은 비어 있다), 실제 달 경계를 지나는 루프 동작, 실제 기기·실제 화면(웹 브라우저·앱), 실제 기기에서 푸시 알림을 눌러 앱이 열리는 것(앱이 `deploywizard://deploys`를 배포 목록으로 처리하도록 고쳤고 시험은 통과했지만 실기기에서는 확인하지 않았다), 실제 가격 파일로 낸 금액과 AWS 청구서의 비교.
+
+## M7 - RDS 자동 생성 (2026-12-07, 브랜치 `feat/rds`, 아직 `test`에 합치지 않음)
+
+설계 [`superpowers/specs/2026-12-07-rds-design.md`](./superpowers/specs/2026-12-07-rds-design.md), 계획 [`superpowers/plans/2026-12-07-rds.md`](./superpowers/plans/2026-12-07-rds.md). Task 1~12(서명 시험·모델·감지·만들기·멈춤/복원/삭제·`provisioning_db` 단계·API/MCP·비용·템플릿 v6·정리 스크립트·웹·앱)와 AWS 전 보강, Task 0(R1 실제 확인)까지 끝났다. 구조는 [`architecture.md`](./architecture.md)·[`features.md`](./features.md) "databases".
+
+- **확인한 것**: `pytest` 1925 통과·2 건너뜀, `npm run test:web` 300 통과, `npm run build` 성공, 앱 `npx jest` 1640/1641(`MainLogout.test.js` 한 개가 전체 실행에서만 흔들리고 따로 돌리면 통과). 실제 AWS(R1, 개발 계정 `db.t4g.micro`): 작업 보안그룹을 읽어 DB 보안그룹이 허용하게 하는 방식(`read_service_sg`)이 된다, 스냅샷·삭제·같은 식별자로 복원(엔드포인트 호스트 동일, 보안그룹 id는 새로 생김), 최종 스냅샷이 태그를 물려받음, 태그 API 다섯 필터. 시간과 숫자는 [`aws-notes.md`](./aws-notes.md) "M7에서 확인할 것".
+- **완료 기준 "DB 쓰는 앱이 무설정으로 뜬다": 아직 충족하지 못했다.** 실제 DB 앱을 배포해 `running`·페이지에 DB 내용이 보이는 것을 한 번도 확인하지 않았다. R1에서 `primaryContainer.secrets`의 `valueFrom`(`<arn>:url::`) 형식은 API가 받았지만 작업이 시작하지 못했다 - 개발 실행 역할에 비밀 읽기 권한이 없어서(`GetSecretValue` AccessDenied).
+- **남은 것 (Task 13 2단계, 소유자 필요)**:
+  1. `python scripts/setup_roles.py` - 개발 실행 역할이 `deploy-wizard/*` 비밀을 읽게 한다. 이것이 먼저다.
+  2. 시험용 DB 앱 private GitHub 레포(생성은 소유자 승인 받음, 만든 뒤 지울지는 다시 묻기) 배포 → `running`·DB 내용 페이지 → [멈춤] → [다시 켜기](복원 시간 기록, 이전 멈춤 스냅샷 정리 확인) → 삭제 정책 3종 각각(`drop`은 마지막) → `session_end.py`·`cleanup.py`가 남은 것 없음을 보이는지.
+  3. 아직 확인 안 된 것: 비밀 JSON 키 `valueFrom`이 작업 시작에서 읽히는지(위 1번 뒤), 위임 역할(템플릿 v6)로 `DeleteDBInstance`의 `aws:ResourceTag` 조건이 통하는지, 새 계정 첫 RDS의 서비스 연결 역할 문장, 비밀 KMS, `custom_sg`(시험 안 함). 웹·앱 화면의 실제 브라우저·기기 확인.
+- **소유자가 할 것 (템플릿 v6)**: 연결된 계정마다 [스택 업데이트] → `python scripts/publish_template.py --yes` → `.env`의 `AWS_TEMPLATE_URL` 확인. 안 한 계정은 DB 없는 배포는 그대로 되고 DB가 필요하면 "권한 업데이트 필요"가 나온다. 그 전에 위 3번의 위임 역할 확인을 하는 편이 좋다.
+- 자동 조치가 하나 늘었다: 다시 켜기 성공·`running` 뒤 우리 이전 멈춤 스냅샷 정리 (`CLAUDE.md` 하드 룰 3 (c), 소유자 2026-12-07).
 
 ## 다음에 할 일
 

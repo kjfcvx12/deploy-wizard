@@ -8,6 +8,7 @@
 | `repos` | 주소 검증, 클론, `ls-remote`, 언어 판별(규칙), LLM에 보낼 요약, 제외 필터 | scheme · services | M3 |
 | `dockerfiles` | 템플릿, LLM 빈칸 채우기, 규칙 대체, 실험 경로, 자가수정, 캐시 | scheme · services · templates | M3 M5 |
 | `builds` | `docker build`, ECR 리포지토리·로그인·푸시 | services | M2 |
+| `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (코드 완료, 실제 합격 시험 남음) |
 | `express` | Express Mode 생성·갱신·조회·대기·삭제, 태그로 리소스 찾기 | scheme · services | M1 |
 | `explains` | 한국어 에러 해설 (규칙 → LLM) | scheme · services · ui | M5 |
 | `envvars` | 소스에서 환경변수 이름 찾기(스캐너), 종류 분류(규칙 → AI 선택), 값 입력·건너뛰기, 컨테이너에 넣을 값, 실행 중 에러에서 이름 찾기 | models · scheme · crud · scan · services · router · ui | 백엔드 + 화면 (실제 AWS 검증 전) |
@@ -27,7 +28,7 @@
 [deploys/router] → [deploys/services] → [deploys/pipeline]
                                               │
         ┌──────────────┬──────────────┬───────┴──────┬──────────────┐
-     [repos]     [dockerfiles]     [builds]      [express]      [explains]
+     [repos]     [dockerfiles]     [builds]      [express]      [explains]  [databases]
    클론·판별      생성·자가수정    빌드·푸시     배포·대기       실패 해설
                       │
                    [repos]  (레포 요약을 받는다)
@@ -90,6 +91,14 @@
 - **화면 (계획 B)**: `ui/api.js` · `ui/constants.js`(수준·확신도·필요한 것 라벨, 모르는 키는 원문 그대로) · `ui/AdvicePanel.jsx`(보여 주기만 하는 패널). 새 배포 폼(`deploys/ui/DeployForm.jsx`)이 [분석] -> 패널 -> [이 레포로 배포]의 두 단계를 조립한다 - `advice`가 `deploys`를 알지 않도록 배포 생성은 폼이 한다. 비용 영역은 `features/pricing/ui/CostPanel.jsx`가 그린다 (아래 `pricing` 화면). 예전의 "최소·최대" 비용 줄은 없어졌다. 수준을 고르는 UI는 `size_tier` 백엔드(D10)가 생길 때까지 미룬다. 자세한 모양은 [`ui-spec.md`](./ui-spec.md) "분석 결과 패널".
 - **화면 (`pricing/ui/`, 비용 확인 웹)**: `api.js`(`/api/pricing/*` 호출) · `constants.js`(만들어지는 리소스 문구, 요금 안내, 디바운스 300ms, 증설 기본값) · `costLogic.js`(순수 로직: 표시 형식, 입력 검증, 요청 본문, 추정 응답 -> 표시 글자, `estimateFromCost`, 남은 시간) · `latest.js`(요청 번호 가드) · `rejectText.js`(서버 거절 문구 한국어 보정) · `CostPanel.jsx`(표시). `advice/ui/AdvicePanel.jsx`가 `CostPanel`을 그리고, `deploys/ui/DeployForm.jsx`가 고른 옵션을 `deployApi.create`로 넘기며, `DeployDetailPage.jsx`·`DeploySettingsPage.jsx`가 `costLogic`을 가져다 쓴다 (화면 코드는 `pricing/ui`의 파일을 직접 가져온다 - "services 로만" 규칙은 파이썬 쪽 이야기다). 가격 숫자는 JS 에 적지 않는다. 모양은 [`ui-spec.md`](./ui-spec.md) "배포 전 비용 영역".
 
+### databases (M7, 코드 완료 - 실제 AWS 일부만 확인, 합격 시험 남음)
+- **어디에 무엇이**: 감지·이름 규칙·만들기·대기·복원·삭제·정리 전부 `features/databases/services.py`(상태 기계 포함: `detected→creating→available→snapshotting→snapshotted→restoring→available`, `deleting→deleted`, `failed`). `models.py`는 `deploy_databases` 표, `scheme.py`는 공개 `Database_Read`(비밀 ARN·SG id 없음)와 내부 `Database_Record`, `crud.py`는 flush 만. 라우터는 없다 - 선택·삭제 정책 엔드포인트는 `deploys/router.py`([`api-spec.md`](./api-spec.md) "DB(RDS)").
+- **파이프라인**: 분석이 `DATABASE_URL` 꼴을 찾으면 규칙으로 PostgreSQL 여부를 판단하고(LLM 없음), 사용자가 [DB 만들기]/[취소]를 고를 때까지 `needs_input`으로 멈춘다(`deploys.db_mode`). `pushing` 뒤 `provisioning_db` 단계가 만들거나(복원) 기다리고, 서비스 생성 때 `environment`+`secrets`(`valueFrom`)·`networkConfiguration` 값을 넘긴다. 서비스가 만들어진 뒤 작업 보안그룹을 읽어 DB 보안그룹이 그 그룹만 허용하게 한다(`DB_NETWORK_STRATEGY='read_service_sg'`, 2026-12-07 실제 확인).
+- **훅**: [멈춤]=서비스 삭제 뒤 스냅샷→DB 삭제, [다시 켜기]=`provisioning_db` 복원(보안그룹이 새로 생기므로 `allow_from` 다시) 뒤 `running`이면 이전 멈춤 스냅샷 정리(하드 룰 3 (c)), [삭제]=`snapshot`(기본, 비밀 남김)·`keep`·`drop`(스냅샷·비밀 지움, 한 번 더 확인), `session_end.py`=멈춤과 같은 길(비밀·스냅샷은 남김), `cleanup.py`=태그 자원을 순서대로 지움.
+- **`deploys.live_snapshot`**: 재배포 중 DB 질문을 [취소]하면 이미 떠 있는 서비스를 `running`으로 되돌려야 해서, 재배포 시작 때 서비스의 실제 값(이미지·커밋·포트·헬스)을 JSON으로 저장해 둔다. 되돌릴 값이 믿을 수 없으면 `failed`(`error_step=deploying`)로 둔다.
+- **의존**: `databases -> shared/*`만. `deploys`(파이프라인·서비스·라우터)·`advice`·`incidents/recovery`(재시작·되돌리기 때도 같은 DB 값을 넣는다)가 services 로만 부른다. 자세한 방향은 [`architecture.md`](./architecture.md) "의존 방향".
+- 비밀번호는 로그·DB·LLM·응답 어디에도 평문으로 없다(`mask_text`, 하드 룰 6). 위임 역할 권한은 템플릿 v6.
+
 ### accounts (M6, 진행 중)
 - **AWS 연결 완료**: `POST /aws`로 `external_id` 발급 → 사용자가 스택을 만든다 - 서버에 `AWS_TEMPLATE_URL`(`scripts/publish_template.py` 가 S3 에 올린 템플릿 주소)이 있으면 응답의 `quick_create_url`(퀵 생성 링크)로 열어 IAM 승인만 체크하고 계정 번호 12자리를 `POST /aws/{a_id}/connect` 로 보내면 서버가 역할 ARN 을 만들어 같은 검증을 한다(스택이 아직 없으면 200 pending 으로 계속 확인). 번호를 입력하면 화면이 `POST /aws/lookup` 으로 내 기존 연결을 찾아 "새로 만들면 기존 연결이 끊어진다"고 먼저 알린다(막지 않음). `connect` 는 사용자마다 서로 다른 번호 10개/시간으로 제한한다(`features/accounts/limiter.py`, 프로세스 메모리). 주소가 없으면 `cloudformation/deploy_wizard_role.yaml`을 직접 다운로드해 콘솔에서 스택 생성(수동 업로드) → 역할 ARN을 `PATCH /aws/{a_id}/role-arn`에 붙여넣으면 `sts:AssumeRole`로 검증(`verified`/`invalid`).
 - `Aws_Account_Service.services_aws_account_build_session(db, aws_account_id)`가 파이프라인이 쓸 세션을 만든다. `aws_account_id`가 없으면(연결 안 함) 지금까지처럼 개발 세션 — M1~M5 동작 그대로 유지된다. `deploys/pipeline.py`·`services_deploy_delete`에 이미 배선됨.
@@ -128,7 +137,6 @@
 
 | 기능 | 내용 | 마일스톤 |
 |------|------|----------|
-| `databases` | RDS 생성, 서브넷 그룹, 보안그룹 인바운드, 접속정보 주입 | M7 |
 | `stacks` | 백엔드 → 주소 → 프론트 빌드 순서 배포 | M8 |
 | `monitors` | 로그 감시(규칙) → 이상 감지 → 해설 → 조치안 | M9 |
 | `lessons` | 학습 모드 — 미리 써 둔 고정 설명 텍스트 | M10 |
