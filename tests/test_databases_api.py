@@ -1,3 +1,4 @@
+import asyncio
 import json
 import pytest
 import pytest_asyncio
@@ -62,6 +63,15 @@ async def client(monkeypatch):
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         c.started=started
         yield c
+        # 시험이 기다리지 않은 백그라운드 DB 작업이 다음 시험으로 새지 않게 끝낸다
+        await drain()
+
+
+# 백그라운드 DB 작업(멈춤·삭제)이 모두 끝날 때까지 기다린다 - 작업이 목록에서 빠지는 콜백까지
+async def drain():
+    while deploys_module.DB_JOBS:
+        await asyncio.gather(*list(deploys_module.DB_JOBS.values()), return_exceptions=True)
+        await asyncio.sleep(0)
 
 
 # 배포 하나를 만들고(파이프라인은 가짜) 열을 채운다
@@ -342,10 +352,12 @@ async def test_delete_passes_db_policy_and_returns_database(client, monkeypatch,
 
     response=await client.delete(f"/api/deploys/{d_id}?db_policy={policy}")
 
+    # DB 처리는 백그라운드 - 응답은 deleting, 끝나면 deleted
     assert response.status_code == 200, response.text
-    assert seen == [policy]
     body=response.json()
-    assert body["database"]["policy"] == policy and body["message"]
+    assert body["database"] == {"state": "deleting", "policy": policy} and body["status"] == "deleting" and body["message"]
+    await drain()
+    assert seen == [policy]
     assert (await get_deploy(d_id)).status == "deleted"
 
 
@@ -355,7 +367,9 @@ async def test_delete_without_policy_uses_recorded_policy(client, monkeypatch):
     d_id=await make(client, status="stopped")
     await make_row(d_id, state="snapshotted", delete_policy="keep")
 
-    assert (await client.delete(f"/api/deploys/{d_id}")).status_code == 200
+    response=await client.delete(f"/api/deploys/{d_id}")
+    assert response.status_code == 200 and response.json()["database"]["policy"] == "keep"
+    await drain()
     assert seen == [None]
 
 
@@ -392,7 +406,9 @@ async def test_delete_requires_second_confirm_for_drop(client, monkeypatch):
 
     response=await client.delete(f"/api/deploys/{d_id}?db_policy=drop&confirm_drop=true")
     assert response.status_code == 200, response.text
-    assert seen == ["drop"] and response.json()["database"]["snapshot_id"] is None
+    assert response.json()["database"] == {"state": "deleting", "policy": "drop"}
+    await drain()
+    assert seen == ["drop"]
     assert (await get_deploy(d_id)).status == "deleted"
 
 
@@ -410,7 +426,9 @@ async def test_delete_service_confirm_drop_defaults_closed(client, monkeypatch):
             await Deploy_Service.services_deploy_delete(db, d_id)
         assert exc_info.value.status_code == 400
         result=await Deploy_Service.services_deploy_delete(db, d_id, confirm_drop=True)
-    assert seen == [None] and result["database"]["policy"] == "snapshot"
+    await drain()
+    # 정책을 안 줬으니 기록된 값(drop)이 쓰인다 - 서비스는 정책을 따로 넘기지 않는다(None)
+    assert seen == [None] and result["database"]["policy"] == "drop"
 
 
 # 지울 DB 가 없으면 drop 이어도 확인이 필요 없다
@@ -451,8 +469,11 @@ async def test_database_stop_retry_endpoint(client, monkeypatch):
 
     response=await client.post(f"/api/deploys/{d_id}/database/stop")
 
+    # 스냅샷·삭제는 백그라운드 - 응답은 바로 오고, 작업이 끝나면 멈춤 함수가 불렸다
     assert response.status_code == 200, response.text
-    assert response.json()["snapshot_id"] == "dw-stop-1-snap" and seen == [d_id]
+    assert response.json()["snapshot_id"] is None and "시작했어요" in response.json()["message"]
+    await drain()
+    assert seen == [d_id]
 
 
 @pytest.mark.asyncio
@@ -526,7 +547,7 @@ async def test_deploy_list_reads_databases_with_one_query(client):
     assert len(statements) == 1, statements
 
 
-# 멈춘 응답은 방금 바뀐 DB 상태를 보인다 (낡은 available 이 아니다)
+# 멈춘 응답은 방금 바뀐 DB 상태를 보인다 (낡은 available 이 아니라 멈추는 중)
 @pytest.mark.asyncio
 async def test_stop_response_shows_fresh_database_state(client, monkeypatch):
     async def fake_session(db, deploy, cleanup=False):
@@ -548,7 +569,11 @@ async def test_stop_response_shows_fresh_database_state(client, monkeypatch):
 
     body=(await client.post(f"/api/deploys/{d_id}/stop")).json()
 
-    assert body["status"] == "stopped" and body["database"]["state"] == "snapshotted"
+    # 응답은 DB 를 기다리지 않는다 - 멈추는 중(snapshotting)으로 보이고, 끝나면 snapshotted
+    assert body["status"] == "stopped" and body["database"]["state"] == "snapshotting"
+    await drain()
+    assert (await get_row(d_id)).state == "snapshotted"
+    assert (await client.get(f"/api/deploys/{d_id}")).json()["database"]["state"] == "snapshotted"
 
 
 # ---------- 분석 결과의 database 줄 ----------

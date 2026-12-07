@@ -1,9 +1,12 @@
+import asyncio
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from mcp import Client
 from mcp_types import ElicitResult
 
+from features.deploys import services as deploys_services
 from features.deploys.crud import Deploy_Crud
 from features.deploys.pipeline import Deploy_Pipeline
 from features.mcp.client import Wizard_Client
@@ -58,7 +61,15 @@ async def env(monkeypatch):
         api.transport=transport
         api.started=started
         yield api
+        await drain()
     await wizard.aclose()
+
+
+# 백그라운드 DB 작업(멈춤·삭제)이 모두 끝날 때까지 기다린다 - 작업이 목록에서 빠지는 콜백까지
+async def drain():
+    while deploys_services.DB_JOBS:
+        await asyncio.gather(*list(deploys_services.DB_JOBS.values()), return_exceptions=True)
+        await asyncio.sleep(0)
 
 
 # 사용자가 항상 승인하는 elicitation 콜백
@@ -506,6 +517,9 @@ async def test_server_delete_drop_asks_twice_then_deletes(env, monkeypatch):
 
     assert done.is_error is False and done.structured_content["status"] == "done"
     assert len(messages) == 2 and "영구 삭제" in messages[0] and "스냅샷도 남지 않아요" in messages[1]
+    # 서버는 DB 처리를 백그라운드로 시작만 한다 - 끝나길 기다린 뒤 확인
+    assert done.structured_content["database"]["state"] == "deleting"
+    await drain()
     assert seen == ["drop"]
     assert (await env.get(f"/api/deploys/{d_id}")).status_code == 404
 
@@ -535,7 +549,9 @@ async def test_server_delete_drop_token_path_needs_two_tokens(env, monkeypatch):
         assert first["confirm_step"] == "1/2" and second["confirm_step"] == "2/2" and seen == []
         done=(await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop", "confirm_token": second["confirm_token"]})).structured_content
 
-    assert done["status"] == "done" and seen == ["drop"]
+    assert done["status"] == "done"
+    await drain()
+    assert seen == ["drop"]
 
 
 @pytest.mark.asyncio

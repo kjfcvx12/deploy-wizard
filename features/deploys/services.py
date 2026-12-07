@@ -10,11 +10,12 @@ from fastapi import HTTPException, status
 
 from shared.masking import mask_text
 from shared.settings import settings
+from shared.database import AsyncSessionLocal
 
 from features.deploys.crud import Deploy_Crud
 from features.deploys.models import Deploy
 from features.deploys.scheme import Deploy_Create, Deploy_Health, Deploy_Settings_Update, Deploy_Run_Usage, Deploy_Database_Answer
-from features.deploys.pipeline import Deploy_Pipeline, PROGRESS_STATUSES, LIVE_SNAPSHOT_FIELDS
+from features.deploys.pipeline import Deploy_Pipeline, Deploy_Log_Buffer, PROGRESS_STATUSES, LIVE_SNAPSHOT_FIELDS
 
 from features.repos.services import Repo_Service
 from features.repos.scheme import Repo_Remote
@@ -35,6 +36,12 @@ DEPLOY_CHANGED_DETAIL="복구 중에 배포가 변경되어 기록을 반영하�
 # 요금이 나가거나 곧 나갈 수 있는 상태 - 파이프라인 진행 상태(deleting 포함) + running + needs_input. features/mcp/services.py 의 LIVE_STATUSES 와 같아야 한다 (tests/test_auth_delete.py 가 지킨다)
 # 여기에 서비스(service_arn)가 남은 failed 가 더해진다 (멈춤은 ARN 을 지우고 생성 전 실패는 ARN 이 없다)
 LIVE_STATUSES=frozenset(PROGRESS_STATUSES) | {'running', 'needs_input'}
+
+
+# 백그라운드로 도는 DB 작업(멈춤·삭제) - 배포 번호 -> 작업. 참조를 잡고 있어야 중간에 사라지지 않고, 같은 배포의 작업이 겹치지 않는다 (작업이 끝나면 스스로 빠진다)
+# DB 스냅샷·삭제·복원은 몇 분~몇십 분 걸려 요청 하나 안에서 기다릴 수 없다 (앱 15초·MCP 30초·ALB 60초)
+DB_JOBS:dict[int, asyncio.Task]={}
+DB_JOB_KINDS:dict[int, str]={}
 
 
 # AWS 연결·서버 계정 허락 때문에 막힌 409 - 진행 중이라 막힌 같은 409 와 구분하려고 따로 둔다 (HTTPException 이라 라우터 동작은 그대로)
@@ -337,6 +344,15 @@ class Deploy_Service:
                                 detail=f"배포 등록 실패 :{e}")
 
 
+    # DB 를 멈추거나 지우는 중이거나 지우다 끊긴 배포는 서비스를 다시 띄울 수 없다 - 곧 사라질 DB 에 붙지 않게 409
+    @staticmethod
+    async def services_deploy_db_unsettled_check(db:AsyncSession, d_id:int) -> None:
+        Deploy_Service.services_deploy_db_job_check(d_id)
+        if await Database_Service.services_database_state(db, d_id) == 'deleting':
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail='DB 삭제가 끝나지 않았어요. [삭제]를 다시 눌러 마저 지운 뒤에 쓰세요')
+
+
     # 다시 배포 - 사용자가 버튼을 눌렀을 때만
     @staticmethod
     async def services_deploy_redeploy(db:AsyncSession, d_id:int, u_id:int|None=None):
@@ -346,6 +362,8 @@ class Deploy_Service:
             if deploy.status in PROGRESS_STATUSES:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='이미 진행 중인 배포입니다')
+
+            await Deploy_Service.services_deploy_db_unsettled_check(db, d_id)
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
@@ -415,11 +433,129 @@ class Deploy_Service:
                                 detail=f"이어서 배포 실패 :{mask_text(str(e))}")
 
 
+    # 이 배포의 DB 작업(멈춤·삭제)이 지금 돌고 있나
+    @staticmethod
+    def services_deploy_db_job_busy(d_id:int) -> bool:
+        running=DB_JOBS.get(d_id)
+        return bool(running) and not running.done()
+
+
+    # DB 작업이 돌고 있으면 409 - 같은 DB 를 두 번 멈추거나, 멈추는 DB 에 서비스를 붙이지 않게 한다
+    @staticmethod
+    def services_deploy_db_job_check(d_id:int) -> None:
+        if Deploy_Service.services_deploy_db_job_busy(d_id):
+            what="삭제" if DB_JOB_KINDS.get(d_id) == 'delete' else "멈춤"
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail=f"DB {what}이 진행 중이에요. 몇 분 걸리며 진행 상황은 배포 로그에서 볼 수 있어요. 끝난 뒤 다시 눌러 주세요")
+
+
+    # DB 작업 하나를 백그라운드로 띄운다 - 같은 배포의 작업이 이미 돌면 False (만들지 않는다). 작업은 끝나면 스스로 목록에서 빠지고, 실패는 작업 안에서 로그로 남긴다
+    @staticmethod
+    def services_deploy_db_job_start(d_id:int, kind:str, make_job) -> bool:
+        if Deploy_Service.services_deploy_db_job_busy(d_id):
+            return False
+
+        task=asyncio.create_task(make_job())
+        DB_JOBS[d_id]=task
+        DB_JOB_KINDS[d_id]=kind
+
+        def forget(done_task) -> None:
+            if DB_JOBS.get(d_id) is done_task:
+                DB_JOBS.pop(d_id, None)
+                DB_JOB_KINDS.pop(d_id, None)
+
+        task.add_done_callback(forget)
+        return True
+
+
+    # 작업이 모아 둔 로그를 1초마다(끝나면 곧바로) 배포 로그에 쓴다 - 화면이 진행 상황을 읽는다
+    @staticmethod
+    async def services_deploy_db_job_flush(buffer:Deploy_Log_Buffer, finished:asyncio.Event) -> None:
+        while not finished.is_set():
+            await buffer.buffer_flush()
+            try:
+                await asyncio.wait_for(finished.wait(), timeout=1)
+            except asyncio.TimeoutError:
+                pass
+        await buffer.buffer_flush()
+
+
+    # DB 멈춤 작업 - 자기 DB 세션·자기 AWS 세션으로 스냅샷 -> DB 삭제를 한다. 실패해도 올리지 않고 배포 로그에 warn 으로 남긴다 (기록은 이어서 멈출 수 있는 상태로 남는다)
+    @staticmethod
+    async def services_deploy_db_stop_job(d_id:int, allow_failed:bool=False) -> None:
+        buffer=Deploy_Log_Buffer(d_id)
+        buffer.step='stopped'
+        finished=asyncio.Event()
+        flusher=asyncio.create_task(Deploy_Service.services_deploy_db_job_flush(buffer, finished))
+
+        try:
+            async with AsyncSessionLocal() as db:
+                try:
+                    deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+                    if deploy is None:
+                        return
+                    session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                    # 만들다 실패한 기록은 허락했을 때만 (그때만 인자를 더한다)
+                    snapshot_id=await Database_Service.services_database_stop_for_deploy(db, session, deploy, buffer.buffer_add, **({"allow_failed": True} if allow_failed else {}))
+                    if snapshot_id:
+                        buffer.buffer_add(f"DB를 멈췄어요 (스냅샷 {snapshot_id})")
+                except Exception as e:
+                    await db.rollback()
+                    if getattr(e, "delete_requested", False):
+                        # 스냅샷은 만들었고 DB 삭제도 요청했지만 사라지는 것을 끝까지 확인하지 못했다
+                        buffer.buffer_add("DB 삭제를 요청했지만 사라진 것을 확인하지 못했어요 - 스냅샷은 안전해요. RDS 콘솔에서 DB가 사라졌는지 확인하세요 "
+                                          f":{mask_text(str(e))[:300]}", 'warn')
+                    else:
+                        buffer.buffer_add("DB를 멈추지 못했어요 - DB는 그대로 켜져 있어 요금이 계속 나옵니다. "
+                                          f"잠시 뒤 [DB 멈춤 다시 시도]를 누르거나 작업 종료를 실행하세요 :{mask_text(str(e))[:300]}", 'warn')
+        except Exception as e:
+            logger.warning("DB 멈춤 작업 오류 d_id=%s: %s", d_id, mask_text(str(e)))
+        finally:
+            finished.set()
+            await flusher
+
+
+    # DB 삭제 작업 - 서비스·이미지는 이미 지웠고 배포는 deleting. DB 를 처리한 뒤 deleted 로 끝낸다. 실패하면 배포를 원래 상태(restore_status)로 돌려 같은 [삭제]를 다시 누르게 한다
+    @staticmethod
+    async def services_deploy_db_delete_job(d_id:int, policy:str|None, restore_status:str) -> None:
+        buffer=Deploy_Log_Buffer(d_id)
+        buffer.step='deleting'
+        finished=asyncio.Event()
+        flusher=asyncio.create_task(Deploy_Service.services_deploy_db_job_flush(buffer, finished))
+
+        try:
+            async with AsyncSessionLocal() as db:
+                try:
+                    deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
+                    if deploy is None:
+                        return
+                    session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                    result=await Database_Service.services_database_delete_for_deploy(db, session, deploy, policy, buffer.buffer_add)
+                    await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "deleted", "endpoint": None, "running_since": None})
+                    await db.commit()
+                    snapshot_id=(result or {}).get("snapshot_id")
+                    buffer.buffer_add("DB 삭제를 마쳤어요" + (f" (스냅샷 {snapshot_id})" if snapshot_id else "") + ". 배포 삭제가 끝났어요")
+                except Exception as e:
+                    await db.rollback()
+                    # 서비스·이미지는 이미 지웠다 - 배포는 삭제로 표시하지 않고 원래 상태로 두어 같은 요청을 다시 하면 이어서 지운다
+                    await Deploy_Crud.crud_deploy_update(db, d_id, {"status": restore_status})
+                    await db.commit()
+                    buffer.buffer_add("DB를 지우지 못했어요 - 서비스·이미지는 이미 지웠어요. 삭제를 다시 누르면 이어서 지워요. DB가 남아 있으면 요금이 나갈 수 있어요 "
+                                      f":{mask_text(str(e))[:300]}", 'warn')
+        except Exception as e:
+            logger.warning("DB 삭제 작업 오류 d_id=%s: %s", d_id, mask_text(str(e)))
+        finally:
+            finished.set()
+            await flusher
+
+
     # 멈춤 - 요금이 나가는 ECS 서비스만 내린다. 이미지와 기록은 남겨 [다시 켜기]가 빌드 없이 끝나게 한다. 사용자가 확인한 뒤에만 부른다
+    # 서비스를 내리면 곧바로 stopped 로 기록하고 응답한다. DB 가 있으면 스냅샷 -> DB 삭제는 백그라운드로 이어 한다 (몇 분 걸린다) - 진행·실패는 배포 로그, DB 상태는 응답의 database
     @staticmethod
     async def services_deploy_stop(db:AsyncSession, d_id:int, u_id:int|None=None):
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
+            Deploy_Service.services_deploy_db_job_check(d_id)
 
             if deploy.status != 'running' or not deploy.service_arn:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -428,30 +564,25 @@ class Deploy_Service:
             session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
             await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
 
-            # 서비스는 이미 내렸다 - DB 를 못 멈춰도 멈춤은 끝내고, DB 가 켜져 있다는 경고만 남긴다 (DB 요금은 [멈춤]을 다시 누르거나 작업 종료로 멈춘다)
-            log_rows=[]
-            try:
-                await Database_Service.services_database_stop_for_deploy(
-                    db, session, deploy, lambda message, level='info': log_rows.append((level, message)))
-            except Exception as e:
-                await db.rollback()
-                if getattr(e, "delete_requested", False):
-                    # 스냅샷은 만들었고 DB 삭제도 요청했지만 사라지는 것을 끝까지 확인하지 못했다
-                    log_rows.append(('warn', "DB 삭제를 요청했지만 사라진 것을 확인하지 못했어요 - 스냅샷은 안전해요. RDS 콘솔에서 DB가 사라졌는지 확인하세요 "
-                                             f":{mask_text(str(e))[:300]}"))
-                else:
-                    log_rows.append(('warn', "DB를 멈추지 못했어요 - DB는 그대로 켜져 있어 요금이 계속 나옵니다. "
-                                             f"잠시 뒤 [멈춤]을 다시 누르거나 작업 종료를 실행하세요 :{mask_text(str(e))[:300]}"))
-            if log_rows:
-                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
-                                                                   for level, message in log_rows])
-
+            # 서비스는 이미 내렸다 - 바로 stopped 로 기록한다 (서비스 없는 배포가 running 으로 남아 헬스체크·자동 복구가 도는 것을 막는다)
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None, "live_snapshot": None})
+
+            # DB 가 켜져 있으면 백그라운드로 멈춘다 - 못 멈춰도 멈춤은 끝난 것이고, DB 가 켜져 있다는 경고는 작업이 배포 로그에 남긴다 (DB 요금은 [DB 멈춤 다시 시도]나 작업 종료로 멈춘다)
+            db_state=await Database_Service.services_database_state(db, d_id)
+            stop_db=db_state in DB_STOPPABLE_STATES
+            if stop_db:
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": "info",
+                                                                   "message": "서비스를 내렸어요. DB는 스냅샷을 남기고 내리는 중이에요 (몇 분 걸려요)"}])
 
             await db.commit()
             await db.refresh(update_deploy)
-            # 방금 멈춘 DB 의 상태를 응답에 싣는다 (조회 때 읽어 둔 값은 낡았다)
-            update_deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
+            if stop_db:
+                Deploy_Service.services_deploy_db_job_start(d_id, 'stop', lambda: Deploy_Service.services_deploy_db_stop_job(d_id))
+            # DB 의 상태를 응답에 싣는다 (조회 때 읽어 둔 값은 낡았다). 멈추기 시작한 DB 는 곧 snapshotting 이 된다
+            database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
+            if database is not None and stop_db and database.state == 'available':
+                database=database.model_copy(update={"state": 'snapshotting'})
+            update_deploy.database=database
             return update_deploy
 
         except HTTPException:
@@ -572,38 +703,32 @@ class Deploy_Service:
 
 
     # DB 만 멈추기 - 멈춤 때 DB 를 못 멈췄거나 멈추다 끊긴 배포(서비스는 stopped, DB 는 available·snapshotting)를 이어서 멈춘다. 멈춘 배포이고 DB 가 그 상태일 때만 (아니면 409)
-    # 결과는 배포 로그에 한 줄(성공 info·실패 warn) 남긴다
+    # 만들다 실패한 기록(failed)도 인스턴스가 살아 있고 available 이면 멈춘다. 스냅샷 -> DB 삭제는 백그라운드로 하고 바로 응답한다 - 진행·결과(성공 info·실패 warn)는 배포 로그에 남는다
     @staticmethod
     async def services_deploy_stop_database(db:AsyncSession, d_id:int, u_id:int|None=None) -> dict:
         try:
             deploy=await Deploy_Service.services_deploy_get_d_id(db, d_id, u_id)
+            Deploy_Service.services_deploy_db_job_check(d_id)
 
             if deploy.status != 'stopped':
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈춘 배포의 DB만 따로 멈출 수 있습니다')
 
-            if await Database_Service.services_database_state(db, d_id) not in DB_STOPPABLE_STATES:
+            db_state=await Database_Service.services_database_state(db, d_id)
+            allow_failed=db_state == 'failed'
+            if db_state not in DB_STOPPABLE_STATES and not allow_failed:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈출 DB가 없습니다 (이미 멈췄거나 DB가 없는 배포입니다)')
 
-            session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
-            log_rows=[]
-            try:
-                snapshot_id=await Database_Service.services_database_stop_for_deploy(
-                    db, session, deploy, lambda message, level='info': log_rows.append((level, message)))
-            except Exception as e:
-                await db.rollback()
-                log_rows.append(('warn', f"DB를 멈추지 못했어요 :{mask_text(str(e))[:300]}"))
-                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
-                                                                   for level, message in log_rows])
-                await db.commit()
-                raise
+            # 실패한 기록은 AWS 에 인스턴스가 살아 있고 쓸 수 있을 때만 멈춘다
+            if allow_failed:
+                session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                if await Database_Service.services_database_live_instance(session, deploy) != 'available':
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                        detail='멈출 DB가 없습니다 (이미 멈췄거나 DB가 없는 배포입니다)')
 
-            log_rows.append(('info', f"DB를 멈췄어요 (스냅샷 {snapshot_id})"))
-            await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "stopped", "level": level, "message": mask_text(message)[:2000]}
-                                                               for level, message in log_rows])
-            await db.commit()
-            return {'message': 'DB 멈춤', 'snapshot_id': snapshot_id}
+            Deploy_Service.services_deploy_db_job_start(d_id, 'stop', lambda: Deploy_Service.services_deploy_db_stop_job(d_id, allow_failed))
+            return {'message': 'DB 멈춤을 시작했어요. 스냅샷을 남기고 DB를 내리는 데 몇 분 걸려요 - 진행 상황은 배포 로그에서 볼 수 있어요', 'snapshot_id': None}
 
         except HTTPException:
             raise
@@ -627,6 +752,8 @@ class Deploy_Service:
             if deploy.status != 'stopped':
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='멈춘 배포만 다시 켤 수 있습니다')
+
+            await Deploy_Service.services_deploy_db_unsettled_check(db, d_id)
 
             await Deploy_Service.services_deploy_check_aws_ready(db, deploy)
 
@@ -687,11 +814,18 @@ class Deploy_Service:
             purge=bool(deploy.repository_name) and not keep_images
             # 떠 있는 DB(또는 멈추다 끊긴 DB)가 있으면 서비스·이미지가 없어도 건너뛰지 않는다 - DB 요금이 계속 난다
             # 만들거나 복원하다 끊긴 DB(creating·restoring)는 자동으로 지우지 않고, 인스턴스가 살아 있는지만 읽어 알린다
+            # 만들다 실패한(failed) 기록도 인스턴스가 살아 있을 수 있다 (create_db_instance 가 받아들여진 뒤 기다리다 끊긴 경우) - 확인해서 쓸 수 있으면 멈추고, 아니면 알린다
             db_state=await Database_Service.services_database_state(db, d_id)
             db_live=db_state in DB_STOPPABLE_STATES
             db_orphan=db_state in ('creating', 'restoring')
+            db_failed=db_state == 'failed'
 
-            if not deploy.service_arn and not purge and not db_live and not db_orphan:
+            # 서버가 이 배포의 DB 를 이미 멈추고 있으면 겹쳐 멈추지 않는다 (같은 스냅샷에 두 번 손대지 않게)
+            if Deploy_Service.services_deploy_db_job_busy(d_id) and (db_live or db_orphan or db_failed):
+                report["in_progress"].append(f"{name} (DB가 이미 멈추는 중이에요)")
+                db_live=db_orphan=db_failed=False
+
+            if not deploy.service_arn and not purge and not db_live and not db_orphan and not db_failed:
                 continue
 
             session=None
@@ -766,6 +900,21 @@ class Deploy_Service:
                 except Exception as e:
                     await db.rollback()
                     report["failed"].append(f"{name} DB 확인 못 함 :{mask_text(str(e))}")
+            elif db_failed:
+                try:
+                    if session is None:
+                        session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
+                    live=await Database_Service.services_database_live_instance(session, deploy)
+                    if live == 'available':
+                        # 쓸 수 있는 상태면 스냅샷을 남기고 지운다 (작업 종료의 DB 멈춤과 같다). 스냅샷 없이 지우지 않는다
+                        if not dry_run:
+                            await Database_Service.services_database_stop_for_deploy(db, session, deploy, allow_failed=True)
+                        report["databases"].append(name)
+                    elif live is not None:
+                        report["failed"].append(f"{name} : DB({live})가 살아 있어 요금이 나가요 - 지금은 스냅샷을 남기고 지울 수 없는 상태예요. 상태가 바뀐 뒤 작업 종료를 다시 실행하거나 RDS 콘솔에서 확인하세요")
+                except Exception as e:
+                    await db.rollback()
+                    report["failed"].append(f"{name} DB 멈춤 :{mask_text(str(e))}")
 
         return report
 
@@ -773,6 +922,7 @@ class Deploy_Service:
     # 배포 삭제 - AWS 리소스 정리. 사용자가 확인한 뒤에만 부른다. db_policy 는 DB 를 어떻게 할지 (snapshot·keep·drop, 없으면 기록된 값)
     # 지울 DB 가 있는데 drop(스냅샷 없이 영구 삭제)이면 confirm_drop 으로 두 번째 확인을 받았음을 밝혀야 한다 - 기본은 False(닫힘) - 안쪽 호출도 drop 을 지우려면 True 를 직접 준다
     # 서비스·이미지를 지운 뒤 DB 를 처리하고, DB 처리가 실패하면 지운 것만 기록하고 배포는 삭제로 표시하지 않는다 - 같은 요청을 다시 하면 이어서 지운다
+    # 지울 DB 가 있으면(스냅샷·삭제·대기가 몇 분 걸린다) 서비스·이미지를 지운 뒤 배포를 deleting 으로 두고 바로 응답한다 - DB 처리는 백그라운드로 하고 끝나면 deleted, 실패하면 원래 상태로 돌아가 다시 누를 수 있다
     @staticmethod
     async def services_deploy_delete(db: AsyncSession, d_id: int, u_id: int | None = None, db_policy: str | None = None, confirm_drop: bool = False) -> dict:
         try:
@@ -781,6 +931,8 @@ class Deploy_Service:
             if deploy.status in PROGRESS_STATUSES:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='진행 중인 배포는 삭제할 수 없습니다')
+
+            Deploy_Service.services_deploy_db_job_check(d_id)
 
             if db_policy is not None and db_policy not in DB_DELETE_POLICIES:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST,
@@ -814,6 +966,25 @@ class Deploy_Service:
                 gone.update({"service_arn": None, "service_name": None, "live_snapshot": None})
             if repository_name:
                 gone.update({"repository_name": None, "image_uri": None})
+
+            # 지울 DB 가 있다 - 서비스·이미지를 지운 기록을 남기고 배포를 deleting 으로 둔 채 DB 처리는 백그라운드로 넘긴다
+            if db_live:
+                restore_status='stopped' if previous_status == 'running' else previous_status
+                await Deploy_Crud.crud_deploy_update(db, d_id, {**gone, "status": 'deleting'})
+                if repository_name:
+                    await Deploy_Crud.crud_deploy_release_move_state(db, d_id, 'previous', 'old')
+                await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": d_id, "step": "deleting", "level": "info",
+                                                                   "message": "서비스·이미지를 지웠어요. DB를 처리하는 중이에요 (몇 분 걸려요)"}])
+                await db.commit()
+
+                if not Deploy_Service.services_deploy_db_job_start(d_id, 'delete', lambda: Deploy_Service.services_deploy_db_delete_job(d_id, db_policy, restore_status)):
+                    await Deploy_Crud.crud_deploy_update(db, d_id, {"status": restore_status})
+                    await db.commit()
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                        detail='잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)')
+                return {'message': '삭제를 시작했어요. 서비스·이미지는 지웠고 DB를 처리하는 데 몇 분 걸려요 - 진행 상황은 배포 로그에서 볼 수 있어요',
+                        'deleted': deleted, 'status': 'deleting',
+                        'database': {'state': 'deleting', 'policy': chosen_policy or 'snapshot'}}
 
             database=None
             try:

@@ -124,11 +124,11 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | POST | `/api/deploys/{d_id}/redeploy` | 다시 배포. 서비스가 있으면 새 이미지로 갱신. 켬 모드에서 AWS 연결이 끊겼거나 서버 계정 허락이 없으면 409 (아래 "AWS 묶음 검사", 상태는 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/{d_id}/env/continue` | 이어서 배포 - 환경변수 입력을 마친 `needs_input` 배포를 `deploying` 단계부터 다시 돌린다 (아래 "Env"). `needs_input`이 아니면 409 → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/advice` | 배포 전 분석 - 레포를 읽기만 하고 사양 수준·필요한 것·확신도를 돌려준다. 배포 기록·AWS 호출 없음 (아래 "Advice") | 200 `Deploy_Advice` |
-| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → `stopped`. 켬 모드에서 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (서버 계정 배포는 허락이 없어도 멈출 수 있다) | 200 `Deploy_Read` |
+| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → 서비스를 내리면 곧바로 `stopped`. 켬 모드에서 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (서버 계정 배포는 허락이 없어도 멈출 수 있다). DB 가 있으면 스냅샷 -> DB 삭제는 **백그라운드**로 이어 하고(몇 분) 기다리지 않고 응답한다 - 응답 `database.state` 는 `snapshotting`, 진행·결과는 배포 로그. 그 DB 작업이 도는 동안 같은 배포의 멈춤·DB 멈춤 다시 시도·다시 켜기·다시 배포·삭제는 409 `DB 멈춤이 진행 중이에요 ...` | 200 `Deploy_Read` |
 | POST | `/api/deploys/{d_id}/start` | 다시 켜기 - 남겨 둔 이미지로 배포 단계만 다시. `stopped`만 가능(아니면 409) → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/{d_id}/database` | DB 선택 - 분석이 찾은 PostgreSQL 을 만들지(`create`)·만들지 않을지(`none`)·취소할지(`cancel`) 답한다 (아래 "DB(RDS)"). `needs_input` 이고 감지만 된(`detected`) DB 가 있을 때만 (아니면 409) | 200 `Deploy_Database_Answer` |
-| POST | `/api/deploys/{d_id}/database/stop` | DB 멈춤 다시 시도 - 멈춘 배포인데 DB 가 아직 켜져 있을 때(서비스를 멈출 때 DB 를 못 멈췄거나 멈추다 끊김) 스냅샷을 남기고 DB 를 내린다. 멈춘 배포(`stopped`)이고 DB 가 `available`·`snapshotting` 일 때만 (아니면 409) | 200 `{message, snapshot_id}` |
-| DELETE | `/api/deploys/{d_id}?db_policy=&confirm_drop=` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능). 지울 AWS 리소스가 없으면 AWS 를 부르지 않고 `deleted`. 켬 모드에서 리소스가 남았는데 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (기록 그대로 - 그 AWS 계정 콘솔에서 직접 정리). DB 가 있으면 `db_policy` 로 DB 를 어떻게 할지 고른다 (아래 "DB(RDS)") | 200 `{message, deleted[], database?}` |
+| POST | `/api/deploys/{d_id}/database/stop` | DB 멈춤 다시 시도 - 멈춘 배포인데 DB 가 아직 켜져 있을 때(서비스를 멈출 때 DB 를 못 멈췄거나 멈추다 끊김) 스냅샷을 남기고 DB 를 내린다. 멈춘 배포(`stopped`)이고 DB 가 `available`·`snapshotting` 일 때만 (만들다 실패한 `failed` 기록은 AWS 에 인스턴스가 `available` 로 살아 있을 때만) 아니면 409. 작업은 백그라운드 | 200 `{message, snapshot_id: null}` (작업을 시작했다는 안내 - 결과는 배포 로그) |
+| DELETE | `/api/deploys/{d_id}?db_policy=&confirm_drop=` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능). 지울 AWS 리소스가 없으면 AWS 를 부르지 않고 `deleted`. 켬 모드에서 리소스가 남았는데 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (기록 그대로 - 그 AWS 계정 콘솔에서 직접 정리). DB 가 있으면 `db_policy` 로 DB 를 어떻게 할지 고른다 (아래 "DB(RDS)"). 지울 DB 가 있으면 서비스·ECR 을 지운 뒤 배포를 `deleting` 으로 두고 DB 처리는 백그라운드로 하며 바로 응답한다 (끝나면 `deleted`, 실패하면 원래 상태로 돌아가 같은 삭제를 다시 누르면 이어서 지운다) | 200 `{message, deleted[], database?}` (지울 DB 가 있으면 `{message, deleted[], status: "deleting", database: {state: "deleting", policy}}`) |
 
 | 상태 코드 | 언제 |
 |-----------|------|
@@ -342,11 +342,12 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 
 - `db_policy`: `snapshot`(기본) DB 는 지우고 최종 스냅샷을 남긴다 (스냅샷 보관 요금이 계속 난다) / `keep` DB·스냅샷·비밀을 그대로 둔다 (DB 요금이 계속 난다) / `drop` DB 와 스냅샷·비밀까지 영구 삭제한다. 안 보내면 `database.delete_policy` (기록된 값). 이 밖의 값은 400.
 - **`drop` 은 한 번 더 확인해야 한다**: 지울 DB 가 있는데 정책이 `drop`(보낸 값이든 기록된 값이든)이면 `confirm_drop=true` 가 있어야 하고 없으면 400 (아무것도 지우지 않는다). 지울 DB 가 없으면(`detected`·`deleted`·DB 줄 없음) 필요 없다. 화면·MCP 는 사용자에게 두 번 확인을 받은 뒤에만 `confirm_drop=true` 를 보낸다.
-- 응답 `database`(DB 를 처리했을 때만): `{ "policy", "deleted": [지운 것], "kept": [남긴 것], "snapshot_id": 남긴 스냅샷 또는 null }` - `snapshot` 이면 `snapshot_id` 와 "스냅샷 보관 요금이 계속 난다"를 화면이 알려야 한다. DB 처리에 실패하면 서비스·이미지만 지운 것으로 기록하고 오류를 돌려준다 (같은 요청을 다시 하면 이어서 지운다).
+- 응답 `database`(DB 를 처리할 때만): DB 처리(스냅샷·삭제·대기)는 몇 분 걸려 요청 안에서 기다리지 않는다. 서비스·ECR 을 지운 뒤 배포를 `deleting` 으로 기록하고 `{ "message", "deleted": [서비스·이미지], "status": "deleting", "database": { "state": "deleting", "policy": 적용할 방식 } }` 로 곧바로 응답한다. 결과(남긴 스냅샷 이름 등)는 배포 로그와 DB 기록(`snapshot_id`)에 남는다 - 화면은 "삭제를 시작했습니다 (몇 분 걸림)"를 보이고, `snapshot` 이면 "스냅샷 보관 요금이 계속 난다"도 알려야 한다. 끝나면 배포가 `deleted`(목록·조회에서 사라짐). DB 처리가 실패하면 배포는 원래 상태(`running` 이었으면 `stopped`)로 돌아가고 배포 로그에 `warn` 이 남는다 - 같은 요청을 다시 하면 이어서 지운다. AWS 가 DB 삭제를 이미 받아들인 뒤의 실패면 DB 기록은 `deleting` 으로 남아(되돌리지 않는다) 다시 지우면 삭제 요청을 또 보내지 않고 이어서 끝내며, 그 배포의 [다시 켜기]·[다시 배포]는 409 `DB 삭제가 끝나지 않았어요. [삭제]를 다시 눌러 마저 지운 뒤에 쓰세요`. 지울 DB 가 없으면(`detected`·`deleted`·DB 줄 없음) 이전처럼 동기로 끝나고 `database` 는 없다.
+- DB 작업이 도는 동안 같은 배포의 삭제는 409 (`DB 삭제가 진행 중이에요 ...`, 배포가 `deleting` 이면 `진행 중인 배포는 삭제할 수 없습니다`).
 
 ### POST `/api/deploys/{d_id}/database/stop`
 
-멈춘 배포인데 DB 가 아직 켜져 있을 때([멈춤] 때 DB 를 못 멈췄다는 `warn` 로그가 남는다) 화면의 [DB 멈춤 다시 시도]가 부른다. 스냅샷을 만들고 `available` 이 되면 DB 를 지운다 (스냅샷이 안 되면 DB 는 그대로 둔다). 결과는 배포 로그에 한 줄 남는다. 다른 사람의 배포는 404.
+멈춘 배포인데 DB 가 아직 켜져 있을 때([멈춤] 때 DB 를 못 멈췄다는 `warn` 로그가 남는다) 화면의 [DB 멈춤 다시 시도]가 부른다. 스냅샷을 만들고 `available` 이 되면 DB 를 지운다 (스냅샷이 안 되면 DB 는 그대로 둔다). 몇 분 걸려 **백그라운드**로 돌고 요청은 곧바로 `200 {message: "DB 멈춤을 시작했어요 ...", snapshot_id: null}` 로 끝난다 - 진행 줄과 결과(성공 `info` `DB를 멈췄어요 (스냅샷 ...)`, 실패 `warn`)는 배포 로그에 남는다. 이미 도는 DB 작업이 있으면 409 (`DB 멈춤이 진행 중이에요 ...`). 만들다 실패한(`failed`) 기록도 AWS 에서 인스턴스를 확인해 `available` 일 때만 멈춘다 (아니면 409). 다른 사람의 배포는 404.
 
 ### MCP
 
