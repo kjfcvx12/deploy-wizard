@@ -70,14 +70,22 @@ function DeployDetail({ d_id }) {
   const [dbNotice, setDbNotice] = useState('')
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [removed, setRemoved] = useState(null)
+  // 답을 받은 직후 서버가 준 배포 - 다시 읽은 응답이 들어올 때까지 이걸 보여 질문 카드가 바로 사라진다
+  const [answeredDeploy, setAnsweredDeploy] = useState(null)
 
   // 상태와 로그를 함께 폴링 - 로그는 마지막 d_l_id 이후 것만 받는다
   const { data, error, loading, refresh } = usePolling(async () => {
     const [deploy, newLogs] = await Promise.all([deployApi.getOne(d_id), deployApi.getLogs(d_id, afterRef.current)])
     return { deploy, logs: newLogs }
   }, detailDelay, [d_id])
-  const deploy = data?.deploy
+  const deploy = answeredDeploy ?? data?.deploy
   const status = deploy?.status
+
+  // 다시 읽은 응답이 답을 반영했으면(db_mode 가 정해졌거나 입력 대기가 아니게 됨) 답 직후의 임시 배포는 버린다 - 아직 옛 응답이면 그대로 둔다
+  useEffect(() => {
+    const fresh = data?.deploy
+    if (fresh && (fresh.status !== 'needs_input' || (fresh.db_mode ?? null) !== null)) setAnsweredDeploy(null)
+  }, [data])
 
   // 받아들인 응답의 로그만 쌓고 커서를 옮긴다 (버려진 응답의 로그는 커서에 반영하지 않는다)
   useEffect(() => {
@@ -160,6 +168,7 @@ function DeployDetail({ d_id }) {
 
   // DB 선택 응답 - 안내를 보이고 바로 다시 읽는다 (서버가 준 새 배포가 폴링으로 들어온다)
   const answeredDatabase = (nextDeploy, message) => {
+    if (nextDeploy) setAnsweredDeploy(nextDeploy)
     setDbNotice(message || '')
     bumpRound()
   }
@@ -167,8 +176,12 @@ function DeployDetail({ d_id }) {
   // 삭제 - AWS 리소스까지 지우므로 확인 뒤에만 부른다. 지울 DB 가 있으면 확인 창 대신 DB 를 어떻게 할지 고르는 패널을 연다
   const askRemove = () => {
     if (dbHasLive(deploy?.database)) {
-      scrollDownRef.current = true
-      setDeleteOpen(true)
+      // 이미 열려 있으면 다시 내려가지 않는다 (내용 크기가 바뀔 때 낡은 예약으로 맨 아래로 튀지 않게)
+      if (!deleteOpen) {
+        scrollDownRef.current = true
+        setActionError('')
+        setDeleteOpen(true)
+      }
       return
     }
     confirmAction({
@@ -304,7 +317,7 @@ function DeployDetail({ d_id }) {
         )}
 
         {!!error && <Notice>{error.message}</Notice>}
-        {!!actionError && <Notice>{actionError}</Notice>}
+        {!!actionError && !deleteOpen && <Notice>{actionError}</Notice>}
 
         <LogTerminal logs={logs} />
 
@@ -331,7 +344,7 @@ function DeployDetail({ d_id }) {
         )}
 
         {deleteOpen && (
-          <DeleteDbPanel deploy={deploy} name={repoName(deploy.repo_url)} busy={busy} onDelete={removeWithDb} onCancel={() => setDeleteOpen(false)} />
+          <DeleteDbPanel deploy={deploy} name={repoName(deploy.repo_url)} busy={busy} error={actionError} onDelete={removeWithDb} onPolicyChange={() => setActionError('')} onCancel={() => { setActionError(''); setDeleteOpen(false) }} />
         )}
       </View>
     )

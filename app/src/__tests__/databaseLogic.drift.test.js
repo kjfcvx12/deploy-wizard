@@ -75,6 +75,13 @@ describeIf('웹 databaseLogic.js 와 같은 동작', () => {
         }
       }
     }
+    // 만들지 않는 답(none·cancel)은 방식이 없고, 알 수 없는 답은 둘 다 던진다
+    for (const mode of ['none', 'cancel']) expect(appLogic.dbAnswerPayload(mode)).toEqual(web.dbAnswerPayload(mode))
+    expect(() => appLogic.dbAnswerPayload('later')).toThrow()
+    expect(() => web.dbAnswerPayload('later')).toThrow()
+    // 지울 DB 가 없으면 쿼리도 없다
+    for (const policy of ['snapshot', 'drop', 'bogus', undefined]) expect(appLogic.dbDeleteQuery(false, policy)).toBe(web.dbDeleteQuery(false, policy))
+    expect(web.dbDeleteQuery(false, 'drop')).toBe('')
     for (const typed of ['a/b', ' a/b ', 'A/B', '', null]) expect(appLogic.dbDropConfirmOk(typed, 'a/b')).toBe(web.dbDropConfirmOk(typed, 'a/b'))
     const advice = { needs: [{ kind: 'database', supported: true }] }
     expect(appLogic.dbAdviceCreatable(advice)).toBe(web.dbAdviceCreatable(advice))
@@ -87,6 +94,9 @@ describeIf('웹 databaseLogic.js 와 같은 동작', () => {
       { engine: 'postgres', state: 'available', endpoint: 'arn:aws:rds:x', port: 'abc', snapshot_id: 'arn:aws:rds:x' },
       null, 'x',
     ]
+    // postgres 가 아닌 엔진 이름과 엔진이 없는 경우
+    databases.push({ engine: 'mysql', state: 'available', endpoint: 'db.example.com', port: 3306 }, { state: 'creating' })
+    expect(appLogic.dbCardSummary({ engine: 'mysql', state: 'available' }).engine).toBe('데이터베이스')
     for (const database of databases) expect(appLogic.dbCardSummary(database)).toEqual(web.dbCardSummary(database))
     const estimates = [
       null, {},

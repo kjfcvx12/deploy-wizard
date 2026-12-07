@@ -123,13 +123,19 @@ describe('DatabaseQuestionCard', () => {
     expect(onAnswered).toHaveBeenCalledWith({ ...deploy, db_mode: 'create' }, 'DB를 만듭니다.')
   })
 
-  test('[DB 없이 계속]과 [취소]는 삭제 방식 없이 보낸다', async () => {
+  test('[DB 없이 계속]은 삭제 방식 없이 mode none 만 보낸다', async () => {
     deployApi.answerDatabase.mockResolvedValue({ deploy, message: '' })
     await render(<DatabaseQuestionCard deploy={deploy} onAnswered={jest.fn()} />)
     await fireEvent.press(screen.getByRole('radio', { name: dbPolicyLabel('drop') }))
     await fireEvent.press(screen.getByRole('button', { name: 'DB 없이 계속' }))
     await act(async () => {})
     expect(deployApi.answerDatabase).toHaveBeenLastCalledWith(7, { mode: 'none' })
+  })
+
+  test('[취소]도 삭제 방식 없이 mode cancel 만 보낸다', async () => {
+    deployApi.answerDatabase.mockResolvedValue({ deploy, message: '' })
+    await render(<DatabaseQuestionCard deploy={deploy} onAnswered={jest.fn()} />)
+    await fireEvent.press(screen.getByRole('radio', { name: dbPolicyLabel('drop') }))
     await fireEvent.press(screen.getByRole('button', { name: '취소' }))
     await act(async () => {})
     expect(deployApi.answerDatabase).toHaveBeenLastCalledWith(7, { mode: 'cancel' })
@@ -142,6 +148,16 @@ describe('DatabaseQuestionCard', () => {
     await act(async () => {})
     expect(screen.getByText('DB 를 만들 수 없는 상태입니다')).toBeTruthy()
     expect(screen.getByRole('button', { name: 'DB 만들기' }).props.accessibilityState.disabled).toBe(false)
+  })
+
+  test('답이 성공한 뒤에는 버튼이 다시 풀리지 않아 같은 답을 두 번 보내지 않는다', async () => {
+    deployApi.answerDatabase.mockResolvedValue({ deploy, message: '' })
+    await render(<DatabaseQuestionCard deploy={deploy} onAnswered={jest.fn()} />)
+    await fireEvent.press(screen.getByRole('button', { name: 'DB 만들기' }))
+    await act(async () => {})
+    expect(screen.getByRole('button', { name: 'DB 만들기' }).props.accessibilityState.disabled).toBe(true)
+    await fireEvent.press(screen.getByRole('button', { name: 'DB 만들기' }))
+    expect(deployApi.answerDatabase).toHaveBeenCalledTimes(1)
   })
 
   test('비용을 못 받아도 고를 수 있다 (오류도 없다)', async () => {
@@ -243,14 +259,34 @@ describe('DeleteDbPanel', () => {
     expect(screen.getByLabelText('삭제 확인 이름').props.value).toBe('')
   })
 
-  test('[그대로 두기]는 닫기만 하고, busy 이면 삭제가 잠긴다', async () => {
+  test('[그대로 두기]는 닫기만 한다', async () => {
     const onDelete = jest.fn()
     const onCancel = jest.fn()
-    await render(<DeleteDbPanel deploy={deploy} name={NAME} busy onDelete={onDelete} onCancel={onCancel} />)
-    expect(screen.getByRole('button', { name: '삭제' }).props.accessibilityState.disabled).toBe(true)
+    await render(<DeleteDbPanel deploy={deploy} name={NAME} onDelete={onDelete} onCancel={onCancel} />)
     await fireEvent.press(screen.getByRole('button', { name: '그대로 두기' }))
     expect(onCancel).toHaveBeenCalled()
     expect(onDelete).not.toHaveBeenCalled()
+  })
+
+  test('busy 이면 [삭제]도 잠긴다', async () => {
+    await render(<DeleteDbPanel deploy={deploy} name={NAME} busy onDelete={jest.fn()} onCancel={jest.fn()} />)
+    expect(screen.getByRole('button', { name: '삭제' }).props.accessibilityState.disabled).toBe(true)
+  })
+
+  const radio = (policy) => screen.getByRole('radio', { name: dbPolicyLabel(policy) })
+
+  test('오류가 있으면 삭제 버튼 위에 보이고 방식을 바꾸면 onPolicyChange 가 불린다', async () => {
+    const onPolicyChange = jest.fn()
+    await render(<DeleteDbPanel deploy={deploy} name={NAME} error="DB 삭제 확인이 필요합니다" onDelete={jest.fn()} onCancel={jest.fn()} onPolicyChange={onPolicyChange} />)
+    expect(screen.getByText('DB 삭제 확인이 필요합니다')).toBeTruthy()
+    await fireEvent.press(radio('keep'))
+    expect(onPolicyChange).toHaveBeenCalledWith('keep')
+  })
+
+  test('busy 이면 [그대로 두기]도 잠긴다', async () => {
+    const onCancel = jest.fn()
+    await render(<DeleteDbPanel deploy={deploy} name={NAME} busy onDelete={jest.fn()} onCancel={onCancel} />)
+    expect(screen.getByRole('button', { name: '그대로 두기' }).props.accessibilityState.disabled).toBe(true)
   })
 
   test('긴 이름·설명도 줄바꿈된다 (말줄임 없음)', async () => {

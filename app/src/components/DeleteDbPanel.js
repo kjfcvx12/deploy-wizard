@@ -4,12 +4,12 @@ import { Text } from './Text'
 import { dbDeleteChoice, dbDropConfirmOk } from '../databaseLogic'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../theme'
 import PolicyChoice from './PolicyChoice'
-import { Button, Card } from './ui'
+import { Button, Card, Notice } from './ui'
 
 // DB 가 있는 배포의 삭제 확인 - DB 를 어떻게 할지 세 가지 중에서 고른다. drop 은 레포 이름을 똑같이 쳐야 [삭제]가 열린다 (웹 DeleteDialog 와 같다)
 // 한 화면에 다 보이게 창이 아니라 카드로 그린다 (Alert 는 고르기·입력칸을 못 담는다)
-// onDelete(policy) - 고른 삭제 방식, onCancel() - 닫기
-export default function DeleteDbPanel({ deploy, name, busy, onDelete, onCancel }) {
+// onDelete(policy) - 고른 삭제 방식, onCancel() - 닫기, error - 삭제가 실패했을 때 서버 문구 (패널 안에 보여 화면 밖으로 밀리지 않게), onPolicyChange(policy) - 방식을 바꿨을 때 (낡은 오류를 지우도록)
+export default function DeleteDbPanel({ deploy, name, busy, error, onDelete, onCancel, onPolicyChange }) {
   const colors = useColors()
   const [picked, setPicked] = useState(null)
   const [typed, setTyped] = useState('')
@@ -20,6 +20,7 @@ export default function DeleteDbPanel({ deploy, name, busy, onDelete, onCancel }
   const choose = (value) => {
     setPicked(value)
     setTyped('')
+    onPolicyChange?.(value)
   }
 
   return (
@@ -48,8 +49,9 @@ export default function DeleteDbPanel({ deploy, name, busy, onDelete, onCancel }
         </View>
       )}
 
+      {!!error && <Notice>{error}</Notice>}
       <Button variant="danger" label="삭제" onPress={() => onDelete(policy)} disabled={busy || dropBlocked} />
-      <Button label="그대로 두기" onPress={onCancel} />
+      <Button label="그대로 두기" onPress={onCancel} disabled={busy} />
     </Card>
   )
 }

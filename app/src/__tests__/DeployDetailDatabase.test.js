@@ -1,4 +1,4 @@
-import { Alert, AppState } from 'react-native'
+import { Alert, AppState, ScrollView } from 'react-native'
 import { render, screen, fireEvent, act } from '@testing-library/react-native'
 import { deployApi, envApi, incidentApi, pricingApi } from '../api'
 import DeployDetail from '../../app/deploys/[d_id]'
@@ -230,6 +230,69 @@ describe('상세 화면: 삭제와 DB 방식', () => {
     await flush()
     expect(screen.getByText('DB 삭제 확인이 필요합니다')).toBeTruthy()
     expect(screen.getByTestId('delete-db-panel')).toBeTruthy()
+  })
+
+  test('삭제가 실패하면 오류가 패널 안(삭제 버튼 위)에 보이고 위쪽 알림에는 따로 나오지 않는다', async () => {
+    deployApi.remove.mockRejectedValue(new Error('DB 삭제 확인이 필요합니다'))
+    await open()
+    await fireEvent.press(screen.getByRole('button', { name: '삭제' }))
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '삭제' }))
+    await flush()
+    expect(within('delete-db-panel').getByText('DB 삭제 확인이 필요합니다')).toBeTruthy()
+    expect(screen.getAllByText('DB 삭제 확인이 필요합니다')).toHaveLength(1)
+  })
+
+  test('오류는 방식을 바꾸거나 패널을 닫으면 지워진다', async () => {
+    deployApi.remove.mockRejectedValue(new Error('DB 삭제 확인이 필요합니다'))
+    await open()
+    await fireEvent.press(screen.getByRole('button', { name: '삭제' }))
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '삭제' }))
+    await flush()
+    await fireEvent.press(radio('keep'))
+    expect(screen.queryByText('DB 삭제 확인이 필요합니다')).toBeNull()
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '삭제' }))
+    await flush()
+    expect(screen.getByText('DB 삭제 확인이 필요합니다')).toBeTruthy()
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '그대로 두기' }))
+    await fireEvent.press(screen.getByRole('button', { name: '삭제' }))
+    expect(screen.queryByText('DB 삭제 확인이 필요합니다')).toBeNull()
+  })
+
+  test('삭제하는 동안 [그대로 두기]도 잠겨 패널이 사라지지 않는다', async () => {
+    let finish
+    deployApi.remove.mockImplementation(() => new Promise((resolve) => { finish = resolve }))
+    await open()
+    await fireEvent.press(screen.getByRole('button', { name: '삭제' }))
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '삭제' }))
+    await flush()
+    expect(within('delete-db-panel').getByRole('button', { name: '그대로 두기' }).props.accessibilityState.disabled).toBe(true)
+    await fireEvent.press(within('delete-db-panel').getByRole('button', { name: '그대로 두기' }))
+    expect(screen.getByTestId('delete-db-panel')).toBeTruthy()
+    await act(async () => { finish(null) })
+  })
+
+  test('패널이 이미 열려 있을 때 [삭제]를 또 눌러도 맨 아래로 내려갈 예약이 남지 않는다', async () => {
+    const spy = jest.spyOn(ScrollView.prototype, 'scrollToEnd').mockImplementation(() => {})
+    await open()
+    const scroll = screen.getByTestId('detail-scroll')
+    await fireEvent.press(screen.getByRole('button', { name: '삭제' }))
+    await act(async () => { scroll.props.onContentSizeChange(300, 900) })
+    expect(spy).toHaveBeenCalledTimes(1)
+    // 이미 열린 패널 - 두 번째 누름은 예약을 만들지 않으므로 다음 크기 변화(로그 추가 등)에서 내려가지 않는다
+    await fireEvent.press(screen.getAllByRole('button', { name: '삭제' })[0])
+    await act(async () => { scroll.props.onContentSizeChange(300, 1200) })
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
+
+  test('[DB 만들기] 뒤에는 서버가 준 배포를 바로 보여 주고 질문 카드가 사라진다 (두 번 보내지 않는다)', async () => {
+    const next = { ...asking, status: 'provisioning_db', db_mode: 'create' }
+    // 다시 읽어도 아직 옛 상태가 오는 순간을 흉내 낸다
+    deployApi.answerDatabase.mockImplementation(async () => ({ deploy: next, message: '' }))
+    await open(asking)
+    await fireEvent.press(screen.getByRole('button', { name: 'DB 만들기' }))
+    await flush()
+    expect(screen.queryByTestId('database-question')).toBeNull()
+    expect(deployApi.answerDatabase).toHaveBeenCalledTimes(1)
   })
 
   test('failed 배포의 [만들어진 리소스 정리]도 DB 가 있으면 같은 패널을 연다', async () => {

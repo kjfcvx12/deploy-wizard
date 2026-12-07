@@ -16,6 +16,8 @@ export default function DatabaseQuestionCard({ deploy, onAnswered }) {
   const busyRef = useRef(false)
   const [policy, setPolicy] = useState('snapshot')
   const [busy, setBusy] = useState(false)
+  // 답이 받아들여진 뒤에는 카드가 사라질 때까지 버튼을 다시 풀지 않는다 (같은 답을 두 번 보내지 않게)
+  const [done, setDone] = useState(false)
   const [error, setError] = useState('')
   const [estimate, setEstimate] = useState(null)
 
@@ -36,7 +38,10 @@ export default function DatabaseQuestionCard({ deploy, onAnswered }) {
     setError('')
     try {
       const result = await deployApi.answerDatabase(deploy.d_id, dbAnswerPayload(mode, policy))
-      if (alive.current) onAnswered?.(result.deploy, result.message)
+      if (alive.current) {
+        setDone(true)
+        onAnswered?.(result.deploy, result.message)
+      }
     } catch (e) {
       if (alive.current) setError(e.message)
     } finally {
@@ -53,14 +58,14 @@ export default function DatabaseQuestionCard({ deploy, onAnswered }) {
       </Text>
 
       <Text style={[styles.strong, { color: colors.text }]}>나중에 삭제할 때 DB는 어떻게 할까요?</Text>
-      <PolicyChoice value={policy} onChange={setPolicy} disabled={busy} />
+      <PolicyChoice value={policy} onChange={setPolicy} disabled={busy || done} />
 
       <DbCostLines estimate={estimate} />
 
       {!!error && <Notice>{error}</Notice>}
-      <Button variant="primary" label="DB 만들기" onPress={() => answer('create')} disabled={busy} />
-      <Button label="DB 없이 계속" onPress={() => answer('none')} disabled={busy} />
-      <Button label="취소" onPress={() => answer('cancel')} disabled={busy} />
+      <Button variant="primary" label="DB 만들기" onPress={() => answer('create')} disabled={busy || done} />
+      <Button label="DB 없이 계속" onPress={() => answer('none')} disabled={busy || done} />
+      <Button label="취소" onPress={() => answer('cancel')} disabled={busy || done} />
       <Text style={[styles.small, { color: colors.muted }]}>[DB 없이 계속]은 DB 연결 없이 배포합니다(앱이 DB를 못 찾아 실패할 수 있어요). [취소]는 DB를 만들지 않고 배포를 멈춥니다.</Text>
     </Card>
   )
