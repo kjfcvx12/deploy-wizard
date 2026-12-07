@@ -44,8 +44,12 @@ async def clear_debounce_tasks():
 
 
 @pytest_asyncio.fixture(loop_scope="module")
-async def client():
+async def client(monkeypatch):
     from main import app
+    from features.deploys.pipeline import Deploy_Pipeline
+
+    # 배포를 만들면 파이프라인이 시작돼 실제 git clone(https://github.com/o/r)을 스레드에서 돌린다 - 시험이 끝나도 그 스레드가 안 끝나 프로세스가 종료하지 못했다. 시작을 막는다
+    monkeypatch.setattr(Deploy_Pipeline, "pipeline_start", staticmethod(lambda d_id, start_step=None: True))
 
     async with async_engine.begin() as conn:
         await conn.run_sync(Base.metadata.drop_all)

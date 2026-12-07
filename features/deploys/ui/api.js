@@ -18,7 +18,12 @@ export const deployApi = {
   redeploy: (d_id) => request(`/api/deploys/${d_id}/redeploy`, { method: 'POST' }),
   stop: (d_id) => request(`/api/deploys/${d_id}/stop`, { method: 'POST' }),
   start: (d_id) => request(`/api/deploys/${d_id}/start`, { method: 'POST' }),
-  remove: (d_id) => request(`/api/deploys/${d_id}`, { method: 'DELETE' }),
+  // query 는 databaseLogic.dbDeleteQuery 가 만든 "?db_policy=...&confirm_drop=true" (지울 DB 가 없으면 빈 글)
+  remove: (d_id, query = '') => request(`/api/deploys/${d_id}${query}`, { method: 'DELETE' }),
+  // DB 선택 - { mode, delete_policy? } 를 보내고 { deploy, message } 를 받는다
+  answerDatabase: (d_id, body) => request(`/api/deploys/${d_id}/database`, { method: 'POST', body }),
+  // 멈춘 배포의 DB 멈춤 다시 시도 - { message, snapshot_id }
+  stopDatabase: (d_id) => request(`/api/deploys/${d_id}/database/stop`, { method: 'POST' }),
   // 보낸 항목만 바뀐다 ({ auto_redeploy, auto_recover })
   patchSettings: (d_id, body) => request(`/api/deploys/${d_id}/settings`, { method: 'PATCH', body }),
   // 헬스체크 이력 - hours 는 1~168

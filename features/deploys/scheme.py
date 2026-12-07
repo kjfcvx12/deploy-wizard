@@ -1,9 +1,10 @@
 from pydantic import BaseModel, ConfigDict, Field, StrictFloat, StrictInt, StrictStr, field_validator
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 import json
 
 from features.explains.scheme import Explain_Result
+from features.databases.scheme import Database_Read
 
 
 class Deploy_Base(BaseModel):
@@ -24,6 +25,10 @@ class Deploy_Create(Deploy_Base):
     scale_metric: StrictStr | None = None
     scale_target: StrictInt | None = None
     planned_hours: StrictInt | StrictFloat | None = None
+
+    # DB(RDS) - 만들 때 미리 고르면 감지된 뒤 묻지 않고 따른다 (create 만들기·none 안 만들기). 안 고르면 감지됐을 때 needs_input 으로 묻는다. 삭제 방식은 안 고르면 snapshot
+    db_mode: Literal['create', 'none'] | None = None
+    db_delete_policy: Literal['snapshot', 'keep', 'drop'] | None = None
 
 
 class Deploy_In_DB(Deploy_Base):
@@ -80,6 +85,11 @@ class Deploy_In_DB(Deploy_Base):
     running_since: datetime | None = None
     plan_notified_at: datetime | None = None
 
+    # DB(RDS) - 고른 값, 그리고 deploy_databases 줄의 요약(없으면 null). database 는 DB 열이 아니라 서비스가 채우며 비밀·접속 주소 전체·내부 이름은 싣지 않는다
+    db_mode: str | None = None
+    db_delete_policy: str | None = None
+    database: Database_Read | None = None
+
     created_at: datetime
     updated_at: datetime
 
@@ -100,6 +110,12 @@ class Deploy_In_DB(Deploy_Base):
 
 class Deploy_Read(Deploy_In_DB):
     pass
+
+
+# DB 선택 응답 - 바뀐 배포와 사용자에게 보일 안내 한 줄
+class Deploy_Database_Answer(BaseModel):
+    deploy: Deploy_Read
+    message: str
 
 
 class Deploy_Log_Read(BaseModel):

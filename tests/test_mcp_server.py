@@ -1,9 +1,12 @@
+import asyncio
+
 import pytest
 import pytest_asyncio
 from httpx import ASGITransport, AsyncClient
 from mcp import Client
 from mcp_types import ElicitResult
 
+from features.deploys import services as deploys_services
 from features.deploys.crud import Deploy_Crud
 from features.deploys.pipeline import Deploy_Pipeline
 from features.mcp.client import Wizard_Client
@@ -58,7 +61,15 @@ async def env(monkeypatch):
         api.transport=transport
         api.started=started
         yield api
+        await drain()
     await wizard.aclose()
+
+
+# 백그라운드 DB 작업(멈춤·삭제)이 모두 끝날 때까지 기다린다 - 작업이 목록에서 빠지는 콜백까지
+async def drain():
+    while deploys_services.DB_JOBS:
+        await asyncio.gather(*list(deploys_services.DB_JOBS.values()), return_exceptions=True)
+        await asyncio.sleep(0)
 
 
 # 사용자가 항상 승인하는 elicitation 콜백
@@ -458,3 +469,96 @@ async def test_server_deploy_without_connection_denied_when_server_aws_not_allow
     assert "연결 블록 없이 배포할 수 없습니다" in result.content[0].text
     assert "confirm_token" not in result.content[0].text
     assert (await env.get("/api/deploys")).json() == []
+
+
+# DB 줄이 있는 멈춘 배포를 만들고 삭제가 부르는 DB 처리·AWS 세션을 가짜로 바꾼다 - 받은 정책을 모아 돌려준다
+async def database_deploy(env, monkeypatch) -> tuple[int, list]:
+    import json
+
+    from features.databases import models as database_models  # noqa: F401
+    from features.databases.crud import Database_Crud
+    from features.databases.scheme import Database_Need
+    from features.deploys import services as deploys_module
+    from features.deploys.services import Deploy_Service
+
+    seen=[]
+
+    async def fake_session(db, deploy, cleanup=False):
+        return object()
+
+    async def fake_delete(db, session, deploy, policy=None, buffer_add=None):
+        seen.append(policy)
+        return {"policy": policy, "deleted": ["dw-db-1"], "kept": [], "snapshot_id": None}
+
+    monkeypatch.setattr(Deploy_Service, "services_deploy_session", staticmethod(fake_session))
+    monkeypatch.setattr(deploys_module.Database_Service, "services_database_delete_for_deploy", staticmethod(fake_delete))
+
+    d_id=(await env.post("/api/deploys", json={"repo_url": REPO})).json()["d_id"]
+    need=Database_Need(engine="postgres", env_style="url", env_names=["DATABASE_URL"])
+    async with AsyncSessionLocal() as db:
+        await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped"})
+        await Database_Crud.crud_database_create(db, {"d_id": d_id, "engine": "postgres", "env_style": "url", "env_names": json.dumps(need.env_names),
+                                                      "need_json": need.model_dump_json(), "identifier": f"dw-db-{d_id}", "state": "snapshotted"})
+        await db.commit()
+    return d_id, seen
+
+
+@pytest.mark.asyncio
+async def test_server_delete_drop_asks_twice_then_deletes(env, monkeypatch):
+    d_id, seen=await database_deploy(env, monkeypatch)
+    messages=[]
+
+    async def counting_accept(context, params):
+        messages.append(params.message)
+        return ElicitResult(action="accept", content={"ok": True})
+
+    async with Client(env.srv, mode="legacy", elicitation_callback=counting_accept) as c:
+        done=await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop"})
+
+    assert done.is_error is False and done.structured_content["status"] == "done"
+    assert len(messages) == 2 and "영구 삭제" in messages[0] and "스냅샷도 남지 않아요" in messages[1]
+    # 서버는 DB 처리를 백그라운드로 시작만 한다 - 끝나길 기다린 뒤 확인
+    assert done.structured_content["database"]["state"] == "deleting"
+    await drain()
+    assert seen == ["drop"]
+    assert (await env.get(f"/api/deploys/{d_id}")).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_server_delete_drop_second_decline_deletes_nothing(env, monkeypatch):
+    d_id, seen=await database_deploy(env, monkeypatch)
+    answers=[ElicitResult(action="accept", content={"ok": True}), ElicitResult(action="decline")]
+
+    async def first_yes_then_no(context, params):
+        return answers.pop(0)
+
+    async with Client(env.srv, mode="legacy", elicitation_callback=first_yes_then_no) as c:
+        result=await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop"})
+
+    assert result.structured_content["status"] == "cancelled"
+    assert seen == [] and (await env.get(f"/api/deploys/{d_id}")).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_server_delete_drop_token_path_needs_two_tokens(env, monkeypatch):
+    d_id, seen=await database_deploy(env, monkeypatch)
+
+    async with Client(env.srv, mode="legacy") as c:
+        first=(await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop"})).structured_content
+        second=(await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop", "confirm_token": first["confirm_token"]})).structured_content
+        assert first["confirm_step"] == "1/2" and second["confirm_step"] == "2/2" and seen == []
+        done=(await c.call_tool("delete_deploy", {"d_id": d_id, "db_policy": "drop", "confirm_token": second["confirm_token"]})).structured_content
+
+    assert done["status"] == "done"
+    await drain()
+    assert seen == ["drop"]
+
+
+@pytest.mark.asyncio
+async def test_server_deploy_tool_accepts_db_options(env):
+    async with Client(env.srv, mode="legacy", elicitation_callback=accept_callback) as c:
+        result=await c.call_tool("deploy", {"repo_url": REPO, "db_mode": "create", "db_delete_policy": "keep"})
+
+    assert result.is_error is False and result.structured_content["status"] == "done"
+    body=(await env.get("/api/deploys")).json()[0]
+    assert body["db_mode"] == "create" and body["db_delete_policy"] == "keep"

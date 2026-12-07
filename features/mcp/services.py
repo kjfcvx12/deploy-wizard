@@ -14,13 +14,13 @@ from features.mcp.guard import (
 
 # AWS 리소스가 있거나 곧 생길 상태 (deleting 은 지우는 중이라 아직 남아 있어 센다) - 파이프라인 상태와 테스트로 맞춘다
 LIVE_STATUSES=frozenset({
-    "queued", "cloning", "analyzing", "generating", "building", "pushing", "deploying", "deleting",
+    "queued", "cloning", "analyzing", "generating", "building", "pushing", "provisioning_db", "deploying", "deleting",
     "running", "needs_input",
 })
 # wait_for_deploy 가 기다리다 멈추는 상태
 TERMINAL_STATUSES=frozenset({"running", "failed", "needs_input", "stopped", "deleted"})
 
-ADVICE_FIELDS=("tier", "confidence", "cpu", "memory", "cost", "reasons", "needs", "unknowns", "language", "support_level", "app_dir")
+ADVICE_FIELDS=("tier", "confidence", "cpu", "memory", "cost", "reasons", "needs", "unknowns", "language", "support_level", "app_dir", "database")
 # 한 달 금액으로 보는 기간 이름 (가격 응답의 periods 라벨)
 MONTH_LABEL="한 달"
 NO_PRICE_LINE="가격을 가져오지 못했습니다 — 요금이 계속 나옵니다"
@@ -31,6 +31,18 @@ LOG_TAIL_MAX=200
 SERVER_AWS_DENIED="연결 블록 없이 배포할 수 없습니다 (이 서버는 서버 AWS 계정 사용을 허락하지 않았습니다). list_connections 로 AWS 가 연결된 블록을 고른 뒤 connection_id 를 넣어 주세요."
 TOKEN_ERROR="확인 토큰이 없거나 만료됐거나 이미 썼습니다. 미리보기부터 다시 하세요"
 CONFIRM_INSTRUCTION="사용자에게 이 내용을 보여 주고 명시적으로 승인을 받은 뒤에만 같은 도구를 confirm_token과 함께 다시 부르세요"
+DB_MODES=("create", "none")
+DB_POLICIES=("snapshot", "keep", "drop")
+# 삭제 방식별 한 줄 안내 - 미리보기가 이 말 그대로 보인다
+DB_POLICY_NOTES={
+    "snapshot":"삭제하면 DB는 지우고 최종 스냅샷만 남깁니다 (스냅샷 보관 요금이 계속 나옵니다. 스냅샷을 지우면 복구할 수 없습니다)",
+    "keep":"삭제해도 DB는 그대로 남깁니다 (DB 요금이 계속 나옵니다. 나중에 직접 지워야 합니다)",
+    "drop":"삭제하면 DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요",
+}
+DROP_WARNING="[경고] DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요. 되돌릴 수 없습니다"
+DROP_SECOND_WARNING="DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요"
+# DB 줄이 있어도 지울 것이 없는 상태 - 감지만 됐거나 이미 지웠다
+DB_NOTHING_TO_DELETE=(None, "detected", "deleted")
 # 도구 이름 -> (HTTP 메서드, 경로 형식, 하는 일, 경고 문구들)
 ACTION_SPECS={
     "redeploy":("POST", "/api/deploys/{d_id}/redeploy", "다시 배포", [
@@ -243,6 +255,37 @@ class Mcp_Service:
         }
         return {name:value for name, value in options.items() if value is not None}
 
+    # DB 인자 중 값이 있는 것만 - 값이 올바르지 않으면 Wizard_Error (미리보기·토큰·실행 본문이 같은 값을 쓴다)
+    @staticmethod
+    def services_mcp_db_options(db_mode:str|None, db_delete_policy:str|None) -> dict:
+        if db_mode is not None and db_mode not in DB_MODES:
+            raise Wizard_Error("db_mode 는 create(DB 만들기) 또는 none(DB 없이 배포) 만 쓸 수 있습니다.")
+        if db_delete_policy is not None and db_delete_policy not in DB_POLICIES:
+            raise Wizard_Error("db_delete_policy 는 snapshot(스냅샷 남기고 삭제)·keep(DB 남김)·drop(스냅샷 없이 삭제) 중 하나여야 합니다.")
+        options={"db_mode":db_mode, "db_delete_policy":db_delete_policy}
+        return {name:value for name, value in options.items() if value is not None}
+
+    # 새 배포 미리보기의 DB 줄들 - 분석이 찾은 DB 와 고른 값에 따라 무엇이 만들어지고 삭제하면 어떻게 되는지 보인다
+    @staticmethod
+    def services_mcp_db_lines(advice:dict, db_options:dict) -> list[str]:
+        found=advice.get("database")
+        mode=db_options.get("db_mode")
+        policy=db_options.get("db_delete_policy") or "snapshot"
+        if mode == "none":
+            return ["DB: 만들지 않고 배포합니다 (앱이 DB를 쓰면 연결되지 않을 수 있습니다)"]
+        lines=[]
+        if found:
+            lines.append(f"DB: {guard_text_clip(found)}")
+        if mode == "create":
+            lines.append("DB: 배포 중 RDS PostgreSQL(db.t4g.micro)을 새로 만들어 연결합니다. 떠 있는 동안 DB 요금이 따로 나옵니다")
+        elif found or Mcp_Service.services_mcp_wants_database(advice, db_options):
+            lines.append("DB: DB를 만들지는 배포 중에 사용자에게 한 번 더 묻습니다 (db_mode 로 미리 고를 수 있습니다)")
+            # 이 도구에는 그 질문에 답하는 길이 없다 - 고르지 않으면 배포가 DB 질문(needs_input)에서 멈춰 버린다
+            lines.append("DB: 이 도구로는 배포 중의 DB 질문에 답할 수 없어요. 사용자에게 DB를 만들지 물어 db_mode='create'(DB 만들기) 또는 db_mode='none'(DB 없이 배포)을 함께 넘기세요. 안 넘기면 배포가 DB 질문(needs_input)에서 멈춥니다")
+        if lines:
+            lines.append(f"DB 삭제 시: {DB_POLICY_NOTES[policy]}")
+        return lines
+
     # 증설 값은 네 개를 모두 주거나 모두 빼야 한다 - 아니면 Wizard_Error
     @staticmethod
     def services_mcp_scaling_check(options:dict) -> None:
@@ -250,10 +293,20 @@ class Mcp_Service:
         if given and len(given) != 4:
             raise Wizard_Error(SCALING_ERROR)
 
-    # 비용 추정을 부른다 - 값이 잘못된 요청(400·422)은 그대로 던지고, 가격을 못 얻은 경우(503·연결 실패 등)는 None
+    # DB 를 만들게 되는 배포인지 - db_mode 를 create 로 골랐거나, 고르지 않았는데 분석이 PostgreSQL 을 만들 수 있다고 본 경우 (none 이면 아니다)
     @staticmethod
-    async def services_mcp_estimate(client:Wizard_Client, options:dict) -> dict|None:
+    def services_mcp_wants_database(advice:dict, db_options:dict) -> bool:
+        mode=db_options.get("db_mode")
+        if mode is not None:
+            return mode == "create"
+        return any(isinstance(need, dict) and need.get("kind") == "database" and need.get("supported") is True for need in advice.get("needs") or [])
+
+    # 비용 추정을 부른다 - 값이 잘못된 요청(400·422)은 그대로 던지고, 가격을 못 얻은 경우(503·연결 실패 등)는 None. database 가 참일 때만 DB 줄을 요청한다
+    @staticmethod
+    async def services_mcp_estimate(client:Wizard_Client, options:dict, database:bool=False) -> dict|None:
         body={name:options[name] for name in ("cpu", "memory", "planned_hours", "max_tasks") if name in options}
+        if database:
+            body["database"]=True
         try:
             return await client.client_request("POST", "/api/pricing/estimate", json=body)
         except Wizard_Error as e:
@@ -278,12 +331,28 @@ class Mcp_Service:
             spec+=f" - {DEFAULT_SPEC_NOTE}"
         lines.append(spec)
         for item in estimate.get("components") or []:
-            lines.append(f"- {guard_text_clip(item.get('name'))}: 시간당 {usd(item.get('hourly_usd'))}")
-        lines.append(f"합계: 시간당 {usd(estimate.get('hourly_usd'))}")
+            name=guard_text_clip(item.get("name"))
+            monthly=item.get("monthly_usd")
+            if item.get("hourly_usd") is None:
+                lines.append(f"- {name}: 가격 미확인")
+            elif item.get("stopped_only"):
+                lines.append(f"- {name}: 멈춰 있는 동안만 한 달 약 ${float(monthly or 0):.2f} (아래 합계에는 넣지 않음)")
+            elif monthly is not None:
+                lines.append(f"- {name}: 시간당 {usd(item.get('hourly_usd'))} (한 달 약 ${float(monthly):.2f})")
+            else:
+                lines.append(f"- {name}: 시간당 {usd(item.get('hourly_usd'))}")
+        partial=" (DB 일부 가격 미확인 - 부분 합계)" if estimate.get("total_is_partial") else ""
+        lines.append(f"합계: 시간당 {usd(estimate.get('hourly_usd'))}{partial}")
         periods=estimate.get("periods") or []
         month=next((p for p in periods if p.get("label") == MONTH_LABEL), None)
         if month is not None:
-            lines.append(f"한 달 계속 켜 두면 약 ${float(month['usd']):.2f}")
+            lines.append(f"한 달 계속 켜 두면 약 ${float(month['usd']):.2f}{partial}")
+        if any(item.get("stopped_only") for item in estimate.get("components") or []):
+            stopped=estimate.get("stopped_monthly_usd")
+            if stopped is None:
+                lines.append("멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 스냅샷 가격 미확인이라 금액을 모릅니다")
+            else:
+                lines.append(f"멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 ${float(stopped):.2f} (스냅샷 상한 + 비밀)")
         if estimate.get("planned_hours") is not None and estimate.get("planned_usd") is not None:
             hours=float(estimate["planned_hours"])
             hours_text=str(int(hours)) if hours == int(hours) else str(hours)
@@ -326,10 +395,13 @@ class Mcp_Service:
         max_tasks:int|None=None,
         scale_metric:str|None=None,
         scale_target:int|None=None,
+        db_mode:str|None=None,
+        db_delete_policy:str|None=None,
     ) -> dict:
         options=Mcp_Service.services_mcp_deploy_options(cpu, memory, planned_hours, min_tasks, max_tasks, scale_metric, scale_target)
         Mcp_Service.services_mcp_scaling_check(options)
-        args={"repo_url":repo_url, "branch":branch, "connection_id":connection_id, **options}
+        db_options=Mcp_Service.services_mcp_db_options(db_mode, db_delete_policy)
+        args={"repo_url":repo_url, "branch":branch, "connection_id":connection_id, **options, **db_options}
         if confirm_token:
             Mcp_Service.services_mcp_consume(store, confirm_token, "deploy", args)
         await Mcp_Service.services_mcp_live_check(client, max_live)
@@ -351,11 +423,12 @@ class Mcp_Service:
             if github_id is not None:
                 body["github_installation_id"]=github_id
             body.update(options)
+            body.update(db_options)
             raw=await client.client_request("POST", "/api/deploys", json=body)
             return Mcp_Service.services_mcp_done(raw)
 
-        estimate=await Mcp_Service.services_mcp_estimate(client, options)
         advice=await Mcp_Service.services_mcp_analyze(client, repo_url, branch, github_id)
+        estimate=await Mcp_Service.services_mcp_estimate(client, options, Mcp_Service.services_mcp_wants_database(advice, db_options))
         spec=f"추천 사양 {advice.get('tier') or '알 수 없음'}"
         if advice.get("cpu") and advice.get("memory"):
             spec+=f" (CPU {advice['cpu']}, 메모리 {advice['memory']})"
@@ -367,10 +440,15 @@ class Mcp_Service:
         if label:
             summary+=f" 연결: {label}."
         summary+="\n" + "\n".join(Mcp_Service.services_mcp_cost_lines(estimate))
+        db_lines=Mcp_Service.services_mcp_db_lines(advice, db_options)
+        if db_lines:
+            summary+="\n" + "\n".join(db_lines)
         warnings=[
             "ECR·ECS 서비스·ALB가 만들어지고 떠 있는 동안 요금이 계속 나옵니다.",
             "멈추거나 삭제하기 전까지 요금이 계속됩니다. 끝나면 stop_deploy 또는 delete_deploy 를 쓰세요.",
         ]
+        if db_options.get("db_delete_policy") == "drop" and db_options.get("db_mode") != "none":
+            warnings.append(DROP_WARNING + " (이 배포를 삭제할 때 delete_deploy 가 한 번 더 확인합니다)")
         warnings.extend(f"확인 필요: {guard_text_clip(item)}" for item in advice.get("unknowns") or [])
         return Mcp_Service.services_mcp_preview(store, "deploy", args, summary, warnings)
 
@@ -425,7 +503,67 @@ class Mcp_Service:
     ) -> dict:
         return await Mcp_Service.services_mcp_action(client, store, "start_deploy", d_id, confirm_token, max_live)
 
-    # 삭제 (미리보기 → 확인 → 실행)
+    # 삭제 결과의 DB 부분 - 응답의 database 에서 정책·남은 스냅샷만 (식별자 목록은 개수로)
     @staticmethod
-    async def services_mcp_delete(client:Wizard_Client, store:Confirm_Store, d_id:int, confirm_token:str|None=None) -> dict:
-        return await Mcp_Service.services_mcp_action(client, store, "delete_deploy", d_id, confirm_token)
+    def services_mcp_delete_database(raw:dict) -> dict|None:
+        database=raw.get("database")
+        if not database:
+            return None
+        result={
+            "policy":database.get("policy"),
+            "snapshot_id":guard_text_clip(database["snapshot_id"]) if database.get("snapshot_id") else None,
+            "deleted_count":len(database.get("deleted") or []),
+            "kept_count":len(database.get("kept") or []),
+        }
+        # 서버가 DB 처리를 백그라운드로 시작만 했으면 state(deleting) 가 온다 - 끝난 것이 아니니 그대로 알려 준다
+        if database.get("state"):
+            result["state"]=database["state"]
+        return result
+
+    # 삭제 (미리보기 → 확인 → 실행) - 지울 DB 가 있으면 정책(db_policy, 안 주면 기록된 값)이 미리보기와 토큰에 묶인다. drop 은 확인 토큰을 두 번 거친다
+    @staticmethod
+    async def services_mcp_delete(client:Wizard_Client, store:Confirm_Store, d_id:int, confirm_token:str|None=None, db_policy:str|None=None) -> dict:
+        db_options=Mcp_Service.services_mcp_db_options(None, db_policy)
+        target=await client.client_request("GET", f"/api/deploys/{d_id}")
+        database=target.get("database") or {}
+        if database.get("state") in DB_NOTHING_TO_DELETE:
+            return await Mcp_Service.services_mcp_action(client, store, "delete_deploy", d_id, confirm_token)
+
+        policy=db_options.get("db_delete_policy") or database.get("delete_policy") or "snapshot"
+        if policy not in DB_POLICIES:
+            raise Wizard_Error("DB 삭제 방식을 알 수 없습니다. db_policy 를 snapshot·keep·drop 중 하나로 주세요.")
+        args={"d_id":d_id, "db_policy":policy}
+        # drop 만 두 단계 - 첫 토큰은 두 번째 미리보기를 열고, 두 번째 토큰만 삭제를 실행한다 (토큰은 단계가 다른 인자에 묶여 있어 서로 바꿔 쓸 수 없다)
+        first_args={**args, "confirm_step":1}
+        last_args={**args, "confirm_step":2} if policy == "drop" else args
+
+        if confirm_token:
+            if store.store_consume(confirm_token, "delete_deploy", last_args):
+                query="?db_policy=drop&confirm_drop=true" if policy == "drop" else f"?db_policy={policy}"
+                raw=await client.client_request("DELETE", f"/api/deploys/{d_id}{query}") or {}
+                result={
+                    "status":"done",
+                    "message":guard_text_clip(raw.get("message") or "삭제했습니다."),
+                    "deleted_count":len(raw.get("deleted") or []),
+                }
+                database_result=Mcp_Service.services_mcp_delete_database(raw)
+                if database_result:
+                    result["database"]=database_result
+                return result
+            if policy == "drop" and store.store_consume(confirm_token, "delete_deploy", first_args):
+                summary=f"배포 {d_id}번 ({target.get('repo_url')}) 의 DB를 스냅샷 없이 지웁니다. {DROP_SECOND_WARNING}."
+                preview=Mcp_Service.services_mcp_preview(store, "delete_deploy", last_args, summary,
+                                                         [DROP_WARNING, "한 번 더 승인하면 DB가 바로 지워집니다. 사용자가 다시 한 번 명시적으로 승인한 뒤에만 진행하세요"])
+                preview["confirm_step"]="2/2"
+                return preview
+            raise Wizard_Error(TOKEN_ERROR)
+
+        current=Mcp_Service.services_mcp_summary(target)
+        summary=f"배포 {d_id}번 ({current['repo_url']}, 지금 상태 {current['status']}) 을 삭제합니다. {DB_POLICY_NOTES[policy]}."
+        warnings=list(ACTION_SPECS["delete_deploy"][3])
+        if policy == "drop":
+            warnings.append(DROP_WARNING + " 이 승인 뒤에 한 번 더 확인합니다")
+        preview=Mcp_Service.services_mcp_preview(store, "delete_deploy", first_args if policy == "drop" else args, summary, warnings)
+        if policy == "drop":
+            preview["confirm_step"]="1/2"
+        return preview

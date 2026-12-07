@@ -98,8 +98,8 @@ def test_alarm_state_none_when_arn_without_cluster():
 def test_alarm_template_v5_has_recovery_read():
     template=(Path(accounts_module.__file__).parent / "cloudformation" / "deploy_wizard_role.yaml").read_text(encoding="utf-8")
 
-    assert accounts_module.TEMPLATE_VERSION == 5
-    assert f"- Key: {accounts_module.TEMPLATE_VERSION_TAG}\n          Value: '5'\n" in template
+    assert accounts_module.TEMPLATE_VERSION >= 5
+    assert f"- Key: {accounts_module.TEMPLATE_VERSION_TAG}\n          Value: '{accounts_module.TEMPLATE_VERSION}'\n" in template
     assert "Sid: RecoveryRead" in template
     assert "- cloudwatch:DescribeAlarms" in template
     assert "- ecs:DescribeServices" in template

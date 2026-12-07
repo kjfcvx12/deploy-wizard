@@ -25,6 +25,9 @@ CONFIRM_FLOW=(
     "지원하지 않으면 미리보기와 confirm_token 을 돌려주니, 사용자가 명시적으로 승인한 뒤에만 같은 도구를 confirm_token 과 함께 다시 부른다."
 )
 
+# 직접 확인(elicitation)을 거치는 최대 횟수 - 삭제에서 drop 은 두 번
+MAX_CONFIRM_STEPS=2
+
 READ_ONLY=ToolAnnotations(read_only_hint=True)
 ADDITIVE=ToolAnnotations(read_only_hint=False, destructive_hint=False)
 DESTRUCTIVE=ToolAnnotations(read_only_hint=False, destructive_hint=True)
@@ -52,20 +55,23 @@ def server_confirm_message(preview:dict) -> str:
 
 
 # 행동 도구 공통 흐름 - 토큰이 있으면 그대로 실행, 없으면 미리보기 후 elicitation 으로 직접 확인하고 안 되면 토큰 미리보기를 돌려준다
+# 승인한 뒤에도 또 확인이 필요하면(DB 를 스냅샷 없이 지우는 삭제) 두 번째 미리보기를 다시 묻는다 - 확인은 두 번을 넘지 않는다
 async def server_action(ctx:Context, store:Confirm_Store, call:Callable[[str|None], Awaitable[dict]], confirm_token:str|None) -> dict:
     if confirm_token:
         return await server_run(call(confirm_token))
     preview=await server_run(call(None))
-    if preview.get("status") != "confirmation_required":
-        return preview
-    try:
-        answer=await ctx.elicit(server_confirm_message(preview), Confirm_Schema)
-    except MCPError:
-        return preview
-    if answer.action == "accept" and answer.data.ok is True:
-        return await server_run(call(preview["confirm_token"]))
-    store.store_discard(preview["confirm_token"])
-    return {"status":"cancelled", "message":CANCELLED_MESSAGE}
+    for _ in range(MAX_CONFIRM_STEPS):
+        if preview.get("status") != "confirmation_required":
+            return preview
+        try:
+            answer=await ctx.elicit(server_confirm_message(preview), Confirm_Schema)
+        except MCPError:
+            return preview
+        if not (answer.action == "accept" and answer.data.ok is True):
+            store.store_discard(preview["confirm_token"])
+            return {"status":"cancelled", "message":CANCELLED_MESSAGE}
+        preview=await server_run(call(preview["confirm_token"]))
+    return preview
 
 
 # 도구 13개를 등록한 MCP 서버를 만든다 - 한도·유효 시간은 인자가 아니라 여기서만 정한다
@@ -145,7 +151,9 @@ def build_server(client:Wizard_Client, store:Confirm_Store, max_live:int=3) -> M
             "미리보기에 구성 요소별 시간당 가격과 한 달 금액이 나온다. "
             "cpu·memory 는 사양 프리셋(CPU 단위/MiB) 중 하나로 256/512, 512/1024, 1024/2048, 2048/4096 이고 둘 다 주거나 둘 다 뺀다(빼면 기본 사양). "
             "planned_hours 는 예정 사용 시간(시간)이며, 넘기면 알림만 가고 자동으로 끄지 않는다. "
-            "자동 증설은 사용자가 고르는 AWS 설정이다: min_tasks·max_tasks·scale_metric(AVERAGE_CPU, AVERAGE_MEMORY, REQUEST_COUNT_PER_TARGET 중 하나)·scale_target 네 값을 모두 주거나 모두 빼며 max_tasks 는 4 이하다."
+            "자동 증설은 사용자가 고르는 AWS 설정이다: min_tasks·max_tasks·scale_metric(AVERAGE_CPU, AVERAGE_MEMORY, REQUEST_COUNT_PER_TARGET 중 하나)·scale_target 네 값을 모두 주거나 모두 빼며 max_tasks 는 4 이하다. "
+            "앱이 PostgreSQL 을 쓰면 DB(RDS)를 만들 수 있고 DB 요금이 따로 나온다: db_mode 는 create(DB 만들기)·none(DB 없이 배포), 빼면 배포 중 사용자에게 묻는다. "
+            "db_delete_policy 는 나중에 삭제할 때 DB 를 어떻게 할지 - snapshot(기본, 스냅샷 남기고 삭제)·keep(DB 남김, 요금 계속)·drop(스냅샷 없이 영구 삭제)."
         ),
         annotations=ADDITIVE,
     )
@@ -162,13 +170,15 @@ def build_server(client:Wizard_Client, store:Confirm_Store, max_live:int=3) -> M
         max_tasks:int|None=None,
         scale_metric:str|None=None,
         scale_target:int|None=None,
+        db_mode:str|None=None,
+        db_delete_policy:str|None=None,
     ) -> dict[str, Any]:
         return await server_action(
             ctx,
             store,
             lambda token:Mcp_Service.services_mcp_deploy(
                 client, store, repo_url, branch, connection_id, token, max_live,
-                cpu, memory, planned_hours, min_tasks, max_tasks, scale_metric, scale_target,
+                cpu, memory, planned_hours, min_tasks, max_tasks, scale_metric, scale_target, db_mode, db_delete_policy,
             ),
             confirm_token,
         )
@@ -210,12 +220,14 @@ def build_server(client:Wizard_Client, store:Confirm_Store, max_live:int=3) -> M
         name="delete_deploy",
         description=(
             "배포와 그 AWS 리소스(ECS 서비스·ECR 이미지)를 지운다. 되돌릴 수 없다. 다시 쓰려면 처음부터 배포해야 한다. "
+            "DB(RDS)가 있으면 db_policy 로 어떻게 할지 고른다 - snapshot(기본, DB는 지우고 스냅샷만 남김)·keep(DB 남김, 요금 계속)·drop(DB와 스냅샷까지 영구 삭제). 안 주면 배포에 기록된 값을 쓴다. "
+            "drop 은 확인이 두 번이다: 첫 승인 뒤 두 번째 미리보기(confirm_step 2/2)가 다시 나오고, 사용자가 그것도 명시적으로 승인해야 지워진다. "
             + CONFIRM_FLOW
         ),
         annotations=DESTRUCTIVE,
     )
-    async def server_tool_delete_deploy(ctx:Context, d_id:int, confirm_token:str|None=None) -> dict[str, Any]:
-        return await server_action(ctx, store, lambda token:Mcp_Service.services_mcp_delete(client, store, d_id, token), confirm_token)
+    async def server_tool_delete_deploy(ctx:Context, d_id:int, confirm_token:str|None=None, db_policy:str|None=None) -> dict[str, Any]:
+        return await server_action(ctx, store, lambda token:Mcp_Service.services_mcp_delete(client, store, d_id, token, db_policy), confirm_token)
 
     return srv
 

@@ -23,7 +23,7 @@ class Deploy(Base):
     app_dir: Mapped[Optional[str]] = mapped_column(String(255))
 
     status: Mapped[str] = mapped_column(String(20), nullable=False, default='queued')
-    # queued|cloning|analyzing|generating|building|pushing|needs_input|deploying|running|failed|stopped|deleting|deleted
+    # queued|cloning|analyzing|generating|building|pushing|provisioning_db|needs_input|deploying|running|failed|stopped|deleting|deleted
 
     dockerfile: Mapped[Optional[str]] = mapped_column(Text)
     dockerfile_source: Mapped[Optional[str]] = mapped_column(String(20))
@@ -75,6 +75,16 @@ class Deploy(Base):
     # running 이 된 시각 (UTC) - 비어 있을 때만 채우고, 멈춤·삭제·서비스 없는 실패 때 비운다 (살아 있는 서비스의 재배포·복구는 이어서 센다)
     running_since: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
     plan_notified_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
+
+    # M7 RDS - 데이터베이스를 만들지 고른 값. NULL 이면 아직 묻지 않은 것. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    db_mode: Mapped[Optional[str]] = mapped_column(String(10))
+    # create|none
+    # 만들 때 고른 DB 삭제 방식 - DB 줄은 분석이 DB 를 감지할 때 생기므로 그때까지 여기에 둔다 (services_database_prepare 가 줄에 복사한다)
+    db_delete_policy: Mapped[Optional[str]] = mapped_column(String(10))
+    # snapshot|keep|drop
+    # 떠 있는 서비스가 있는 배포를 파이프라인이 다시 돌리기 시작할 때 남기는, 서비스가 지금 실제로 쓰는 값 (JSON 문자열, features/deploys/pipeline.py 의 LIVE_SNAPSHOT_FIELDS).
+    # 파이프라인은 단계마다 기록(commit_sha·image_uri·port 등)을 새 빌드 값으로 덮으므로 DB 선택을 취소할 때 이 값으로 되돌린다. running 에 닿거나 서비스를 내리면 비운다. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    live_snapshot: Mapped[Optional[str]] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())

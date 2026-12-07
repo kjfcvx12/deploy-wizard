@@ -5,6 +5,7 @@ import { accountApi } from '../../api'
 import { AWS_STATUS_LABEL, CLEANUP_TEXT, DELETE_TEXT } from '../../accounts/constants'
 import { awsVerifiedNotice, cleanupNotice, STACK_UPDATED_NOTICE } from '../../accounts/notices'
 import { confirmAction } from '../../confirm'
+import { dbLeftoverNotice } from '../../databaseLogic'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../../theme'
 import { Button, Notice } from '../ui'
 import AwsGuide from './AwsGuide'
@@ -154,7 +155,10 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
       confirmText: '연결 해제',
       onConfirm: () => {
         run(async () => {
-          await accountApi.deleteAws(account.a_id)
+          const result = await accountApi.deleteAws(account.a_id)
+          // 지운 계정에 DB 자원이 남았으면 알린다 - 서버는 지우지 않고 알려 줄 뿐이다
+          const leftover = dbLeftoverNotice(result?.leftover_database_resources)
+          if (leftover) setNotice(leftover)
           await reload()
         })
       },

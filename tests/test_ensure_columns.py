@@ -226,3 +226,38 @@ def test_ensure_columns_adds_binding_and_flag(tmp_path):
         assert ensure_columns(conn) == []
 
     engine.dispose()
+
+
+# M7 RDS - 옛 deploys 에 db_mode 열이 더해진다 (기존 행은 null = 아직 안 물음)
+def test_ensure_columns_adds_db_mode(tmp_path):
+    engine=create_engine(make_old_db(tmp_path / "old8.db"))
+
+    with engine.begin() as conn:
+        assert "db_mode" not in {c["name"] for c in inspect(conn).get_columns("deploys")}
+        added=ensure_columns(conn)
+
+        assert "deploys.db_mode" in added
+        assert "db_mode" in ENSURE_COLUMNS["deploys"]
+        assert conn.execute(text("SELECT db_mode FROM deploys")).scalar() is None
+        assert ensure_columns(conn) == []
+
+    engine.dispose()
+
+
+# M7 RDS - need_json 열이 생기기 전의 deploy_databases 표에 열이 더해진다 (기존 행은 null)
+def test_ensure_columns_adds_need_json_to_deploy_databases(tmp_path):
+    from features.databases import models as database_models  # noqa: F401 - Base.metadata 가 deploy_databases 를 알게 한다
+
+    engine=create_engine(make_old_db(tmp_path / "old9.db"))
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE deploy_databases (d_db_id INTEGER PRIMARY KEY, d_id INTEGER NOT NULL, engine VARCHAR(20) NOT NULL DEFAULT 'postgres')")
+        conn.exec_driver_sql("INSERT INTO deploy_databases (d_id) VALUES (1)")
+        added=ensure_columns(conn)
+
+        assert "deploy_databases.need_json" in added
+        assert ENSURE_COLUMNS["deploy_databases"] == ["need_json"]
+        assert conn.execute(text("SELECT need_json FROM deploy_databases")).scalar() is None
+        assert ensure_columns(conn) == []
+
+    engine.dispose()

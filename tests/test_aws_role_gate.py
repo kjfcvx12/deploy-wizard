@@ -1,3 +1,4 @@
+import json
 import pytest
 import pytest_asyncio
 from botocore.exceptions import ClientError
@@ -398,3 +399,135 @@ async def test_binding_check_cleanup_refuses_never_verified_account(aws, monkeyp
                 await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
         for a_id in (earlier, verified):
             await Aws_Account_Service.services_aws_account_binding_check(db, a_id, None, u_id, cleanup=True)
+
+
+# ---- M7 DB 권한 관문 (템플릿 v6) - 연결된 계정의 스택이 v6 미만이면 DB 를 만들기 전에 한국어로 멈춘다. AWS 는 가짜 ----
+
+# 위임 역할 태그를 돌려주는 가짜 세션 - version 이 None 이면 태그가 없는 옛 스택, error 가 있으면 그 오류를 낸다
+class Fake_Version_Iam:
+    def __init__(self, version:int|None=None, error:ClientError|None=None):
+        self.version=version
+        self.error=error
+        self.asked=[]
+
+    def get_role(self, RoleName):
+        self.asked.append(RoleName)
+        if self.error:
+            raise self.error
+        tags=[{"Key": "managed-by", "Value": "deploy-wizard"}]
+        if self.version is not None:
+            tags.append({"Key": "template-version", "Value": str(self.version)})
+        return {"Role": {"RoleName": RoleName, "Tags": tags}}
+
+
+class Fake_Version_Session:
+    def __init__(self, iam:Fake_Version_Iam):
+        self.iam=iam
+
+    def client(self, name):
+        assert name == "iam"
+        return self.iam
+
+
+async def connected_account_id() -> int:
+    from features.accounts.models import Aws_Account
+
+    async with AsyncSessionLocal() as db:
+        account=Aws_Account(label="mine", role_arn=ROLE_ARN, aws_account_id=USER_ACCOUNT, external_id_encrypted="x", status="verified")
+        db.add(account)
+        await db.commit()
+        return account.a_id
+
+
+# v5 스택(DB 권한 없음) - 한국어 안내와 고칠 곳(설정 > 계정 연결 > 스택 업데이트)을 담아 멈춘다. v6 이상이면 통과
+@pytest.mark.asyncio
+async def test_db_feature_blocked_with_korean_message_on_v5_account(aws):
+    from features.accounts.services import Aws_Account_Service, Aws_Template_Outdated
+
+    a_id=await connected_account_id()
+
+    async with AsyncSessionLocal() as db:
+        with pytest.raises(Aws_Template_Outdated) as raised:
+            await Aws_Account_Service.services_aws_account_assert_db_template(db, Fake_Version_Session(Fake_Version_Iam(5)), a_id)
+
+    message=str(raised.value)
+    assert message == ("이 계정은 DB 권한이 없는 옛 템플릿(v5)이에요. [스택 업데이트] 후 다시 시도하세요 "
+                       "(설정 > 계정 연결 > 스택 업데이트)")
+    assert isinstance(raised.value, ValueError)
+
+    async with AsyncSessionLocal() as db:
+        for version in (6, 7):
+            iam=Fake_Version_Iam(version)
+            assert await Aws_Account_Service.services_aws_account_assert_db_template(db, Fake_Version_Session(iam), a_id) is None
+            assert iam.asked == ["DeployWizardCrossAccountRole"]
+
+
+# 버전 표시 전 스택(태그 없음·읽기 권한 없음)도 막는다. 버전을 못 읽은 일시 오류는 막지 않는다 (진짜 권한 부족은 DB 호출의 AccessDenied 가 같은 안내로 받는다)
+@pytest.mark.asyncio
+async def test_db_gate_treats_untagged_stack_as_old_and_ignores_transient_errors(aws):
+    from features.accounts.services import Aws_Account_Service, Aws_Template_Outdated
+
+    a_id=await connected_account_id()
+
+    async with AsyncSessionLocal() as db:
+        for iam in (Fake_Version_Iam(None), Fake_Version_Iam(error=access_denied())):
+            with pytest.raises(Aws_Template_Outdated) as raised:
+                await Aws_Account_Service.services_aws_account_assert_db_template(db, Fake_Version_Session(iam), a_id)
+            assert "옛 템플릿(버전 표시 전)" in str(raised.value)
+
+        throttled=ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, "GetRole")
+        assert await Aws_Account_Service.services_aws_account_assert_db_template(db, Fake_Version_Session(Fake_Version_Iam(error=throttled)), a_id) is None
+
+
+# 서버 자신의 계정(개발·소유자 배포, 연결 없음)은 버전이 없다 - 관문이 AWS 를 부르지도 않고 통과시킨다
+@pytest.mark.asyncio
+async def test_own_account_not_gated(aws):
+    from features.accounts.services import Aws_Account_Service
+
+    class Exploding_Session:
+        def client(self, name):
+            raise AssertionError("서버 계정은 버전을 묻지 않는다")
+
+    async with AsyncSessionLocal() as db:
+        assert await Aws_Account_Service.services_aws_account_assert_db_template(db, Exploding_Session(), None) is None
+
+
+# 개발 실행 역할 준비 스크립트 - 실행 역할에만 우리 접두어 비밀 읽기를 붙이고 (두 번 해도 같은 정책), 인프라 역할에는 붙이지 않는다. AWS 는 가짜
+def test_setup_roles_gives_execution_role_only_our_secret_read():
+    from scripts import setup_roles
+
+    class Fake_Role_Iam:
+        class exceptions:
+            class NoSuchEntityException(Exception):
+                pass
+
+        def __init__(self):
+            self.puts=[]
+
+        def get_role(self, RoleName):
+            return {"Role": {"Arn": f"arn:aws:iam::123456789012:role/{RoleName}"}}
+
+        def attach_role_policy(self, **kwargs):
+            pass
+
+        def put_role_policy(self, **kwargs):
+            self.puts.append(kwargs)
+
+    class Fake_Role_Session:
+        def __init__(self, iam):
+            self.iam=iam
+
+        def client(self, name):
+            return self.iam
+
+    iam=Fake_Role_Iam()
+    for _ in range(2):
+        for role in setup_roles.ROLES:
+            setup_roles.setup_role(Fake_Role_Session(iam), role)
+
+    assert len(iam.puts) == 2 and iam.puts[0] == iam.puts[1]
+    put=iam.puts[0]
+    assert put["RoleName"] == "ecsTaskExecutionRole" and put["PolicyName"] == "DeployWizardReadOwnSecrets"
+    statement=json.loads(put["PolicyDocument"])["Statement"]
+    assert statement == [{"Sid": "ReadDeployWizardSecrets", "Effect": "Allow", "Action": "secretsmanager:GetSecretValue",
+                          "Resource": "arn:aws:secretsmanager:*:123456789012:secret:deploy-wizard/*"}]

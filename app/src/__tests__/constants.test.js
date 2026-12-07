@@ -11,7 +11,7 @@ describe('deploys 상수', () => {
   })
 
   test('진행 중 상태', () => {
-    for (const s of ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'deploying', 'deleting']) {
+    for (const s of ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting']) {
       expect(isProgress(s)).toBe(true)
     }
     for (const s of ['running', 'failed', 'stopped', 'deleted']) expect(isProgress(s)).toBe(false)
@@ -20,11 +20,11 @@ describe('deploys 상수', () => {
   test('STATUS_LABEL', () => {
     expect(STATUS_LABEL.needs_input).toBe('입력 필요')
     expect(STATUS_LABEL.running).toBe('정상')
-    expect(Object.keys(STATUS_LABEL)).toHaveLength(13)
+    expect(Object.keys(STATUS_LABEL)).toHaveLength(14)
   })
 
-  test('STEPS 는 클론부터 완료까지 7단계', () => {
-    expect(STEPS.map((s) => s.key)).toEqual(['cloning', 'analyzing', 'generating', 'building', 'pushing', 'deploying', 'running'])
+  test('STEPS 는 클론부터 완료까지 8단계', () => {
+    expect(STEPS.map((s) => s.key)).toEqual(['cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'running'])
   })
 
   test('repoName', () => {

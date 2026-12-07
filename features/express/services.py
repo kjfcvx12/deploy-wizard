@@ -25,6 +25,8 @@ SCALING_KEYS=("minTaskCount", "maxTaskCount", "autoScalingMetric", "autoScalingT
 DEPLOY_SINCE_SKEW_SECONDS=10
 # 경보가 꺼진 것으로 보는 상태 - INSUFFICIENT_DATA 는 아직 판단할 데이터가 없다는 뜻이라 막지 않는다
 ALARM_CLEAR_STATES={"OK", "INSUFFICIENT_DATA"}
+# 태그 목록에서 DB 쪽 자원인 종류 - 정리 스크립트가 지우는 차례(DB 인스턴스 -> 스냅샷·서브넷 그룹·보안그룹 -> 비밀)와 같은 순서
+DATABASE_KINDS=("rds_instance", "rds_snapshot", "rds_subnet_group", "security_group", "secret")
 
 
 class Express_Error(Exception):
@@ -46,18 +48,22 @@ class Express_Service:
 
     # 서비스 생성 - role_arns 는 연결된 사용자 계정(M6)에 배포할 때만 넘긴다. 없으면 .env 의 개발 계정 역할
     # cpu·memory 는 인자 > .env 값(둘 다 있고 프리셋 쌍일 때만) > 보내지 않음. scaling 은 SCALING_KEYS 4개가 모두 있을 때만 scalingTarget 으로 보낸다 (처음 만들 때만 - 갱신은 사양을 바꾸지 않는다)
+    # secrets 는 {변수 이름: 비밀 참조(valueFrom)} - 값이 아니라 참조만 보낸다. network 는 networkConfiguration 그대로 (비었으면 보내지 않아 Express 기본값)
     @staticmethod
     def services_express_create(session:boto3.Session, service_name:str, image_uri:str, port:int,
                                 health_check_path:str="/", environment:dict[str, str]|None=None,
                                 role_arns:tuple[str, str]|None=None,
                                 on_progress:Callable[[str], None]|None=None,
-                                cpu:str|None=None, memory:str|None=None, scaling:dict|None=None) -> Express_Status:
+                                cpu:str|None=None, memory:str|None=None, scaling:dict|None=None,
+                                secrets:dict[str, str]|None=None, network:dict|None=None) -> Express_Status:
         execution_role_arn, infrastructure_role_arn=role_arns or Express_Service.services_express_check_roles()
         ecs=session.client("ecs")
 
         primary_container={"image": image_uri, "containerPort": port}
         if environment:
             primary_container["environment"]=[{"name": k, "value": v} for k, v in environment.items()]
+        if secrets:
+            primary_container["secrets"]=[{"name": k, "valueFrom": v} for k, v in secrets.items()]
 
         params={
             "executionRoleArn": execution_role_arn,
@@ -67,6 +73,9 @@ class Express_Service:
             "primaryContainer": primary_container,
             "tags": settings.managed_tags,
         }
+
+        if network:
+            params["networkConfiguration"]=network
 
         # 배포별 사양이 없을 때만 .env 를 본다 - 비용 추정(Pricing_Service.services_pricing_default_spec)과 같은 규칙. 쌍이 틀렸으면 무시하고 경고
         if not cpu and not memory:
@@ -106,15 +115,18 @@ class Express_Service:
         return Express_Service.services_express_to_status(result["service"])
 
 
-    # 새 이미지로 재배포 - primaryContainer 를 통째로 바꾸므로 환경변수도 매번 다시 보낸다
+    # 새 이미지로 재배포 - primaryContainer 를 통째로 바꾸므로 환경변수와 비밀 참조도 매번 다시 보낸다
     @staticmethod
     def services_express_update(session:boto3.Session, service_arn:str, image_uri:str, port:int,
-                                health_check_path:str="/", environment:dict[str, str]|None=None) -> None:
+                                health_check_path:str="/", environment:dict[str, str]|None=None,
+                                secrets:dict[str, str]|None=None) -> None:
         ecs=session.client("ecs")
 
         primary_container={"image": image_uri, "containerPort": port}
         if environment:
             primary_container["environment"]=[{"name": k, "value": v} for k, v in environment.items()]
+        if secrets:
+            primary_container["secrets"]=[{"name": k, "valueFrom": v} for k, v in secrets.items()]
 
         ecs.update_express_gateway_service(
             serviceArn=service_arn,
@@ -148,6 +160,24 @@ class Express_Service:
             pass
 
         return status
+
+
+    # 작업이 쓰는 보안그룹 - describe 응답의 activeConfigurations[].networkConfiguration.securityGroups 합집합 (순서 유지, 중복 없음). 못 읽으면 빈 목록
+    # 응답에 이 값이 실제로 채워져 오는지는 아직 확인 전이다 (docs/aws-notes.md M7)
+    @staticmethod
+    def services_express_task_security_groups(session:boto3.Session, service_arn:str) -> list[str]:
+        try:
+            service=session.client("ecs").describe_express_gateway_service(serviceArn=service_arn).get("service") or {}
+        except (ClientError, BotoCoreError) as e:
+            logger.warning("작업 보안그룹 읽기 실패, 빈 목록으로 본다 (%s) :%s", service_arn, e)
+            return []
+
+        groups=[]
+        for config in service.get("activeConfigurations") or []:
+            for group in (config.get("networkConfiguration") or {}).get("securityGroups") or []:
+                if group not in groups:
+                    groups.append(group)
+        return groups
 
 
     # 응답 -> Express_Status
@@ -286,7 +316,47 @@ class Express_Service:
         ecs.delete_express_gateway_service(serviceArn=service_arn)
 
 
-    # 우리 태그가 붙은 리소스 찾기 - 정리 스크립트용 (기획서 05장)
+    # 태그 API 가 돌려준 ARN 의 종류 - 모르는 것은 None (엉뚱한 지우기 경로로 가지 않게 목록에서 뺀다). 이름은 정리 스크립트가 호출 인자로 쓴다
+    # RDS·비밀·보안그룹의 필터 문자열은 ARN 에 들어 있는 서비스·종류 그대로다 (rds:db·rds:snapshot·rds:subgrp·secretsmanager:secret·ec2:security-group)
+    @staticmethod
+    def services_express_resource_of(arn:str) -> Express_Resource | None:
+        parts=arn.split(":", 5)
+        if len(parts) < 6:
+            return None
+        service, rest=parts[2], parts[5]
+
+        if service == "ecs":
+            return Express_Resource(kind="ecs_service", arn=arn, name=arn.split("/", 1)[-1])
+        if service == "ecr":
+            return Express_Resource(kind="ecr_repository", arn=arn, name=arn.split("/", 1)[-1])
+        if service == "rds":
+            kind, _, name=rest.partition(":")
+            # 자동 스냅샷(이름이 rds: 로 시작)은 우리가 만든 것도 지울 수 있는 것도 아니다
+            if kind == "db" and name:
+                return Express_Resource(kind="rds_instance", arn=arn, name=name)
+            if kind == "snapshot" and name and not name.startswith("rds:"):
+                return Express_Resource(kind="rds_snapshot", arn=arn, name=name)
+            if kind == "subgrp" and name:
+                return Express_Resource(kind="rds_subnet_group", arn=arn, name=name)
+            return None
+        if service == "secretsmanager" and rest.startswith("secret:"):
+            # 비밀 ARN 은 이름 뒤에 AWS 가 "-" 와 6글자를 붙인다
+            name=rest[len("secret:"):]
+            if len(name) > 7 and name[-7] == "-":
+                name=name[:-7]
+            return Express_Resource(kind="secret", arn=arn, name=name)
+        if service == "ec2" and rest.startswith("security-group/"):
+            return Express_Resource(kind="security_group", arn=arn, name=rest.split("/", 1)[1])
+        return None
+
+
+    # 화면·로그에 보일 한 줄 - 비밀은 ARN 대신 이름만 (ARN 은 비밀 이름을 그대로 담고 있어 출력에 남기지 않는다), 나머지는 ARN
+    @staticmethod
+    def services_express_resource_label(resource:Express_Resource) -> str:
+        return f"[{resource.kind}] {resource.name if resource.kind == 'secret' else resource.arn}"
+
+
+    # 우리 태그가 붙은 리소스 찾기 - 정리 스크립트용 (기획서 05장). ECS 서비스·ECR 저장소에 더해 DB 자원(RDS 인스턴스·스냅샷·서브넷 그룹, 비밀, 보안그룹)도 본다
     @staticmethod
     def services_express_list_managed(session:boto3.Session) -> list[Express_Resource]:
         tagging=session.client("resourcegroupstaggingapi")
@@ -295,14 +365,14 @@ class Express_Service:
         paginator=tagging.get_paginator("get_resources")
         pages=paginator.paginate(
             TagFilters=[{"Key": settings.managed_tag_key, "Values": [settings.managed_tag_value]}],
-            ResourceTypeFilters=["ecs:service", "ecr:repository"],
+            ResourceTypeFilters=["ecs:service", "ecr:repository", "rds:db", "rds:snapshot", "rds:subgrp", "secretsmanager:secret", "ec2:security-group"],
         )
 
         for page in pages:
             for item in page["ResourceTagMappingList"]:
-                arn=item["ResourceARN"]
-                kind="ecs_service" if ":ecs:" in arn else "ecr_repository"
-                resources.append(Express_Resource(kind=kind, arn=arn, name=arn.split("/", 1)[-1]))
+                resource=Express_Service.services_express_resource_of(item["ResourceARN"])
+                if resource is not None:
+                    resources.append(resource)
 
         return Express_Service.services_express_drop_gone(session, resources)
 

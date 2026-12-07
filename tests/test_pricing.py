@@ -10,7 +10,7 @@ from httpx import AsyncClient, ASGITransport
 from shared.settings import settings
 
 from features.pricing import services as pricing_services
-from features.pricing.scheme import Price_Table
+from features.pricing.scheme import Price_Table, Rds_Price_Table
 from features.pricing.services import Pricing_Service
 
 # 가격 파일 읽기와 캐시 시험 - 가짜 가격 JSON 과 가짜 fetch 만 쓴다 (진짜 네트워크 없음)
@@ -736,3 +736,250 @@ def test_pricing_preset_pairs_are_shared_with_specs_module():
     from shared.specs import SPEC_PAIRS
 
     assert [(cpu, memory) for cpu, memory, _ in pricing_services.SPEC_PRESETS] == list(SPEC_PAIRS)
+
+
+# ---- RDS(DB) 비용 줄 ----
+
+# 가짜 RDS 가격 파일 만들기 - rows 는 (usagetype, productFamily, 요금, 속성 dict)
+def make_rds_file(rows, region=REGION):
+    products={}
+    on_demand={}
+    for i, (usage, family, price, extra) in enumerate(rows):
+        sku=f"RDS{i}"
+        attributes={"usagetype": usage, "regionCode": region, **extra}
+        products[sku]={"sku": sku, "productFamily": family, "attributes": attributes}
+        on_demand[sku]={f"{sku}.T": {"priceDimensions": {f"{sku}.T.D": {"unit": "Hrs", "pricePerUnit": {"USD": str(price)}}}}}
+    return {"publicationDate": "2026-11-12T00:00:00Z", "products": products, "terms": {"OnDemand": on_demand}}
+
+
+PG_SINGLE={"databaseEngine": "PostgreSQL", "deploymentOption": "Single-AZ"}
+RDS_ROWS=[
+    ("APN2-InstanceUsage:db.t4g.micro", "Database Instance", 0.0999, {**PG_SINGLE, "instanceType": "db.t4g.micro", "databaseEngine": "MySQL"}),
+    ("APN2-Multi-AZUsage:db.t4g.micro", "Database Instance", 0.0888, {**PG_SINGLE, "instanceType": "db.t4g.micro", "deploymentOption": "Multi-AZ"}),
+    ("APN2-InstanceUsage:db.t4g.small", "Database Instance", 0.0777, {**PG_SINGLE, "instanceType": "db.t4g.small"}),
+    ("APN2-InstanceUsage:db.t4g.micro", "Database Instance", 0.026, {**PG_SINGLE, "instanceType": "db.t4g.micro"}),
+    ("APN2-RDS:GP2-Storage", "Database Storage", 0.5, PG_SINGLE),
+    ("APN2-RDS:GP3-Storage", "Database Storage", 0.9, {**PG_SINGLE, "databaseEngine": "MySQL"}),
+    ("APN2-RDS:GP3-Storage", "Database Storage", 0.131, PG_SINGLE),
+    ("APN2-RDSCustom:ChargedBackupUsage", "Storage Snapshot", 0.777, {"databaseEngine": "Any"}),
+    ("APN2-RDS:ChargedBackupUsage", "Database Storage", 0.666, {"databaseEngine": "Any"}),
+    ("APN2-RDS:ChargedBackupUsage", "Storage Snapshot", 0.095, {"databaseEngine": "Any", "deploymentOption": "Single-AZ"}),
+]
+
+
+# 시험용 RDS 단가 표 - 값은 시험 안에서만 쓴다
+def make_rds_table(**overrides):
+    values={"region": REGION, "basis_date": "2026-11-12", "instance_class": "db.t4g.micro",
+            "instance_hour": 0.026, "storage_gb_month": 0.131, "snapshot_gb_month": 0.095}
+    values.update(overrides)
+    return Rds_Price_Table(**values)
+
+
+DB_NAMES=["RDS (PostgreSQL)", "RDS 저장소", "DB 스냅샷(멈춤 중)", "비밀 저장(Secrets Manager)"]
+
+
+def test_estimate_adds_database_lines():
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), database=True, rds=make_rds_table())
+    by_name={c.name: c for c in estimate.components}
+    assert [c.name for c in estimate.components][2:] == DB_NAMES
+    assert by_name["RDS (PostgreSQL)"].hourly_usd == 0.026
+    assert by_name["RDS (PostgreSQL)"].monthly_usd == 18.98
+    # 20GB x 0.131 = 2.62 / 730 = 0.003589
+    assert by_name["RDS 저장소"].monthly_usd == 2.62
+    assert by_name["RDS 저장소"].hourly_usd == 0.0036
+    assert by_name["DB 스냅샷(멈춤 중)"].monthly_usd == 1.9
+    assert "상한" in by_name["DB 스냅샷(멈춤 중)"].note
+    assert by_name["비밀 저장(Secrets Manager)"].monthly_usd == 0.4
+    # 켜져 있을 때 합계 = 0.036695 + 0.026 + 0.003589 + 0.000548 (스냅샷은 멈춰 있을 때만이라 뺀다)
+    assert estimate.hourly_usd == 0.0668
+    month=next(p for p in estimate.periods if p.label == "한 달")
+    # 26.78735 + 18.98 + 2.62 + 0.40 = 48.78735
+    assert month.usd == 48.79
+    assert estimate.total_is_partial is False
+    assert any("2026-11-12" in a for a in estimate.assumptions)
+    assert any("db.t4g.micro" in a and "20GB" in a for a in estimate.assumptions)
+
+
+def test_estimate_without_database_has_no_database_lines():
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), rds=make_rds_table())
+    assert len(estimate.components) == 2
+    assert estimate.total_is_partial is False
+    assert estimate.hourly_usd == 0.0367
+    assert all(c.monthly_usd is None and c.stopped_only is False for c in estimate.components)
+
+
+def test_estimate_database_stopped_differs_from_running():
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), database=True, rds=make_rds_table())
+    snapshot=next(c for c in estimate.components if c.name == "DB 스냅샷(멈춤 중)")
+    running=[c for c in estimate.components if not c.stopped_only]
+    assert snapshot.stopped_only is True
+    assert [c.name for c in estimate.components if c.stopped_only] == ["DB 스냅샷(멈춤 중)"]
+    # 켜져 있을 때 합계에는 스냅샷이 없다 (스냅샷 시간당 값을 더하면 달라진다)
+    assert abs(sum(c.hourly_usd for c in running) - estimate.hourly_usd) < 0.001
+    # 멈춰 있는 동안: 스냅샷 1.90 + 비밀 0.40 = 월 2.30 (DB·저장소 요금은 없다)
+    stopped=[a for a in estimate.assumptions if "멈춰 있는 동안" in a]
+    assert len(stopped) == 1 and "$2.30" in stopped[0]
+    assert estimate.stopped_monthly_usd == 2.3
+    assert Pricing_Service.services_pricing_estimate(make_table()).stopped_monthly_usd is None
+
+
+def test_estimate_missing_rds_price_marks_unknown_not_zero():
+    base=Pricing_Service.services_pricing_estimate(make_table())
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), database=True, rds=None)
+    by_name={c.name: c for c in estimate.components}
+    for name in ("RDS (PostgreSQL)", "RDS 저장소", "DB 스냅샷(멈춤 중)"):
+        assert by_name[name].hourly_usd is None, name
+        assert by_name[name].monthly_usd is None, name
+        assert "가격 미확인" in by_name[name].note, name
+    # 비밀 요금은 고정값이라 알고 있다
+    assert by_name["비밀 저장(Secrets Manager)"].monthly_usd == 0.4
+    assert estimate.total_is_partial is True
+    assert estimate.stopped_monthly_usd is None
+    # 가격을 아는 줄(Fargate·ALB)의 값과 계산은 그대로, DB 요금이 0으로 들어가지 않는다
+    assert [c.hourly_usd for c in estimate.components[:2]] == [c.hourly_usd for c in base.components]
+    assert estimate.hourly_usd == round(0.036695 + 0.4 / 730, 4)
+    assert any("가격 미확인" in a or "부분" in a for a in estimate.assumptions)
+    assert any("가격 미확인" in a and "멈춰 있는 동안" in a for a in estimate.assumptions)
+
+
+def test_estimate_rds_table_with_only_some_prices_marks_only_those():
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), database=True, rds=make_rds_table(snapshot_gb_month=None))
+    by_name={c.name: c for c in estimate.components}
+    assert by_name["RDS (PostgreSQL)"].hourly_usd == 0.026
+    assert by_name["DB 스냅샷(멈춤 중)"].hourly_usd is None
+    # 켜져 있을 때 합계는 빠진 것이 없다 (스냅샷은 합계에 들어가지 않는다)
+    assert estimate.total_is_partial is False
+    missing=make_rds_table(instance_hour=None)
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), database=True, rds=missing)
+    assert estimate.total_is_partial is True
+    assert next(c for c in estimate.components if c.name == "RDS (PostgreSQL)").hourly_usd is None
+
+
+def test_estimate_database_max_tasks_and_arm_include_database():
+    estimate=Pricing_Service.services_pricing_estimate(make_table(), max_tasks=2, database=True, rds=make_rds_table())
+    # 작업 2개 Fargate 0.0143 x 2 + ALB 0.0225 + DB (0.026 + 0.003589 + 0.000548)
+    fargate=0.25 * 0.04656 + 0.5 * 0.00511
+    expected=2 * fargate + 0.0225 + 0.026 + 2.62 / 730 + 0.4 / 730
+    assert estimate.max_hourly_usd == round(expected, 4)
+    assert estimate.arm64_hourly_usd is not None
+
+
+def test_pricing_rds_parse_picks_postgres_single_az_micro():
+    table=Pricing_Service.services_pricing_rds_parse(make_rds_file(RDS_ROWS), REGION)
+    assert table is not None
+    assert table.region == REGION
+    assert table.basis_date == "2026-11-12"
+    assert table.instance_class == "db.t4g.micro"
+    assert table.instance_hour == 0.026
+    assert table.storage_gb_month == 0.131
+    assert table.snapshot_gb_month == 0.095
+
+
+def test_pricing_rds_parse_missing_entries_are_none():
+    rows=[row for row in RDS_ROWS if "ChargedBackupUsage" not in row[0] and "InstanceUsage:db.t4g.micro" not in row[0]]
+    table=Pricing_Service.services_pricing_rds_parse(make_rds_file(rows), REGION)
+    assert table is not None
+    assert table.instance_hour is None and table.snapshot_gb_month is None
+    assert table.storage_gb_month == 0.131
+    assert Pricing_Service.services_pricing_rds_parse(make_rds_file([]), REGION) is None
+    assert Pricing_Service.services_pricing_rds_parse({}, REGION) is None
+    assert Pricing_Service.services_pricing_rds_parse(None, REGION) is None
+
+
+class Fake_Rds_Fetch:
+
+    def __init__(self, error=None, rows=None):
+        self.urls=[]
+        self.error=error
+        self.rows=RDS_ROWS if rows is None else rows
+
+    async def __call__(self, url):
+        self.urls.append(url)
+        if self.error:
+            raise self.error
+        return make_rds_file(self.rows, region=url.split("/current/")[1].split("/")[0])
+
+
+@pytest.mark.asyncio
+async def test_pricing_rds_table_fetches_caches_and_reuses(cache_tmp):
+    fetch=Fake_Rds_Fetch()
+    now=datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    first=await Pricing_Service.services_pricing_rds_table(fetch=fetch, now=now)
+    assert first is not None and first.instance_hour == 0.026
+    assert len(fetch.urls) == 1 and "AmazonRDS" in fetch.urls[0] and REGION in fetch.urls[0]
+    assert (cache_tmp / "pricing-rds-ap-northeast-2.json").exists()
+    second=await Pricing_Service.services_pricing_rds_table(fetch=fetch, now=now + timedelta(hours=23))
+    assert second == first and len(fetch.urls) == 1
+
+
+@pytest.mark.asyncio
+async def test_pricing_rds_table_failure_is_none_and_never_raises(cache_tmp):
+    failing=Fake_Rds_Fetch(error=RuntimeError("network down"))
+    assert await Pricing_Service.services_pricing_rds_table(fetch=failing) is None
+    assert await Pricing_Service.services_pricing_rds_table(region="../../x", fetch=failing) is None
+    garbage=Fake_Rds_Fetch(rows=[])
+    assert await Pricing_Service.services_pricing_rds_table(region="us-east-1", fetch=garbage) is None
+
+
+@pytest.mark.asyncio
+async def test_pricing_rds_table_stale_cache_on_failure(cache_tmp):
+    now=datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
+    first=await Pricing_Service.services_pricing_rds_table(fetch=Fake_Rds_Fetch(), now=now)
+    stale=await Pricing_Service.services_pricing_rds_table(fetch=Fake_Rds_Fetch(error=RuntimeError("down")), now=now + timedelta(hours=30))
+    assert stale == first
+
+
+# RDS 가격 표를 가짜로 바꾼다 - None 이면 가격을 못 얻은 경우
+def patch_rds_table(monkeypatch, table):
+    calls=[]
+
+    async def fake_rds_table(region=None, fetch=None, now=None):
+        calls.append(region)
+        return table
+
+    monkeypatch.setattr(Pricing_Service, "services_pricing_rds_table", staticmethod(fake_rds_table))
+    return calls
+
+
+@pytest.mark.asyncio
+async def test_pricing_estimate_endpoint_database_true_returns_database_lines(client, monkeypatch):
+    patch_table(monkeypatch, make_table())
+    calls=patch_rds_table(monkeypatch, make_rds_table())
+
+    response=await client.post("/api/pricing/estimate", json={"database": True})
+
+    assert response.status_code == 200
+    body=response.json()
+    assert [c["name"] for c in body["components"]][2:] == DB_NAMES
+    assert body["hourly_usd"] == 0.0668
+    assert body["total_is_partial"] is False
+    assert calls == [REGION]
+
+
+@pytest.mark.asyncio
+async def test_pricing_estimate_endpoint_database_unknown_price_is_partial(client, monkeypatch):
+    patch_table(monkeypatch, make_table())
+    patch_rds_table(monkeypatch, None)
+
+    response=await client.post("/api/pricing/estimate", json={"database": True})
+
+    assert response.status_code == 200
+    body=response.json()
+    by_name={c["name"]: c for c in body["components"]}
+    assert by_name["RDS (PostgreSQL)"]["hourly_usd"] is None
+    assert body["total_is_partial"] is True
+
+
+@pytest.mark.asyncio
+async def test_pricing_estimate_endpoint_database_defaults_false_and_is_strict(client, monkeypatch):
+    patch_table(monkeypatch, make_table())
+    calls=patch_rds_table(monkeypatch, make_rds_table())
+
+    response=await client.post("/api/pricing/estimate", json={})
+    assert response.status_code == 200
+    assert len(response.json()["components"]) == 2
+    assert calls == []
+
+    for bad in ("true", 1):
+        response=await client.post("/api/pricing/estimate", json={"database": bad})
+        assert response.status_code == 422

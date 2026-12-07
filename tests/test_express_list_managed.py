@@ -14,10 +14,12 @@ def arn_service(name:str, cluster:str|None="default") -> str:
 
 
 class Fake_Paginator:
-    def __init__(self, arns):
+    def __init__(self, arns, asked=None):
         self.arns=arns
+        self.asked=asked if asked is not None else []
 
     def paginate(self, **kwargs):
+        self.asked.append(kwargs)
         # 페이지를 둘로 쪼개 돌려준다
         items=[{"ResourceARN": arn} for arn in self.arns]
         half=len(items) // 2
@@ -27,10 +29,11 @@ class Fake_Paginator:
 class Fake_Tagging:
     def __init__(self, arns):
         self.arns=arns
+        self.asked=[]
 
     def get_paginator(self, name):
         assert name == "get_resources"
-        return Fake_Paginator(self.arns)
+        return Fake_Paginator(self.arns, self.asked)
 
 
 class Fake_Ecs:
@@ -155,3 +158,46 @@ def test_express_list_managed_describe_error_keeps_all():
     session=Fake_Session([arn], Fake_Ecs({arn: "INACTIVE"}, raise_error=True))
 
     assert [item.arn for item in Express_Service.services_express_list_managed(session)] == [arn]
+
+
+# DB 자원(RDS 인스턴스·스냅샷·서브넷 그룹, 비밀, 보안그룹)도 태그 API 로 찾는다 - 필터 문자열은 ARN 에 들어 있는 서비스·종류 그대로
+def test_list_managed_includes_rds_secret_sg_snapshot():
+    instance=f"arn:aws:rds:ap-northeast-2:{ACCOUNT}:db:dw-db-7"
+    snapshot=f"arn:aws:rds:ap-northeast-2:{ACCOUNT}:snapshot:dw-stop-7-20261207010101"
+    subnet_group=f"arn:aws:rds:ap-northeast-2:{ACCOUNT}:subgrp:dw-db-sng-7"
+    secret=f"arn:aws:secretsmanager:ap-northeast-2:{ACCOUNT}:secret:deploy-wizard/db-7-AbCdEf"
+    group=f"arn:aws:ec2:ap-northeast-2:{ACCOUNT}:security-group/sg-0abc123"
+    repo=f"arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app"
+    session=Fake_Session([instance, snapshot, subnet_group, secret, group, repo], Fake_Ecs({}))
+
+    result=Express_Service.services_express_list_managed(session)
+
+    asked=session.tagging.asked[0]
+    assert {"ecs:service", "ecr:repository", "rds:db", "rds:snapshot", "rds:subgrp", "secretsmanager:secret", "ec2:security-group"} == set(asked["ResourceTypeFilters"])
+    assert asked["TagFilters"] == [{"Key": "managed-by", "Values": ["deploy-wizard"]}]
+    assert [(item.kind, item.arn, item.name) for item in result] == [
+        ("rds_instance", instance, "dw-db-7"),
+        ("rds_snapshot", snapshot, "dw-stop-7-20261207010101"),
+        ("rds_subnet_group", subnet_group, "dw-db-sng-7"),
+        ("secret", secret, "deploy-wizard/db-7"),
+        ("security_group", group, "sg-0abc123"),
+        ("ecr_repository", repo, "dw-app"),
+    ]
+
+
+# 알 수 없는 종류(자동 스냅샷 같은 것)는 어떤 종류로도 분류하지 않고 목록에서 뺀다 - 엉뚱한 지우기 경로로 가지 않게
+def test_list_managed_skips_unknown_arn_types():
+    automated=f"arn:aws:rds:ap-northeast-2:{ACCOUNT}:snapshot:rds:dw-db-7-2026-12-07-01-00"
+    other=f"arn:aws:s3:::some-bucket"
+    session=Fake_Session([automated, other], Fake_Ecs({}))
+
+    assert Express_Service.services_express_list_managed(session) == []
+
+
+# 출력용 한 줄 - 비밀은 ARN 대신 이름만 (ARN 에는 비밀 이름과 접미어가 그대로 있다), 나머지는 ARN
+def test_resource_label_hides_secret_arn():
+    secret=Express_Service.services_express_resource_of(f"arn:aws:secretsmanager:ap-northeast-2:{ACCOUNT}:secret:deploy-wizard/db-7-AbCdEf")
+    repo=Express_Service.services_express_resource_of(f"arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app")
+
+    assert Express_Service.services_express_resource_label(secret) == "[secret] deploy-wizard/db-7"
+    assert Express_Service.services_express_resource_label(repo) == f"[ecr_repository] arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app"

@@ -1,3 +1,4 @@
+import { dbLeftoverNotice } from '../databaseLogic'
 import { StrictMode } from 'react'
 import { AppState, Linking, Platform, ScrollView, StyleSheet } from 'react-native'
 import { SafeAreaProvider } from 'react-native-safe-area-context'
@@ -490,6 +491,18 @@ describe('계정 연결 화면 - 블록 삭제', () => {
     await waitFor(() => expect(screen.queryByText('운영 계정')).toBeNull())
     expect(accountApi.deleteConnection).toHaveBeenCalledWith(1)
     expect(screen.getByText('개발 계정')).toBeTruthy()
+  })
+
+  test('블록을 지웠더니 DB 자원이 남았다고 하면 알림에 줄 목록과 안내를 보인다', async () => {
+    const line = '#7 https://github.com/o/r DB(snapshotted, 스냅샷 dw-stop-7-20261207010101, 비밀 남음)'
+    accountApi.getConnections.mockResolvedValueOnce(TWO).mockResolvedValue([TWO[1]])
+    accountApi.deleteConnection.mockResolvedValue({ leftover_database_resources: [line] })
+    await render(<AccountsScreen />)
+    await screen.findByText('운영 계정')
+    await fireEvent.press(screen.getAllByText('블록 삭제')[0])
+    await act(async () => { confirmAction.mock.calls[0][0].onConfirm() })
+    expect(await screen.findByText(/남아 있는 DB 자원/)).toBeTruthy()
+    expect(screen.getByText(dbLeftoverNotice([line]))).toBeTruthy()
   })
 
   describe('저장해 둔 선택 지우기 (최종 검토 7)', () => {

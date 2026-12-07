@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 
 import AccountBox from './AccountBox.jsx'
 import FormModal from './FormModal.jsx'
+import { dbLeftoverItems, dbLeftoverText } from '@features/deploys/ui/databaseLogic.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
 import { accountsApi } from './api.js'
@@ -39,6 +40,8 @@ export default function AccountsPage() {
   const [pickedBlock, setPickedBlock] = useState(readPickedBlock)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // 삭제 뒤에 남은 DB 자원 줄 - 서버가 지우지 않고 알려 주는 것 (직접 지워야 요금이 멈춘다)
+  const [dbLeftover, setDbLeftover] = useState([])
   // GitHub 설치 콜백이 실패로 돌려보낸 안내 - 목록을 읽을 때마다 지워지는 error 와 따로 둔다
   const [callbackError, setCallbackError] = useState('')
   const [busy, setBusy] = useState(false)
@@ -388,9 +391,10 @@ export default function AccountsPage() {
 
   const remove = () => {
     deleteDialog.current?.close()
+    setDbLeftover([])
     run(async () => {
-      if (deleteInfo.kind === 'block') await accountsApi.deleteConnection(deleteInfo.id)
-      else await accountsApi.deleteAws(deleteInfo.id)
+      const result = deleteInfo.kind === 'block' ? await accountsApi.deleteConnection(deleteInfo.id) : await accountsApi.deleteAws(deleteInfo.id)
+      setDbLeftover(dbLeftoverItems(result?.leftover_database_resources))
       await load()
     })
   }
@@ -418,6 +422,15 @@ export default function AccountsPage() {
       {error && <div className="notice err" style={{ marginBottom: 16 }}>{error}</div>}
       {callbackError && <div className="notice err" style={{ marginBottom: 16 }}>{callbackError}</div>}
       {notice && <div className="notice ok" style={{ marginBottom: 16 }}>{notice}</div>}
+      {dbLeftover.length > 0 && (
+        <div className="notice warn" style={{ marginBottom: 16 }} role="alert">
+          <strong>남아 있는 DB 자원</strong>
+          <ul className="me-leftovers">
+            {dbLeftover.map((line) => <li key={line}><code>{line}</code></li>)}
+          </ul>
+          {dbLeftoverText(dbLeftover)}
+        </div>
+      )}
 
       <div className="row spread" style={{ marginBottom: 12 }}>
         <div className="row">

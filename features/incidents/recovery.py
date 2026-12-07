@@ -17,6 +17,7 @@ from features.incidents.recovery_state import (Recovery_State, DETAIL_MAX, RESUM
                                                BOOKKEEPING_TRIES, BOOKKEEPING_RETRY_SECONDS)
 from features.express.services import Express_Service, Express_Error
 from features.envvars.services import Env_Service
+from features.databases.services import Database_Service
 
 # 자동 복구 (D1) - CLAUDE.md Hard rule 3: 자동으로 하는 것은 재시작(같은 이미지로 갱신)과 직전 정상 이미지로 되돌리기 둘뿐이다.
 # 삭제·사양 변경·크기 조절은 하지 않는다. 쓰는 AWS API 는 update_express_gateway_service 하나 (docs/aws-notes.md "운영 복구")
@@ -201,7 +202,11 @@ class Recovery_Service:
 
             start_image, service_arn, port, path=deploy.image_uri, deploy.service_arn, deploy.port, deploy.health_check_path or "/"
 
-            environment=await Env_Service.services_env_runtime_dict(db, d_id) or None
+            # 갱신은 primaryContainer 를 통째로 바꾸므로 DB 가 있는 배포는 DB 환경변수·비밀 참조도 같이 보낸다 (빠지면 앱이 DB 를 잃는다)
+            db_environment, db_secrets=await Database_Service.services_database_runtime_values(db, deploy)
+            environment, _=Database_Service.services_database_merge_environment(
+                await Env_Service.services_env_runtime_dict(db, d_id), db_environment, db_secrets)
+            update_extra={"secrets": db_secrets} if db_secrets else {}
             session=await Deploy_Service.services_deploy_session(db, deploy)
             await db.commit()
 
@@ -235,7 +240,7 @@ class Recovery_Service:
                         # 이번 갱신이 거절됐는지는 이번 시도 기준 - 앞 시도가 취소된 채로 다음 시도가 멈추면 앞 시도의 값(적용 안 됨)을 그대로 둔다
                         update_rejected=False
                         try:
-                            await asyncio.to_thread(update, session, service_arn, image_uri, port, path, environment=environment)
+                            await asyncio.to_thread(update, session, service_arn, image_uri, port, path, environment=environment, **update_extra)
                         except Exception as e:
                             # AWS 가 깨끗이 거절했거나 보내기 전에 막힌 경우만 아무것도 적용되지 않은 것으로 본다
                             update_rejected=Recovery_State.services_recovery_update_rejected(e)

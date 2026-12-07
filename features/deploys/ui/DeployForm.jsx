@@ -8,10 +8,14 @@ import { adviceApi } from '@features/advice/ui/api.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { deployApi } from './api.js'
+import { dbAdviceCreatable, dbCreateOptions } from './databaseLogic.js'
 import { HELP_TOPICS, repoInputHelpLines } from './helpTopics.js'
 
 // 비용 패널 선택의 처음 상태 - 옵션 없음, 올바름, 금액 모르는 상태
 const INITIAL_COST_STATE = { valid: true, hourly: null, options: {} }
+
+// 분석이 찾은 DB 선택의 처음 상태 - 배포 중에 묻고, 삭제할 때는 스냅샷을 남긴다
+const INITIAL_DB_CHOICE = { mode: 'ask', policy: 'snapshot' }
 
 // 위: 연결 블록 고르기 (M6, 연결해 둔 것이 있을 때만). 아래: GitHub 주소 하나 - 직접 입력하거나, GitHub 연결을 골랐으면 그 계정의 레포 목록에서 고른다
 // 브랜치는 고르고 싶을 때만 불러온다
@@ -31,6 +35,7 @@ export default function DeployForm() {
   // 분석 요청 번호 - 입력이 바뀐 뒤 늦게 도착한 결과를 버리고, 같은 순간의 두 번째 클릭을 막는다
   // 비용 패널에서 고른 옵션 - valid 가 false 면 배포 버튼을 막고, options 는 배포 요청에 실을 값 (고른 것만)
   const [costState, setCostState] = useState(INITIAL_COST_STATE)
+  const [dbChoice, setDbChoice] = useState(INITIAL_DB_CHOICE)
   const analysisId = useRef(0)
   const inflight = useRef(false)
 
@@ -41,6 +46,7 @@ export default function DeployForm() {
     setAdvice(null)
     setAnalyzing(false)
     setCostState(INITIAL_COST_STATE)
+    setDbChoice(INITIAL_DB_CHOICE)
     setError('')
   }
 
@@ -74,6 +80,7 @@ export default function DeployForm() {
     setError('')
     setAdvice(null)
     setCostState(INITIAL_COST_STATE)
+    setDbChoice(INITIAL_DB_CHOICE)
     setAnalyzing(true)
     try {
       const data = await adviceApi.analyze({
@@ -93,7 +100,9 @@ export default function DeployForm() {
     setError('')
     setBusy(true)
     try {
-      const created = await deployApi.create(repoUrl.trim(), branch, awsAccountId, githubInstallationId, costState.options)
+      const created = await deployApi.create(repoUrl.trim(), branch, awsAccountId, githubInstallationId, {
+        ...costState.options, ...dbCreateOptions(dbAdviceCreatable(advice), dbChoice.mode, dbChoice.policy),
+      })
       navigate(`/deploys/${created.d_id}`)
     } catch (e) {
       setError(e.message)
@@ -144,7 +153,7 @@ export default function DeployForm() {
 
       {error && !advice && <div className="notice err">{error}</div>}
     </form>
-    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} onDeploy={deploy} onReset={invalidate} />
+    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} dbChoice={dbChoice} onDbChange={setDbChoice} onDeploy={deploy} onReset={invalidate} />
     {advice && error && <div className="notice err advice-error">{error}</div>}
     </>
   )

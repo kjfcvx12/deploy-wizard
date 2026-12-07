@@ -1,5 +1,7 @@
 import { useEffect, useRef } from 'react'
 
+import DatabaseOption from '@features/deploys/ui/DatabaseOption.jsx'
+import { dbAdviceCreatable } from '@features/deploys/ui/databaseLogic.js'
 import CostPanel from '@features/pricing/ui/CostPanel.jsx'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
@@ -24,7 +26,8 @@ function NeedItem({ need }) {
 
 // 배포 전 분석 결과 (S-20) - 보여 주기만 한다. 배포·초기화·비용 옵션 보관은 부모가 처리한다
 // costState = { valid, hourly } - 옵션이 올바르지 않으면 배포 버튼을 막고, 시간당 금액이 있으면 버튼 문구에 붙인다
-export default function AdvicePanel({ advice, busy, costState, onCostChange, onDeploy, onReset }) {
+// dbChoice = { mode, policy } 와 onDbChange - 분석이 DB 를 만들 수 있다고 할 때의 선택 (부모가 배포 요청에 싣는다)
+export default function AdvicePanel({ advice, busy, costState, onCostChange, onDeploy, onReset, dbChoice, onDbChange }) {
   const headingRef = useRef(null)
 
   // 결과가 새로 나오면 제목으로 포커스를 옮겨 화면 읽기와 스크롤 위치를 맞춘다
@@ -37,6 +40,9 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
   const reasons = advice.reasons || []
   const needs = advice.needs || []
   const unknowns = advice.unknowns || []
+  const dbCreatable = dbAdviceCreatable(advice)
+  // DB 비용을 합계에 넣는가 - 만들 수 있고, 만들지 않기로 하지 않았을 때
+  const dbCost = dbCreatable && dbChoice?.mode !== 'none'
 
   return (
     <section className="card advice">
@@ -66,7 +72,9 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
         </div>
       )}
 
-      <CostPanel cost={advice.cost} onChange={onCostChange} disabled={busy} />
+      <DatabaseOption line={advice.database} creatable={dbCreatable} value={dbChoice || { mode: 'ask', policy: 'snapshot' }} onChange={onDbChange} disabled={busy} />
+
+      <CostPanel cost={advice.cost} onChange={onCostChange} disabled={busy} database={dbCost} />
 
       {needs.length > 0 && (
         <div className="advice-block">

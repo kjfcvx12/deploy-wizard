@@ -93,6 +93,20 @@ React 19 + Vite + react-router. 화면 코드는 각 기능의 `ui/`에 있고, 
 - 값은 쓰기 전용(규칙 6): 응답에는 `has_value`만 있다. 저장된 값은 화면에 남기지 않는다 (저장에 성공하면 입력칸을 비운다). 입력 중인 값은 저장에 성공하기 전까지(실패한 뒤에도) 그 행의 입력칸 상태에만 있고, `localStorage`·URL·콘솔·오류 문구에는 남기지 않는다.
 - 접근성: 변경 뒤 눌렀던 버튼이 사라져 포커스를 잃으면 카드 제목(`h2`)으로 옮긴다.
 
+### DB(RDS) 화면 (M7) — `features/deploys/ui/Database*.jsx`·`DbCostLines.jsx`·`DeleteDialog.jsx`, 로직은 `databaseLogic.js`
+
+화면에 **쓰지 않는 것**: 비밀번호·비밀 ARN·접속 URL·보안 그룹·감지 원문. 서버도 주지 않고, 혹시 와도 `dbCardSummary` 가 정해 둔 항목(엔진·호스트·포트·상태·삭제 방식·스냅샷 이름)만 꺼낸다. 호스트가 URL 모양이면 호스트만 남기고, 호스트 모양이 아니면 버린다.
+
+- **분석 화면 "데이터베이스" 영역** (`DatabaseOption`, "추천 이유" 아래·비용 영역 위): 분석 응답 `database` 한 줄. 분석의 `needs[]` 에 `database` 가 `supported: true` 일 때만 선택칸이 생긴다: `DB를 만들까요?` (`배포 중에 물어보기 (기본)` → 요청에 `db_mode` 안 실음 / `DB 만들기` → `db_mode:'create'` / `DB 없이 배포` → `db_mode:'none'`) + `나중에 삭제할 때 DB는`(3택, 기본 스냅샷, `DB 만들기`를 골랐을 때만 보임 → `db_delete_policy` 도 그때만 실음. `물어보기`면 숨기고 입력 대기 카드가 그때 묻는다). `database` 가 `null` 이면 영역째로 안 그린다. 분석을 다시 하면 선택은 처음으로.
+- **DB 비용**: 만들 수 있고 `DB 없이`가 아닐 때 `CostPanel` 이 `POST /pricing/estimate` 에 `database:true` 를 실어 다시 묻는다 (분석의 기본 `cost` 에는 DB 가 없어 처음부터 서버 추정을 쓴다). 구성 요소 표에는 DB 줄을 빼고(합계 줄은 `시간당 합계 (DB 포함)`), 아래 "DB 구성 요소" 표(`DbCostLines`)에 DB 줄을 모은다: 가격을 모르면 `가격 미확인`(0 원이 아니다), `stopped_only` 줄은 `멈춰 있는 동안 한 달 약 $…`, `total_is_partial` 이면 "합계는 아는 값만 더한 일부 금액" 주황 안내, `stopped_monthly_usd` 가 있으면 "멈춰 있는 동안(스냅샷 + 비밀)은 한 달 약 $…"(스냅샷은 20GB 상한), 없으면 `스냅샷 가격 미확인`.
+- **상세 `needs_input` + 감지된 DB + 아직 안 답함(`db_mode` 가 null)** (`DatabaseQuestionCard`, 조건은 `dbNeedsQuestion` 하나로 안내줄·카드·환경변수 카드 숨김이 모두 같다. `none`·`create` 로 답한 뒤 환경변수 때문에 다시 입력 대기가 되면 DB 는 다시 묻지 않고 환경변수 카드를 보인다): 파란 안내가 "DB를 만들지 먼저 골라 주세요"로 바뀌고, 환경변수 카드는 DB를 고를 때까지 숨긴다. 카드 "이 앱은 PostgreSQL을 쓰는 것 같아요" + 삭제 방식 선택(기본 스냅샷, 설명 한 줄) + DB 비용 표 + [DB 만들기] [DB 없이 계속] [취소]. `POST /database` 응답 `{deploy, message}` 의 `deploy` 로 화면을 바꾸고 `message` 를 초록 안내로 보인다. 오류는 카드 안 빨간 알림.
+- **상세 DB 카드** (`DatabaseCard`, 단계 진행·환경변수 카드 다음): `데이터베이스 (PostgreSQL)` + 상태 배지(`아직 안 만듦` 주황 / `만드는 중`·`스냅샷 만드는 중`·`복원 중`·`삭제 중` 파랑 / `사용 가능` 초록 / `실패` 빨강) + `접속 주소 host:port` + `스냅샷` 이름 + `삭제할 때` 방식(읽기 전용 - 삭제 창에서 고른다). `detected`(만든 적 없음)이거나 DB 가 없으면 카드를 안 그린다. 배포가 `stopped` 인데 DB 가 `available`·`snapshotting` 이면 주황 안내와 [DB 멈춤 다시 시도](`POST /database/stop`, 결과 `message` 를 초록 안내로).
+- **단계 진행**: "DB 준비" 칸은 `db_mode` 가 `create` 이거나 `provisioning_db` 단계에 있거나 그 단계에서 실패했을 때만 보인다 (아니면 7칸). 상태 배지 글은 `DB 준비 중`.
+- **삭제 확인 창** (`DeleteDialog`, 상세): 지울 DB 가 있을 때(`detected`·`deleted` 아님) "데이터베이스는 어떻게 할까요?" 3택 라디오 - `스냅샷 남기고 삭제 (기본)` / `DB 그대로 두기 (요금 계속)` / `DB와 데이터 모두 삭제 (되돌릴 수 없음)` + 각 설명. 처음 고름은 기록된 방식. `drop` 이면 빨간 상자에서 레포 이름(`owner/repo`)을 똑같이 쳐야 [삭제]가 열리고 `confirm_drop=true` 를 보낸다. DB 가 없으면 이 구역이 없고 요청에 `db_policy` 도 안 실린다. 삭제 응답에 `database` 가 있으면 목록으로 가지 않고 "삭제했습니다" 카드에 결과 문장(스냅샷 이름·요금 계속 안내 / DB 요금이 계속 나온다는 경고 / 모두 삭제)을 보이고 [목록으로]. DB 처리는 백그라운드라 서버가 `database.state: "deleting"` 으로 곧바로 답한다 - 그때는 제목이 "삭제를 시작했습니다", 문장은 "DB 삭제를 시작했습니다 ... 몇 분 걸립니다" (`keep` 은 아무것도 지우지 않으니 "DB를 그대로 두었습니다" 그대로). [멈춤]도 서비스를 내리면 곧바로 `stopped` 로 답하고 DB 는 `snapshotting`(스냅샷 만드는 중)으로 보이며, 진행·실패는 배포 로그에 남는다. 앱도 같다.
+- **계정 삭제 결과** (`/me/delete`, 계정 연결·블록 삭제): 응답 `leftover_database_resources` 가 비어 있지 않으면 "남아 있는 DB 자원" 목록(줄 그대로, 비밀 ARN·주소는 서버가 안 준다)과 "AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요" 주황 안내. ECR 저장소 안내와 따로 나온다.
+- **모양**: 색은 CSS 변수만(다크 모드 따라감), 긴 호스트·스냅샷 이름·남은 자원 줄은 `overflow-wrap:anywhere`, 640px 이하에서 DB 카드 정보는 한 열, 선택 버튼은 줄마다 가득(40px 이상).
+- **확인한 것과 못 한 것 (2026-12-07)**: 순수 로직은 `tests/web/databaseLogic.test.js`(라벨·결과 문장·요약에 비밀이 안 나옴·비용 줄·삭제 쿼리)로 확인. 화면을 브라우저에서 그리는 것(다크 모드·320px·실제 DB 흐름)은 아직 못 봤다 - 실제 배포와 함께 확인할 일.
+
 ### 분석 결과 패널 (S-20) — `features/advice/ui/AdvicePanel.jsx`
 
 새 배포 폼(`DeployForm.jsx`)은 **두 단계**다: 주소(와 브랜치) 입력 → [분석] → 결과 패널 → [이 레포로 배포]. 폼의 제출 버튼은 [분석]뿐이라 분석 없이 바로 배포하는 길은 없다. [분석]은 `POST /api/deploys/advice`(읽기 전용 - 배포 기록도 AWS 호출도 없음)를 부르고 "분석 중..."으로 바뀐다. 중복 클릭은 막는다.
@@ -311,7 +325,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 |---|---|---|
 | `/` 목록 | `app/app/index.js` | `features/deploys/ui/DeployListPage.jsx` (목록) |
 | `/new` 새 배포 | `app/app/new.js`, `app/src/components/AdvicePanel.js`, `ConnectionPicker.js` | `DeployForm.jsx`, `features/advice/ui/AdvicePanel.jsx` (S-20) |
-| `/deploys/[d_id]` 상세 | `app/app/deploys/[d_id].js`, `StepProgress` `LogTerminal` `ExplainCard` `IssueHistory` `EndpointCard` `EnvVarsCard` `EnvRow` | `DeployDetailPage.jsx`, `StepProgress.jsx` `LogTerminal.jsx` `IssueHistory.jsx`, `features/envvars/ui/EnvVarsCard.jsx` (S-19) |
+| `/deploys/[d_id]` 상세 | `app/app/deploys/[d_id].js`, `StepProgress` `LogTerminal` `ExplainCard` `IssueHistory` `EndpointCard` `EnvVarsCard` `EnvRow`, DB(M7): `DatabaseCard` `DatabaseQuestionCard` `DeleteDbPanel` `PolicyChoice` `DbCostLines` `app/src/databaseLogic.js` | `DeployDetailPage.jsx`, `StepProgress.jsx` `LogTerminal.jsx` `IssueHistory.jsx`, `features/envvars/ui/EnvVarsCard.jsx` (S-19), DB(M7): `DatabaseCard.jsx` `DatabaseQuestionCard.jsx` `DeleteDialog.jsx` `DbCostLines.jsx` `databaseLogic.js` |
 | `/incidents/[i_id]` 인시던트 (D2) | `app/app/incidents/[i_id].js`, `app/src/components/ops/` (`HealthBar` `IncidentCard` `IncidentFacts` `IncidentTabs` `IncidentTimeline` `ProblemBanner` `HealthDot`), `app/src/ops/` `features/incidents/ui/IncidentDetailPage.jsx`, `IncidentCard` `IncidentTimeline` `HealthBar` `ProblemBanner`, `features/deploys/ui/HealthDot.jsx` (S-13, D-07·D-08, 계획 E) |
 | `/deploy-settings/[d_id]` 배포 설정 (D2) | `app/app/deploy-settings/[d_id].js`, `app/src/components/SettingSwitch.js` `features/deploys/ui/DeploySettingsPage.jsx`, `shared/ui/SettingSwitch.jsx` (S-14, D-09, 계획 E) |
 | `/notifications` 알림 (D2) | `app/app/notifications.js`, `app/src/components/ops/NotificationItem.js` `BellButton.js` `features/notifications/ui/NotificationsPage.jsx` `NotificationItem.jsx` `BellLink.jsx` (S-12, 계획 E) |
@@ -319,7 +333,7 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 | `/accounts` 계정 연결 (C2) | `app/app/accounts.js`, `app/src/components/accounts/` (`BlockCard` `BlockTabs` `AddBlockForm` `AwsBox` `AwsGuide` `AwsUpdateGuide` `GithubBox` `ExistingPicker` `GuideParts` `QuickConnect`), `app/src/accounts/` (앱 AWS 연결 안내: `quick_create_url`(https)이 있으면 맨 위에 "빠른 방법"(계정 번호 12자리 입력 → [AWS에서 만들기] → [연결 확인], 5초마다 5분까지 자동 확인, 안내 창을 닫으면 멈춤)이 오고 기존 7단계는 접힌 "직접 하기 (파일 업로드)" 안에 둔다. 없으면 예전 7단계 그대로) | `features/accounts/ui/AccountsPage.jsx` `AccountBox.jsx` `AwsStackGuide.jsx` `AwsStackUpdateGuide.jsx` (B-01~B-07, S-08~S-11) |
 | `/login` 로그인 (로그인 화면 계획) | `app/app/login.js`, `app/src/auth/` (`AuthProvider` `session` `google` `google.web` `GoogleWebButton` `logic` `platform` `tokenStore` `userData`), 루트 경로 보호 `app/app/_layout.js` | `features/auth/ui/LoginPage.jsx` + `AuthProvider.jsx` `RequireAuth.jsx` (S-01, A-01·A-02) |
 | `/me` 내 정보 (메뉴 `알림 설정`·`계정 삭제`, 로그아웃은 목록의 이름 줄 `AccountBar.js`) | `app/app/me.js` | `features/auth/ui/MePage.jsx` (S-15, A-03·A-05) |
-| `/delete-account` 계정 삭제 (로그인 화면 계획) | `app/app/delete-account.js` | `features/auth/ui/DeleteAccountCard.jsx` (S-16, A-04) |
+| `/delete-account` 계정 삭제 (로그인 화면 계획) | `app/app/delete-account.js` (결과에 남은 DB 자원 목록, M7) | `features/auth/ui/DeleteAccountCard.jsx` (S-16, A-04) |
 
 **양쪽을 같이 고친다**: 웹의 위 파일이나 `constants.js`(`features/deploys/ui/`, `features/envvars/ui/`, `features/advice/ui/`)의 문구·상태·규칙을 바꾸면 `app/src/`의 같은 곳도 바꾼다 (앱은 웹 파일을 가져오지 않고 옮겨 적었다). 상태 값을 바꿀 때는 `CLAUDE.md`의 세 곳에 앱 `src/constants.js`가 더해진다.
 

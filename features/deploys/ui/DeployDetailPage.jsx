@@ -12,6 +12,10 @@ import { pricingApi } from '@features/pricing/ui/api.js'
 
 import { deployApi } from './api.js'
 import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard } from './constants.js'
+import DatabaseCard from './DatabaseCard.jsx'
+import DatabaseQuestionCard from './DatabaseQuestionCard.jsx'
+import { dbDeleteQuery, dbDeleteResult, dbNeedsQuestion, dbShowsStep } from './databaseLogic.js'
+import DeleteDialog from './DeleteDialog.jsx'
 import { HELP_TOPICS, STOPPED_COST_LINE } from './helpTopics.js'
 import StatusBadge from './StatusBadge.jsx'
 import StopDialog from './StopDialog.jsx'
@@ -93,6 +97,9 @@ function DeployDetail({ d_id }) {
   const [error, setError] = useState('')
   const [round, setRound] = useState(0)
   const [notFound, setNotFound] = useState(false)
+  // DB 선택 뒤 서버가 준 안내 글, 삭제가 끝난 뒤 결과 - { message, database }
+  const [dbNotice, setDbNotice] = useState('')
+  const [removed, setRemoved] = useState(null)
 
   // 상태와 로그를 함께 폴링 - 로그는 마지막 d_l_id 이후 것만 받는다
   useEffect(() => {
@@ -191,17 +198,40 @@ function DeployDetail({ d_id }) {
     }
   }
 
-  const remove = async () => {
+  // DB 선택 응답 - 서버가 준 배포로 바로 바꾸고 안내를 보인 뒤 다시 읽기 시작
+  const answeredDatabase = (nextDeploy, message) => {
+    if (nextDeploy) setDeploy(nextDeploy)
+    setDbNotice(message || '')
+    setRound((n) => n + 1)
+  }
+
+  // policy 는 지울 DB 가 있을 때만 값이 있다 (없으면 null)
+  const remove = async (policy) => {
     dialog.current?.close()
     setBusy(true)
     setError('')
     try {
-      await deployApi.remove(d_id)
-      navigate('/')
+      const result = await deployApi.remove(d_id, dbDeleteQuery(policy !== null && policy !== undefined, policy))
+      // DB 를 처리했으면 결과 문장을 보여 주고, 아니면 바로 목록으로
+      if (result?.database) setRemoved({ message: result.message, database: dbDeleteResult(result.database), pending: result.database.state === 'deleting' })
+      else navigate('/')
     } catch (e) {
       setError(e.message)
       setBusy(false)
     }
+  }
+
+  if (removed) {
+    return (
+      <section className="card">
+        <h2 style={{ marginTop: 0 }}>{removed.pending ? '삭제를 시작했습니다' : '삭제했습니다'}</h2>
+        {removed.message && <p>{removed.message}</p>}
+        {removed.database && <div className="notice warn" role="status">{removed.database}</div>}
+        <div className="row" style={{ marginTop: 16 }}>
+          <button className="primary" onClick={() => navigate('/')}>목록으로</button>
+        </div>
+      </section>
+    )
   }
 
   if (notFound) return <NotFoundNotice text={DEPLOY_NOT_FOUND_TEXT} />
@@ -223,9 +253,12 @@ function DeployDetail({ d_id }) {
 
       {deploy.status === 'needs_input' && (
         <div className="notice info" style={{ marginTop: 0, marginBottom: 16 }}>
-          환경변수 입력이 필요합니다. 아래에서 값을 입력하거나 건너뛴 뒤 [이어서 배포]를 누르세요.
+          {dbNeedsQuestion(deploy)
+            ? 'DB를 만들지 먼저 골라 주세요. 고른 뒤 이어서 배포합니다.'
+            : '환경변수 입력이 필요합니다. 아래에서 값을 입력하거나 건너뛴 뒤 [이어서 배포]를 누르세요.'}
         </div>
       )}
+      {dbNotice && <div className="notice ok" style={{ marginTop: 0, marginBottom: 16 }} role="status">{dbNotice}</div>}
 
       <section className="card">
         <div className="row spread" style={{ marginBottom: 16 }}>
@@ -248,12 +281,16 @@ function DeployDetail({ d_id }) {
 
         <DeployPlanLine deploy={deploy} />
 
-        <StepProgress status={deploy.status} errorStep={deploy.error_step} />
+        <StepProgress status={deploy.status} errorStep={deploy.error_step} showDb={dbShowsStep(deploy)} />
       </section>
 
-      {showsEnvCard(deploy.status) && (
+      {dbNeedsQuestion(deploy) && <DatabaseQuestionCard deploy={deploy} onAnswered={answeredDatabase} />}
+
+      {showsEnvCard(deploy.status) && !dbNeedsQuestion(deploy) && (
         <EnvVarsCard deploy={deploy} onContinued={() => setRound((n) => n + 1)} onRedeploy={redeploy} />
       )}
+
+      <DatabaseCard deploy={deploy} onChanged={() => setRound((n) => n + 1)} />
 
       {deploy.open_incident_id && (
         <IncidentCard d_id={deploy.d_id} i_id={deploy.open_incident_id} refreshKey={`${deploy.open_incident_id}:${deploy.open_incident_status}`} />
@@ -325,14 +362,7 @@ function DeployDetail({ d_id }) {
 
       <StopDialog dialogRef={stopDialog} onStop={stop} />
 
-      <dialog ref={dialog}>
-        <h2 style={{ marginTop: 0 }}>이 배포를 삭제할까요?</h2>
-        <p>AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.</p>
-        <div className="row" style={{ justifyContent: 'flex-end' }}>
-          <button onClick={() => dialog.current?.close()}>그대로 두기</button>
-          <button className="danger" onClick={remove}>삭제</button>
-        </div>
-      </dialog>
+      <DeleteDialog dialogRef={dialog} deploy={deploy} name={repoName(deploy.repo_url)} busy={busy} onDelete={remove} />
     </>
   )
 }

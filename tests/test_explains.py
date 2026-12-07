@@ -140,3 +140,43 @@ async def test_explain_deploying_prefers_error_message_over_app_log():
     assert result.source == "rule"
     assert result.summary == "앱이 켜지자마자 종료되어 배포하지 못했습니다."
 
+
+
+# M7 RDS - provisioning_db 단계 실패는 LLM 없이 규칙으로 한국어 해설 (원인·조치 포함)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("error_msg,summary,must_have", [
+    ("연결된 AWS 계정에 DB를 만들 권한이 없어요. 계정 화면에서 [스택 업데이트]를 눌러 권한을 새로 받아 주세요", "DB를 만들 권한이 없습니다.", "스택 업데이트"),
+    ("AWS 계정의 한도(DB 개수·저장 공간·보안그룹 등)에 걸렸어요. 쓰지 않는 DB나 보안그룹을 정리하거나 AWS에 한도 상향을 요청해 주세요", "AWS 계정의 한도에 걸렸습니다.", "한도 상향"),
+    ("기본 VPC에 서로 다른 가용 영역의 서브넷이 2개 이상 있어야 해요", "DB를 놓을 네트워크가 없습니다.", "기본 VPC"),
+    ("기본 VPC에 서로 다른 가용 영역의 서브넷이 2개 이상 있어야 해요. 이 계정에는 기본 VPC가 없어요", "DB를 놓을 네트워크가 없습니다.", "기본 VPC"),
+    ("DB 준비 중 AWS 오류 :InternalFailure boom", "DB를 준비하지 못했습니다.", "RDS"),
+])
+async def test_explain_provisioning_db_rules_never_call_llm(monkeypatch, error_msg, summary, must_have):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+
+    result=await Explain_Service.services_explain_error("provisioning_db", error_msg)
+
+    assert result.source == "rule"
+    assert result.summary == summary
+    assert must_have in result.cause + " ".join(result.actions)
+
+
+@pytest.mark.asyncio
+async def test_explain_provisioning_db_rules_do_not_leak_to_other_steps(monkeypatch):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(lambda *a, **kw: (_ for _ in ()).throw(LLM_Unavailable("off"))))
+
+    result=await Explain_Service.services_explain_error("building", "DB 준비 중 AWS 오류 :InternalFailure")
+
+    assert result.source == "none"
+
+
+# 메시지가 빈 예외(str(e) == "")도 DB 준비 단계에서는 규칙으로 해설한다
+@pytest.mark.asyncio
+async def test_explain_provisioning_db_empty_message_still_gets_rule(monkeypatch):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+
+    result=await Explain_Service.services_explain_error("provisioning_db", "")
+
+    assert result.source == "rule"
+    assert result.summary == "DB를 준비하지 못했습니다."
+

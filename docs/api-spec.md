@@ -61,13 +61,14 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 
 본문 `{"confirm": true}` 만 받는다 (`true` 가 아닌 값·본문 없음·깨진 JSON 은 모두 400). **DB 기록만 지운다. AWS·GitHub 는 한 번도 부르지 않는다** (Hard rule 3) — CloudFormation 스택·IAM 역할·GitHub 앱 설치는 사용자가 직접 지운다.
 
-- **막는 경우 (409)**: 살아 있는 배포가 하나라도 있으면 아무것도 지우지 않는다. 살아 있는 배포 = 상태가 `queued`·`cloning`·`analyzing`·`generating`·`building`·`pushing`·`deploying`·`needs_input`·`running`·`deleting`, 또는 `failed` 인데 `service_arn` 이 남은 것 (MCP 의 "살아 있는" 정의와 같다). `detail` 문자열 끝에 `#<d_id> <서비스 이름>`이 쉼표로 나열된다 (서비스 이름이 없으면 레포 주소). 먼저 멈추거나(`POST /api/deploys/{d_id}/stop`) 삭제(`DELETE /api/deploys/{d_id}`)한 뒤 다시 부른다.
+- **막는 경우 (409)**: 살아 있는 배포가 하나라도 있으면 아무것도 지우지 않는다. 살아 있는 배포 = 상태가 `queued`·`cloning`·`analyzing`·`generating`·`building`·`pushing`·`provisioning_db`·`deploying`·`needs_input`·`running`·`deleting`, 또는 `failed` 인데 `service_arn` 이 남은 것 (MCP 의 "살아 있는" 정의와 같다). `detail` 문자열 끝에 `#<d_id> <서비스 이름>`이 쉼표로 나열된다 (서비스 이름이 없으면 레포 주소). 먼저 멈추거나(`POST /api/deploys/{d_id}/stop`) 삭제(`DELETE /api/deploys/{d_id}`)한 뒤 다시 부른다.
 - **지우는 것 (한 트랜잭션, 하나라도 실패하면 전부 되돌림)**: 남은 배포 기록(`stopped`·`deleted`·서비스 없는 `failed`)과 딸린 로그·이슈·릴리스·환경변수·헬스체크·인시던트·복구 기록, 연결 블록·AWS 계정·GitHub 설치 기록, 알림·푸시 기기·알림 설정. 지울 배포는 id 목록이 아니라 지우는 순간의 조건(내 것이고 살아 있지 않음)으로 고르고, 맨 처음에 쓰기 잠금을 잡은 뒤 살아 있는 배포를 확인하므로(그 사이 "다시 켜기" 같은 쓰기가 끼어들 수 없다) 확인 뒤에 살아난 배포는 지워지지 않는다. 삭제 뒤에도 살아 있는 배포가 보이면 409 로 전부 되돌린다.
 - **참조 정리**: 지우는 AWS 계정·GitHub 설치를 가리키던 다른 기록은 주인이 누구든(주인 없는 옛 배포, 다른 사용자의 배포·블록 포함) 그 참조만 `null` 로 떼고 남긴다. id 가 다시 쓰여도 남의 자격증명에 닿지 않게 하려는 것이다.
 - **남는 ECR 저장소**: `stopped`·서비스 없는 `failed` 배포가 남긴 ECR 저장소(`repository_name`, 없으면 `image_uri` 의 저장소 부분)는 지우지 않는다(자동 삭제 금지). 기록이 사라지면 목록을 잃으므로 지우기 전에 모아 응답 `leftover_ecr_repositories`(중복 없이 정렬)로 돌려준다. 이미 `deleted` 인 배포의 저장소는 뺀다. 이 목록이 비어 있지 않으면 `message` 에 안내가 붙는다. (저장소가 남은 멈춘 배포가 있을 때 막는 쪽으로 바꿀지는 소유자 결정 사항 - 지금은 막지 않는다.)
+- **남는 DB 자원 (M7)**: 배포 DB 기록(`deploy_databases`)이 남긴 DB·스냅샷·비밀도 자동으로 지우지 않고 막지도 않는다. 기록이 사라지기 전에 모아 응답 `leftover_database_resources`(배포 번호순)로 돌려준다. 한 줄 = `#<d_id> <레포 주소> DB(<상태>[, 스냅샷 <스냅샷 id>][, 비밀 남음])`. 담는 것: 상태가 `deleted`·`detected` 가 아닌 줄, 그리고 `deleted` 라도 스냅샷 id 가 남은 줄(삭제 방식 `snapshot` 은 최종 스냅샷과 비밀을 남긴다). `detected`(만든 적 없음)·스냅샷 없이 지운 `deleted` 는 뺀다. **비밀 ARN·값과 DB 주소는 넣지 않는다** (스냅샷 id 만). 비어 있지 않으면 `message` 에 "AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요" 안내가 붙는다.
 - **사용자 행은 남기고 개인 정보를 지운다**: `status="deleted"`, `name`·`picture_url` 은 `null`, `google_sub`·`email` 은 상수 `"deleted"`(암호화 저장), 두 블라인드 인덱스는 `blind_index("deleted", u_id)` 로 바꾼다. 같은 Google 계정으로 다시 로그인하면 **새 사용자**(새 `u_id`, 이전 기록 없음)가 된다.
 - 리프레시 토큰·개인 토큰은 모두 폐기된다. 이미 받은 액세스 토큰은 만료 전이어도 다음 요청부터 401 이다 (`status != active`).
-- 응답: `{"message": "계정을 삭제했습니다. AWS CloudFormation 스택과 GitHub 앱 설치는 직접 지워 주세요. 남아 있는 ECR 이미지 저장소(a, b)도 AWS 콘솔에서 직접 지워 주세요", "deleted": {"deploys": n, "accounts": n, "notifications": n}, "leftover_ecr_repositories": ["a", "b"]}` (`accounts` 는 연결 블록 + AWS 계정 + GitHub 설치 기록 수, `notifications` 는 알림 + 기기 + 설정 줄 수. 남는 저장소가 없으면 목록은 `[]` 이고 `message` 는 앞 문장만).
+- 응답: `{"message": "계정을 삭제했습니다. AWS CloudFormation 스택과 GitHub 앱 설치는 직접 지워 주세요. 남아 있는 ECR 이미지 저장소(a, b)도 AWS 콘솔에서 직접 지워 주세요", "deleted": {"deploys": n, "accounts": n, "notifications": n}, "leftover_ecr_repositories": ["a", "b"], "leftover_database_resources": ["#7 https://github.com/o/r DB(snapshotted, 스냅샷 dw-stop-7-20261207010101, 비밀 남음)"]}` (`accounts` 는 연결 블록 + AWS 계정 + GitHub 설치 기록 수, `notifications` 는 알림 + 기기 + 설정 줄 수. 남는 저장소·DB 자원이 없으면 목록은 `[]` 이고 `message` 는 앞 문장만).
 
 ### `Auth_Config_Read`
 ```json
@@ -123,15 +124,17 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | POST | `/api/deploys/{d_id}/redeploy` | 다시 배포. 서비스가 있으면 새 이미지로 갱신. 켬 모드에서 AWS 연결이 끊겼거나 서버 계정 허락이 없으면 409 (아래 "AWS 묶음 검사", 상태는 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/{d_id}/env/continue` | 이어서 배포 - 환경변수 입력을 마친 `needs_input` 배포를 `deploying` 단계부터 다시 돌린다 (아래 "Env"). `needs_input`이 아니면 409 → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
 | POST | `/api/deploys/advice` | 배포 전 분석 - 레포를 읽기만 하고 사양 수준·필요한 것·확신도를 돌려준다. 배포 기록·AWS 호출 없음 (아래 "Advice") | 200 `Deploy_Advice` |
-| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → `stopped`. 켬 모드에서 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (서버 계정 배포는 허락이 없어도 멈출 수 있다) | 200 `Deploy_Read` |
+| POST | `/api/deploys/{d_id}/stop` | 멈춤 - ECS 서비스만 삭제(요금 중단), 이미지·기록 유지. `running`만 가능(아니면 409) → 서비스를 내리면 곧바로 `stopped`. 켬 모드에서 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (서버 계정 배포는 허락이 없어도 멈출 수 있다). DB 가 있으면 스냅샷 -> DB 삭제는 **백그라운드**로 이어 하고(몇 분) 기다리지 않고 응답한다 - 응답 `database.state` 는 `snapshotting`, 진행·결과는 배포 로그. 그 DB 작업이 도는 동안 같은 배포의 멈춤·DB 멈춤 다시 시도·다시 켜기·다시 배포·삭제는 409 `DB 멈춤이 진행 중이에요 ...` | 200 `Deploy_Read` |
 | POST | `/api/deploys/{d_id}/start` | 다시 켜기 - 남겨 둔 이미지로 배포 단계만 다시. `stopped`만 가능(아니면 409) → `queued`. 켬 모드 AWS 묶음 검사에 걸려도 409 (상태 그대로) | 200 `Deploy_Read` |
-| DELETE | `/api/deploys/{d_id}` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능). 지울 AWS 리소스가 없으면 AWS 를 부르지 않고 `deleted`. 켬 모드에서 리소스가 남았는데 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (기록 그대로 - 그 AWS 계정 콘솔에서 직접 정리) | 200 `{message, deleted[]}` |
+| POST | `/api/deploys/{d_id}/database` | DB 선택 - 분석이 찾은 PostgreSQL 을 만들지(`create`)·만들지 않을지(`none`)·취소할지(`cancel`) 답한다 (아래 "DB(RDS)"). `needs_input` 이고 감지만 된(`detected`) DB 가 있을 때만 (아니면 409) | 200 `Deploy_Database_Answer` |
+| POST | `/api/deploys/{d_id}/database/stop` | DB 멈춤 다시 시도 - 멈춘 배포인데 DB 가 아직 켜져 있을 때(서비스를 멈출 때 DB 를 못 멈췄거나 멈추다 끊김) 스냅샷을 남기고 DB 를 내린다. 멈춘 배포(`stopped`)이고 DB 가 `available`·`snapshotting` 일 때만 (만들다 실패한 `failed` 기록은 AWS 에 인스턴스가 `available` 로 살아 있을 때만) 아니면 409. 작업은 백그라운드 | 200 `{message, snapshot_id: null}` (작업을 시작했다는 안내 - 결과는 배포 로그) |
+| DELETE | `/api/deploys/{d_id}?db_policy=&confirm_drop=` | ECS 서비스·ECR 리포지토리 삭제 후 기록을 `deleted`로 (`stopped`에서도 가능). 지울 AWS 리소스가 없으면 AWS 를 부르지 않고 `deleted`. 켬 모드에서 리소스가 남았는데 연결이 끊긴 배포는 409 `MESSAGE_AWS_UNLINKED` (기록 그대로 - 그 AWS 계정 콘솔에서 직접 정리). DB 가 있으면 `db_policy` 로 DB 를 어떻게 할지 고른다 (아래 "DB(RDS)"). 지울 DB 가 있으면 서비스·ECR 을 지운 뒤 배포를 `deleting` 으로 두고 DB 처리는 백그라운드로 하며 바로 응답한다 (끝나면 `deleted`, 실패하면 원래 상태로 돌아가 같은 삭제를 다시 누르면 이어서 지운다) | 200 `{message, deleted[], database?}` (지울 DB 가 있으면 `{message, deleted[], status: "deleting", database: {state: "deleting", policy}}`) |
 
 | 상태 코드 | 언제 |
 |-----------|------|
-| 400 | 레포 주소·브랜치 형식이 틀림, 레포 조회 실패, 설정 변경 본문이 비어 있음 / **켬 모드에서 `aws_account_id` 없이 만들려는데 서버 계정 허락이 없음** (`이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요. 서버 운영자라면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 서버 계정 사용을 허락하세요`, 배포 행이 생기지 않는다) |
+| 400 | `DELETE`: `db_policy` 가 `snapshot`·`keep`·`drop` 이 아님 (`DB 삭제 방식이 올바르지 않습니다 (snapshot·keep·drop 중 하나)`) / `DELETE` 로 지울 DB 가 있는데 `drop` 인데 `confirm_drop=true` 가 없음 (`DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요. 정말 지우려면 한 번 더 확인하고 confirm_drop=true 를 함께 보내 주세요`, 아무것도 지우지 않는다) / 레포 주소·브랜치 형식이 틀림, 레포 조회 실패, 설정 변경 본문이 비어 있음 / **켬 모드에서 `aws_account_id` 없이 만들려는데 서버 계정 허락이 없음** (`이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요. 서버 운영자라면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 서버 계정 사용을 허락하세요`, 배포 행이 생기지 않는다) |
 | 404 | 없는 `d_id`, 이미 삭제된 배포, **남의 배포**(인증 켬) / 본문·쿼리의 `aws_account_id`·`github_installation_id`가 없거나 남의 것 (`해당 id의 AWS 계정이 없습니다` / `해당 id의 GitHub 설치가 없습니다`) |
-| 409 | 진행 중인 배포에 다시 배포·삭제 요청 / 켬 모드 AWS 묶음 검사 실패 (아래) / 다시 배포·다시 켜기·이어서 배포 때 이전 작업이 아직 정리 중이라 파이프라인을 시작하지 못함 (`잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)`, 상태는 원래대로) |
+| 409 | `POST /database`: `needs_input` 이 아님 (`입력이 필요한 상태의 배포만 DB를 고를 수 있습니다`) 또는 고를 DB 가 없음 (`고를 DB가 없습니다 (이 배포에서 DB가 필요하다고 찾지 못했거나 이미 만들었습니다)`) / `POST /database/stop`: 멈춘 배포가 아님 (`멈춘 배포의 DB만 따로 멈출 수 있습니다`) 또는 멈출 DB 가 없음 (`멈출 DB가 없습니다 (이미 멈췄거나 DB가 없는 배포입니다)`) / 진행 중인 배포에 다시 배포·삭제 요청 / 켬 모드 AWS 묶음 검사 실패 (아래) / 다시 배포·다시 켜기·이어서 배포 때 이전 작업이 아직 정리 중이라 파이프라인을 시작하지 못함 (`잠시 후 다시 눌러 주세요 (이전 작업을 정리하는 중입니다)`, 상태는 원래대로) |
 | 500 | AWS 삭제 실패 등 |
 | 501 | 시크릿 종류 환경변수에 값을 보냄 (저장 미지원 - 아래 "Env") |
 
@@ -151,6 +154,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   - `planned_hours`(숫자): 0보다 크고 8760 이하의 유한한 수 (아니면 400 `예정 사용 시간은 ...`).
   - `min_tasks`·`max_tasks`(정수)·`scale_metric`(`AVERAGE_CPU`|`AVERAGE_MEMORY`|`REQUEST_COUNT_PER_TARGET`)·`scale_target`(정수, CPU·메모리는 1~100, 요청 수는 1~100000): 자동 증설. 4개를 모두 보내거나 모두 생략한다. `1 ≤ min ≤ max ≤ MAX_TASKS_CAP`(기본 4). 위반하면 400 + 한국어 `detail`. 4개가 다 있을 때만 Express 서비스를 만들 때 `scalingTarget`으로 보낸다.
   - 이 값들은 서비스를 **처음 만들 때** 적용된다. 이미 떠 있는 서비스를 다시 배포(`redeploy`)할 때는 사양·증설을 바꾸지 않는다.
+- DB(RDS) 옵션(모두 선택, 아래 "DB(RDS)"): `db_mode`(`create`|`none`) - 미리 고르면 분석이 PostgreSQL 을 찾았을 때 묻지 않고 따른다 (`create` 면 만든다, `none` 이면 DB 없이 배포). 생략하면 찾았을 때 `needs_input` 으로 멈춰 묻는다. `db_delete_policy`(`snapshot`|`keep`|`drop`) - 나중에 삭제할 때 DB 를 어떻게 할지, 생략하면 `snapshot`. 값이 이 밖이면 422.
 
 ### AWS 묶음 검사 (켬 모드, 보안 관문 Task 5)
 
@@ -218,6 +222,9 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   "planned_hours": null,
   "running_since": null,
   "plan_notified_at": null,
+  "db_mode": null,
+  "db_delete_policy": null,
+  "database": null,
   "created_at": "2026-09-21T06:10:00",
   "updated_at": "2026-09-21T06:11:02"
 }
@@ -229,11 +236,13 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 
 `cpu` `memory` `min_tasks` `max_tasks` `scale_metric` `scale_target` `planned_hours`: 만들 때 고른 사양·자동 증설·예정 사용 시간 (고르지 않았으면 모두 null = 기본 사양). `running_since`: `running`이 된 시각(UTC, 시간대 표시 없음). `running`이 될 때 비어 있으면 지금 시각으로 채우고(이때 `plan_notified_at`도 비운다), 멈춤·삭제·서비스 없는 실패 때 비운다. 살아 있는 서비스의 재배포·재시작·복구는 시간을 이어서 센다. 멈춤 후 다시 켜면 처음부터 다시 센다. `plan_notified_at`: 예정 사용 시간을 넘겼다는 알림을 보낸 시각 (아직 안 보냈으면 null, `running_since`를 새로 채울 때와 `planned_hours`를 바꿀 때 비운다). 모두 `deploys` 열이며 옛 DB는 서버 시작 때 `ensure_columns`가 더한다.
 
+`db_mode`(`create`|`none`|null=아직 안 물음)·`db_delete_policy`(`snapshot`|`keep`|`drop`|null): 사용자가 고른 값 (`deploys` 열, 옛 DB는 `ensure_columns` 가 더한다). `database`: `deploy_databases` 줄의 요약 - DB 가 필요하다고 찾은 배포에만 있고 아니면 null. 목록·상세 어디서나 같고, 목록은 한 번의 쿼리로 모아 읽는다 (아래 "DB(RDS)" `Database_Read`).
+
 ### 값 목록
 
 | 필드 | 값 |
 |------|-----|
-| `status` | `queued` `cloning` `analyzing` `generating` `building` `pushing` `needs_input` `deploying` `running` `failed` `stopped` `deleting` `deleted` |
+| `status` | `queued` `cloning` `analyzing` `generating` `building` `pushing` `provisioning_db` `needs_input` `deploying` `running` `failed` `stopped` `deleting` `deleted` |
 | `support_level` | `official` `experimental` |
 | `dockerfile_source` | `template_llm` `template_rule` `llm_raw` `llm_fix` `repo` |
 | `explain.source` | `rule` `llm` `none` |
@@ -298,6 +307,53 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 ```json
 { "d_id": 2, "health": "healthy", "status_code": 200, "detail": null }
 ```
+
+## DB(RDS) (M7 - 코드 완료, 실제 AWS 미확인)
+
+분석이 앱이 PostgreSQL 을 쓴다고 판단하면(규칙만, LLM 없음) `deploy_databases` 에 `detected` 줄이 생기고, 파이프라인이 이미지를 올린 뒤 `provisioning_db` 단계에서 RDS 를 만든다. 만들기 전에 사용자에게 묻는다 - 배포를 만들 때 `db_mode` 로 미리 골랐으면 묻지 않는다. DB 는 배포 [멈춤] 때 스냅샷을 남기고 내려가며 [다시 켜기] 때 스냅샷에서 복원된다. 비밀번호·비밀 ARN·접속 주소 전체는 API 응답에 나오지 않는다.
+
+### `Database_Read` (`Deploy_Read.database`)
+
+```json
+{
+  "d_id": 2, "engine": "postgres", "state": "available",
+  "endpoint": "dw-db-2.abc.ap-northeast-2.rds.amazonaws.com", "port": 5432,
+  "delete_policy": "snapshot", "snapshot_id": null, "env_names": ["DATABASE_URL"]
+}
+```
+
+- `state`: `detected` `creating` `available` `snapshotting` `snapshotted` `restoring` `deleting` `deleted` `failed`. `delete_policy`: `snapshot` `keep` `drop`.
+- `endpoint`: RDS 호스트만 (접속 주소 전체·비밀번호 없음). `snapshot_id`: 가장 최근 스냅샷 이름 (멈춤 `dw-stop-…`·삭제 `dw-final-…`), 없으면 null. `env_names`: 앱이 읽는 변수 **이름**만.
+- 응답에 절대 나오지 않는 것: 비밀 ARN(`secret_arn`)·비밀번호·접속 URL·보안 그룹/서브넷 그룹 이름·감지 원문(`need_json`).
+
+### POST `/api/deploys/{d_id}/database`
+
+```json
+{ "mode": "create", "delete_policy": "snapshot" }
+```
+
+- `mode`: `create` DB 를 만든다 / `none` DB 없이 배포한다 / `cancel` 취소한다. `delete_policy`(선택, `snapshot`|`keep`|`drop`): 보내면 기록하고(`database.delete_policy`·`db_delete_policy`) 안 보내면 만들 때 고른 값·기록된 값 그대로. 본문이 이 밖이면 422.
+- `create`·`none`: `db_mode` 를 적고 `queued` 로 바꿔 `provisioning_db` 단계부터 다시 돌린다 (`none` 이면 그 단계는 건너뛴다). 켬 모드 AWS 묶음 검사에 걸리면 409 (상태 그대로), 이전 작업이 아직 정리 중이면 409 `잠시 후 다시 눌러 주세요 ...` (`needs_input` 으로 되돌리고 `db_mode`·`db_delete_policy` 도 이전 값으로 되돌린다).
+- `cancel`: 배포를 `failed` 로 만들지 않고 DB 는 만들지 않는다. **떠 있는 서비스(`service_arn`)가 없으면 `stopped`** (배포 로그 `info` `DB 선택을 취소해 배포를 멈췄어요`, 안내 "DB와 서비스 요금은 나가지 않아요 (이미지 저장 비용만 남아요)", 이미지는 남으니 [다시 켜기]가 DB 를 다시 묻는다). **서비스가 있으면 멈추지 않고** 다시 배포 전 상태(`running`, 서비스를 남긴 실패였으면 `failed` + 그때의 `error_step`·`error_msg`)로 돌려 옛 이미지가 계속 서비스하게 한다 (다시 배포하다 DB 를 물은 경우 - `stopped` 로 두면 요금이 나가는데 [멈춤]도 못 누른다. 파이프라인이 이미 덮어 쓴 `commit_sha`·`image_uri`·`port`·`health_check_path`·`dockerfile`·`dockerfile_source` 등은 다시 배포를 시작할 때 `deploys.live_snapshot`(내부용, 응답에 없음)에 남겨 둔 서비스의 현재 값으로 되돌린다 - 그래야 자동 복구 재시작·되돌리기가 서비스가 실제로 쓰는 이미지를 쓴다. 남겨 둔 값이 없거나 믿을 수 없으면(옛 방식으로 시작해 이어서 돈 실행, ECS 에 새 이미지를 보낸 뒤 실패한 실행) 기록은 그대로 두되 상태를 `failed`(`error_step`=`deploying`, `error_msg`=`DB 선택을 취소했지만 실행 중인 서비스의 이미지를 기록과 맞추지 못했어요. [다시 배포]로 다시 맞추세요`)로 바꾸고 `warn` 로그를 남긴다 - `running` 으로 두면 자동 복구·폴링이 서비스가 쓴 적 없는 새 이미지를 올릴 수 있다. 서비스는 바꾸지 않는다. 되돌렸는데 취소한 커밋이 서비스의 커밋과 다르면 `bad_commit_sha` 에 적어 감시(폴링·웹훅)가 같은 커밋을 다시 배포하지 않게 하고(더 새 커밋이 오면 풀린다) 로그에 `취소한 커밋(<7자리>)은 새 커밋이 올라오기 전까지 자동 재배포하지 않아요` 를 남긴다. 로그 `DB 선택을 취소해 기존 서비스를 그대로 두었어요`, 안내에 기존 서비스가 계속 실행되고 요금도 계속 난다고 적는다). 그 경우를 뺀 나머지는 `error_msg` 가 없다.
+- 응답 `Deploy_Database_Answer`: `{ "deploy": Deploy_Read, "message": "사용자에게 보일 안내 한 줄" }`.
+- 다른 사람의 배포·없는 배포는 404, 로그인 없이는 401.
+
+### DELETE `/api/deploys/{d_id}?db_policy=&confirm_drop=`
+
+- `db_policy`: `snapshot`(기본) DB 는 지우고 최종 스냅샷을 남긴다 (스냅샷 보관 요금이 계속 난다) / `keep` DB·스냅샷·비밀을 그대로 둔다 (DB 요금이 계속 난다) / `drop` DB 와 스냅샷·비밀까지 영구 삭제한다. 안 보내면 `database.delete_policy` (기록된 값). 이 밖의 값은 400.
+- **`drop` 은 한 번 더 확인해야 한다**: 지울 DB 가 있는데 정책이 `drop`(보낸 값이든 기록된 값이든)이면 `confirm_drop=true` 가 있어야 하고 없으면 400 (아무것도 지우지 않는다). 지울 DB 가 없으면(`detected`·`deleted`·DB 줄 없음) 필요 없다. 화면·MCP 는 사용자에게 두 번 확인을 받은 뒤에만 `confirm_drop=true` 를 보낸다.
+- 응답 `database`(DB 를 처리할 때만): DB 처리(스냅샷·삭제·대기)는 몇 분 걸려 요청 안에서 기다리지 않는다. 서비스·ECR 을 지운 뒤 배포를 `deleting` 으로 기록하고 `{ "message", "deleted": [서비스·이미지], "status": "deleting", "database": { "state": "deleting", "policy": 적용할 방식 } }` 로 곧바로 응답한다. 결과(남긴 스냅샷 이름 등)는 배포 로그와 DB 기록(`snapshot_id`)에 남는다 - 화면은 "삭제를 시작했습니다 (몇 분 걸림)"를 보이고, `snapshot` 이면 "스냅샷 보관 요금이 계속 난다"도 알려야 한다. 끝나면 배포가 `deleted`(목록·조회에서 사라짐). DB 처리가 실패하면 배포는 원래 상태(`running` 이었으면 `stopped`)로 돌아가고 배포 로그에 `warn` 이 남는다 - 같은 요청을 다시 하면 이어서 지운다. AWS 가 DB 삭제를 이미 받아들인 뒤의 실패면 DB 기록은 `deleting` 으로 남아(되돌리지 않는다) 다시 지우면 삭제 요청을 또 보내지 않고 이어서 끝내며, 그 배포의 [다시 켜기]·[다시 배포]는 409 `DB 삭제가 끝나지 않았어요. [삭제]를 다시 눌러 마저 지운 뒤에 쓰세요`. 지울 DB 가 없으면(`detected`·`deleted`·DB 줄 없음) 이전처럼 동기로 끝나고 `database` 는 없다.
+- DB 작업이 도는 동안 같은 배포의 삭제는 409 (`DB 삭제가 진행 중이에요 ...`, 배포가 `deleting` 이면 `진행 중인 배포는 삭제할 수 없습니다`).
+
+### POST `/api/deploys/{d_id}/database/stop`
+
+멈춘 배포인데 DB 가 아직 켜져 있을 때([멈춤] 때 DB 를 못 멈췄다는 `warn` 로그가 남는다) 화면의 [DB 멈춤 다시 시도]가 부른다. 스냅샷을 만들고 `available` 이 되면 DB 를 지운다 (스냅샷이 안 되면 DB 는 그대로 둔다). 몇 분 걸려 **백그라운드**로 돌고 요청은 곧바로 `200 {message: "DB 멈춤을 시작했어요 ...", snapshot_id: null}` 로 끝난다 - 진행 줄과 결과(성공 `info` `DB를 멈췄어요 (스냅샷 ...)`, 실패 `warn`)는 배포 로그에 남는다. 이미 도는 DB 작업이 있으면 409 (`DB 멈춤이 진행 중이에요 ...`). 만들다 실패한(`failed`) 기록도 AWS 에서 인스턴스를 확인해 `available` 일 때만 멈춘다 (아니면 409). 다른 사람의 배포는 404.
+
+### MCP
+
+- `deploy` 도구: 인자 `db_mode`(`create`|`none`)·`db_delete_policy`(`snapshot`|`keep`|`drop`) 를 `POST /api/deploys` 본문에 그대로 넘긴다 (값이 있을 때만). 미리보기에 분석이 찾은 DB 줄·만들어지는 것·"DB 삭제 시: ..." 줄이 나오고 토큰은 이 값에 묶인다.
+- `delete_deploy` 도구: 인자 `db_policy`. DB 가 있으면 미리보기가 정책의 결과를 그대로 보이고, 결과에 `database`(정책·남은 스냅샷·지운/남긴 개수)가 나온다. **`drop` 은 확인 토큰을 두 번 거친다** - 첫 확인(`confirm_step` `1/2`, 빨간 경고) 뒤에 두 번째 미리보기(`2/2`, "DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요")가 나오고, 두 번째 토큰으로만 `DELETE ...&confirm_drop=true` 를 보낸다. 직접 확인(elicitation)을 지원하는 클라이언트는 두 번 묻는다.
+- `analyze_repo` 결과에 `database`(분석 한 줄)가 더해진다.
 
 ## Env (환경변수 - 1단계 백엔드, 실제 AWS 검증 전)
 
@@ -409,7 +465,8 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   "language": "python",
   "support_level": "official",
   "app_dir": ".",
-  "commit_sha": "089917e2486d0e09f188474cb23fe93eec652751"
+  "commit_sha": "089917e2486d0e09f188474cb23fe93eec652751",
+  "database": "PostgreSQL을 쓰는 앱으로 보여요. RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, 멈추면 스냅샷만 남아요)"
 }
 ```
 
@@ -418,6 +475,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | `tier` | `small` `medium` `large`. 정적 사이트 → small, 무거운 라이브러리(torch, pandas, puppeteer 등) → large, DB·캐시·워커 라이브러리나 의존성 40개 초과 → medium, 나머지 small (정적 사이트 판정이 먼저) |
 | `confidence` | `high` `medium` `low`. 의존성 파일을 못 읽었거나 종류를 모르는 환경변수가 2개 이상이면 low, 1개이거나 실험 지원 언어면 medium, 나머지 high |
 | `needs[].kind` | `database` `cache` `worker` `env_vars` `disk_write` `static_site`. `supported: false`는 마법사가 아직 만들어 주지 못하는 것 (`message`로 이유). `env_vars`는 `count`가 있고 1개 이상일 때만 나온다 |
+| `database` | 감지한 DB 한 줄(한국어). PostgreSQL 이면 `RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, ...)` (금액 숫자는 아직 없다), 다른 DB 이거나 연결 정보를 못 찾으면 `DB를 자동으로 만들 수 없어요 - <이유>`, DB 를 안 쓰는 것으로 보이면 `null`. 규칙만 쓴다. (`needs[]` 의 `database` 항목은 이 감지에 맞춘다: PostgreSQL 이면 `supported: true` + `마법사가 PostgreSQL을 만들어 줍니다`, 다른 DB 면 `supported: false` + 같은 이유. 감지 없이 DB 라이브러리만 보이면 기존 `supported: false` 그대로) |
 | `cpu` `memory` | **항상 `null`.** Express Mode가 허용하는 CPU·메모리 조합을 실제 배포로 확인하기 전이다 (결정 D10) |
 | `cost` | AWS 공개 가격 파일에서 읽은 단가로 **기본 사양(0.25 vCPU / 0.5 GB)** 의 온디맨드 추정치를 응답 직전에 채운다. 분석 결과 캐시에는 넣지 않고 매 요청마다 다시 계산한다(가격이 바뀌어도 낡은 값이 나가지 않게). `monthly_min` = `monthly_max` = 한 달(730시간) 금액, `hourly_usd` = 시간당, `components[]` = `{name, hourly_usd, note}`(Fargate·ALB), `not_included[]` = 빠진 요금(LCU·데이터 전송·로그·ECR), `arm64_hourly_usd` = ARM64일 때 시간당(가격이 없으면 `null`), `spec_label`·`spec_is_default` = 어떤 사양으로 계산했는지. **가격을 못 얻으면** 숫자와 `basis_date`·`hourly_usd`·`arm64_hourly_usd`·`spec_label`·`spec_is_default`는 `null`, `components`·`not_included`는 `[]`이고 `note`만 채운다 |
 
@@ -472,6 +530,7 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | `cpu` `memory` | 글자, 선택 | 둘 다 비우면(생략·`""`·공백만) 기본 사양 — 서버 `.env`의 `ECS_CPU`/`ECS_MEMORY`가 둘 다 있고 프리셋 쌍이면 그 값(`spec_is_default`는 true, `assumptions`에 `.env` 설정이라고 적는다), 아니면 256/512. 값을 주면 `options`의 프리셋 조합이어야 한다. 한쪽만 주면 400 |
 | `planned_hours` | 숫자, 선택 | 사용할 시간. 0보다 크고 8760 이하. 주면 `planned_usd`를 채운다 |
 | `max_tasks` | 정수, 선택 | 자동 증설 최대 작업 수. 1 이상 `MAX_TASKS_CAP`(기본 4) 이하. 주면 `max_hourly_usd`·`max_monthly_usd`를 채운다 |
+| `database` | 불리언, 선택 (기본 `false`) | `true` 면 RDS PostgreSQL(`db.t4g.micro`·단일 AZ·저장소 20GB gp3) 줄 4개를 `components`에 더하고 합계·기간별 금액·`max_*`·`arm64_*`에 켜져 있을 때의 DB 요금을 포함한다. 불리언만 받는다(글자·숫자는 422). RDS 가격 파일(`AmazonRDS`)은 `database=true` 일 때만 읽고(캐시 파일 `pricing-rds-<리전>.json`, `PRICING_CACHE_HOURS`), 못 읽어도 503 이 아니라 DB 줄만 가격 미확인이다 |
 
 ### `Cost_Estimate`
 
@@ -492,6 +551,10 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 
 `planned_*`·`max_*`는 해당 입력이 없으면 `null`. `arm64_*`는 ARM64 단가가 없으면 `null`. 한 달은 730시간. 서비스마다 ALB가 하나씩 생긴다고 보고 계산한다(가장 비싼 경우).
 
+`components[]` 항목의 필드: `hourly_usd`(가격을 모르면 **`null`**, 0 이 아니다), `monthly_usd`(DB 줄만 채움, 아니면 `null`), `stopped_only`(멈춰 있는 동안만 나가는 줄이면 `true` - 켜져 있을 때의 합계·기간별 금액에 넣지 않는다), `note`. `total_is_partial`(기본 `false`)은 가격 미확인 줄 때문에 합계가 부분 합계이면 `true`. `stopped_monthly_usd`(기본 `null`)는 `database=true` 이고 스냅샷 가격을 알 때만 채우는, 멈춰 있는 동안의 월 금액(스냅샷 20GB 상한 + 비밀 $0.40)이다.
+
+`database=true` 일 때 `components` 뒤에 붙는 줄(이 이름 그대로): `RDS (PostgreSQL)`(시간당 단가 x 730), `RDS 저장소`(GB-월 x 20), `DB 스냅샷(멈춤 중)`(`stopped_only: true`, 크기를 저장소와 같은 20GB로 본 **상한**), `비밀 저장(Secrets Manager)`(월 $0.40 고정 상수, 가격 파일을 읽지 않는다). 멈춰 있는 동안의 금액(스냅샷 + 비밀, 인스턴스·저장소 없음)은 `stopped_monthly_usd` 필드와 같은 값을 적은 `assumptions` 의 `멈춰 있는 동안(...)` 문장에 있다. 가격 파일에 RDS 인스턴스·저장소 항목이 없으면 그 줄은 `hourly_usd: null`·`note: "가격 미확인 ..."` 이고 `total_is_partial: true` 이며 합계에는 알고 있는 값만 들어간다. 스냅샷 항목만 없으면 합계는 그대로 완전하고 `stopped_monthly_usd` 는 `null`, `assumptions` 의 멈춤 문장만 `스냅샷 가격 미확인` 이다.
+
 ### 상태 코드와 `detail`
 
 | 코드 | 언제 | `detail` |
@@ -510,7 +573,7 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | POST | `/api/accounts/connections` | 빈 블록 생성 (`{label}`) | 201 `Connection_Read` |
 | POST | `/api/accounts/connections/{c_id}/aws` | 블록의 AWS 연결 시작 - 블록 이름으로 계정을 만들어 잇고 external_id 발급. 이미 있으면 409 | 201 `Aws_Account_Setup` |
 | PATCH | `/api/accounts/connections/{c_id}` | 블록에 이미 연결한 AWS 계정(`{aws_account_id}`)·GitHub 설치(`{github_installation_id}`)를 잇거나 뗀다(`null`). 보내지 않은 쪽은 그대로. 여러 블록이 같은 계정·설치를 가리킬 수 있다. 없는 id는 404 | 200 `Connection_Read` |
-| DELETE | `/api/accounts/connections/{c_id}` | 블록 삭제 - 그 블록의 AWS 계정 연결도 삭제(다른 블록이 같이 쓰는 계정은 남긴다), GitHub 설치는 남긴다. 켬 모드에서 그 계정에 리소스가 남은 배포가 있으면 `DELETE /aws/{a_id}` 와 같은 409 (블록도 남는다) | 200 `dict` |
+| DELETE | `/api/accounts/connections/{c_id}` | 블록 삭제 - 그 블록의 AWS 계정 연결도 삭제(다른 블록이 같이 쓰는 계정은 남긴다), GitHub 설치는 남긴다. 켬 모드에서 그 계정에 리소스가 남은 배포가 있으면 `DELETE /aws/{a_id}` 와 같은 409 (블록도 남는다). 계정 연결을 같이 지웠고 남은 DB 자원이 있으면 응답에 `leftover_database_resources` 를 그대로 싣는다 (없으면 `[]`) | 200 `dict` |
 | POST | `/api/accounts/aws` | AWS 계정 연결 시작 - external_id 발급 (화면은 블록 경로를 쓴다). 서버 자신의 AWS 자격이 끊기면(aws login 만료 등) 503 + 사용자용 문장 | 201 `Aws_Account_Setup` / 503 |
 | GET | `/api/accounts/aws` | 전 AWS 계정 조회 | 200 `Aws_Account_Read[]` |
 | GET | `/api/accounts/server-aws` | 이 사용자가 서버의 AWS 계정으로 연결 없이 배포해도 되는가 (`users.server_aws_allowed`). 끔 모드는 항상 `true`. 로그인(또는 개인 토큰) 필요 - 토큰 없으면 401. 새 배포 폼·MCP 가 "연결 없음" 선택지를 미리 막는 데 쓴다 | 200 `{"allowed": bool}` |
@@ -522,7 +585,7 @@ AWS 공개 가격 파일(인증 없음)에서 Fargate·ALB 시간당 단가를 �
 | POST | `/api/accounts/aws/{a_id}/reverify` | 저장된 role_arn 으로 다시 검증 - 위 role-arn 과 같은 검증·관문·400/503 (역할이 비어 있으면 400 `아직 등록된 역할 ARN이 없습니다`) | 200 `Aws_Account_Read` |
 | GET | `/api/accounts/aws/{a_id}/template-status` | 사용자 계정 스택의 템플릿 버전(위임 역할의 `template-version` 태그)과 최신 버전 비교. 역할 미등록·조회 실패 400 | 200 `Aws_Account_Template_Status` |
 | DELETE | `/api/accounts/aws/{a_id}/template-files` | 사용자 계정 S3(`cf-templates-*`)에 남은 `deploy_wizard_role.yaml`만 삭제. 역할 미등록 400, 역할에 권한 없음(옛 템플릿 스택) 403 | 200 `{message, deleted}` |
-| DELETE | `/api/accounts/aws/{a_id}` | 연결 삭제 (쓰던 배포는 연결만 해제, `aws_binding` 은 `account` 로 남는다). **켬 모드에서 그 계정을 쓰는 (`deleted` 가 아닌) 배포에 `service_arn` 또는 `repository_name` 이 남아 있으면 409** `이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요` (끊으면 우리가 그 리소스를 내릴 수 없어 요금이 계속 나간다 - 소유자 결정 D5). 끔 모드는 지금처럼 | 200 `dict` |
+| DELETE | `/api/accounts/aws/{a_id}` | 연결 삭제 (쓰던 배포는 연결만 해제, `aws_binding` 은 `account` 로 남는다). **켬 모드에서 그 계정을 쓰는 (`deleted` 가 아닌) 배포에 `service_arn` 또는 `repository_name` 이 남아 있으면 409** `이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요` (끊으면 우리가 그 리소스를 내릴 수 없어 요금이 계속 나간다 - 소유자 결정 D5). 끔 모드는 지금처럼. **남은 DB 자원은 막지 않고 알린다**: 응답 `{"message", "leftover_database_resources": [...]}` - 그 계정을 쓰던 배포의 DB 기록 중 `DELETE /api/me` 와 같은 규칙으로 고른 줄 (비어 있으면 `[]`, 있으면 `message` 가 안내로 바뀐다) | 200 `dict` |
 | GET | `/api/accounts/github/install-url` | GitHub App 설치 시작 주소. GitHub 주소가 아니라 **우리 서버의 상대 주소 `/api/accounts/github/start?t=<티켓>`** 을 준다(티켓 = HS256 JWT, `typ="gh_ticket"`, `u`=현재 사용자(끔 모드 `null`), `c`=`?c_id=`(없으면 `null`), 5분, nonce 는 싣지 않는다). 클라이언트는 이 주소를 설치를 마칠 브라우저로 열기만 한다(웹은 같은 창 이동, 앱은 API 주소를 붙여 시스템 브라우저로) - 응답을 받는 브라우저가 nonce 쿠키를 가져야 하기 때문이다(D7). 서명 키(티켓·`state` 공통)는 `AUTH_JWT_KEY`, 없으면(끔 모드) `SECRET_KEY`에서 HMAC-SHA256(용도 이름 `deploy-wizard:github-install-state`)으로 파생한 키 — 새 환경변수 없이 동작. 둘 다 없으면 503. 남의 `c_id` 404. 운영자가 앱을 등록하지 않았으면(`GITHUB_APP_SLUG` 없음) 503. **켬 모드에서 `GITHUB_APP_CLIENT_ID`·`GITHUB_APP_CLIENT_SECRET` 가 없으면 503** `GitHub 연결 확인 설정이 없습니다. 서비스 운영자가 GitHub App 의 Client ID·Client secret 을 서버 .env 의 GITHUB_APP_CLIENT_ID, GITHUB_APP_CLIENT_SECRET 에 넣어야 합니다.` (끔 모드는 필요 없다) | 200 `{"url": str}` |
 | GET | `/api/accounts/github/start` | **설치 시작** (공개, 쿼리 `t`=install-url 이 준 티켓). 티켓 서명·만료·종류(`gh_ticket`)를 확인하고(켬 모드는 `u` 가 지금 active 사용자인지·`GITHUB_APP_SLUG`·GitHub 인증 설정도 다시 본다), 새 nonce(`secrets.token_urlsafe(32)`)를 만들어 쿠키 `dw_gh_nonce`(HttpOnly, SameSite=Lax, Path=`/api/accounts/github`, Max-Age=900, Secure 는 `AUTH_COOKIE_SECURE`)로 굽고 `gh_state`(`typ="gh_state"`, `u`·`c`, **`nh`=nonce 의 HMAC-SHA256 해시 앞 32자(원문은 싣지 않는다)**, 15분)를 붙인 `https://github.com/apps/<slug>/installations/new?state=…` 로 302. 티켓은 5분 안에 다시 열 수 있고 열 때마다 새 nonce 가 구워진다(이전 쿠키를 덮어쓴다). 티켓 불량·만료·종류 다름·설정 없음·그 사이 탈퇴한 사용자 -> 쿠키 없이 `/accounts?connected=github_error`(이유를 가리지 않는다). 이 레그는 GitHub 를 부르지 않는다. 응답은 본문 없음, `Cache-Control: no-store`, `Referrer-Policy: no-referrer`. 티켓·nonce 는 로그·오류·Set-Cookie 외 응답에 싣지 않고 접근 로그는 쿼리를 지운다 | 302 → GitHub 설치 화면 / `/accounts?connected=github_error` |
 | GET | `/api/accounts/github/callback` | GitHub 설치 콜백 = **Setup URL 레그** (공개, `installation_id`·`state`·`setup_action` 쿼리, `installation_id` 는 없어도 받아 `github_error` 로 돌린다). **`state` 가 있으면(두 모드 모두) 먼저 `dw_gh_nonce` 쿠키를 해시해 `state` 의 `nh` 와 상수 시간으로 비교한다 - 쿠키가 없거나 다르거나 `nh` 가 없으면(옛 형식) 저장·GitHub 호출 없이 `github_error`.** **끔 모드: 지금과 같다** - `state` 서명·만료·종류를 확인해 설치를 `u`에게 저장하고 `c`가 그 사용자 블록이면 잇는다(`claim_verified_at` 은 NULL, `code` 는 무시). **켬 모드: 저장하지 않는다.** `state`(`gh_state`) 확인 → `setup_action=request`(조직 관리자 승인 대기)면 `github_requested` → `installation_id` 없음 `github_error`, `GITHUB_APP_CLIENT_ID`·`SECRET` 없음 `github_unverified` → 이미 남의 설치면 `github_taken`(GitHub 를 부르기 전) → 아니면 `installation_id` 를 `u`·`c` 에 묶은 새 서명 `state`(HS256 JWT, `typ="gh_claim"`, `u`·`c`·`i`·`nh`(`gh_state` 의 것을 그대로 잇는다), 15분, `gh_state` 와 같은 키)를 만들어 **GitHub `https://github.com/login/oauth/authorize?client_id=…&state=…`(+설정에 `GITHUB_APP_OAUTH_REDIRECT_URI` 가 있으면 `redirect_uri`)로 리다이렉트**한다(이 레그는 GitHub 를 부르지 않는다). 아래는 끔 모드 기준 설명이다. 서명 불량·만료·옛 숫자 형식 `state` → 저장 없이 `/accounts?connected=github_error`. 이미 다른 사용자(또는 주인 없는 옛 설치)의 `installation_id`면 바꾸지 않고 `/accounts?connected=github_taken`(GitHub 조회 전). 같은 새 `installation_id`를 두 콜백이 동시에 처음 저장하려 해도 500 이 아니다 - 진 쪽은 유일 제약에 걸리면 되돌리고 다시 읽어, 같은 사용자면 `github`, 다른 사용자면 `github_taken`. `state` 없음은 끔 모드에서만 받는다(GitHub 쪽에서 설치를 바꾸고 돌아온 경우, 블록 없이 저장); 켬 모드는 `github_error` - 단 `setup_action=update`(GitHub 가 설치 변경 뒤 돌려보낸 요청)면 오류 없이 아무것도 저장하지 않고 `/accounts` 로 보낸다. GitHub 연결에는 `AUTH_ENABLED=false` 에서도 `SECRET_KEY` 또는 `AUTH_JWT_KEY` 가 필요하다(없으면 install-url 이 503). 우리 화면으로 가는 리다이렉트 주소에 `state`·`code`·토큰을 싣지 않는다 (GitHub authorize 로 가는 주소의 `gh_claim` `state` 만 예외). authorize 로 가는 중간 응답이 아닌 모든 응답은 `dw_gh_nonce` 쿠키를 지운다(같은 경로·속성, Max-Age=0); 응답에 `Cache-Control: no-store`·`Referrer-Policy: no-referrer` | 302 → `/accounts?connected=github` (끔 모드) / GitHub authorize (켬 모드) |

@@ -10,7 +10,7 @@ from urllib.parse import quote, urlparse
 import boto3
 import httpx
 import jwt
-from botocore.exceptions import ClientError, ParamValidationError
+from botocore.exceptions import BotoCoreError, ClientError, ParamValidationError
 from fastapi import HTTPException, status
 
 from sqlalchemy.exc import IntegrityError
@@ -57,7 +57,10 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 3: ecs:CreateCluster(cluster/default 만), tag:GetResources (2026-12-06)
 # 4: ecs:RegisterTaskDefinition, ecs:CreateGateway, ecs:AssociateGatewayWithCluster - Express Mode 가 호출한 쪽 권한으로 부르는 동작 (2026-12-06)
 # 5: cloudwatch:DescribeAlarms, ecs:DescribeServices (읽기 전용) - 자동 복구의 배포 경보 대기, 연결된 계정의 INACTIVE 서비스 거르기 (2026-12-06)
-TEMPLATE_VERSION=5
+# 6: RDS·EC2 보안그룹·Secrets Manager 권한(우리 이름 접두어·태그로 좁힘), 실행 역할의 우리 비밀 읽기 - DB 기능 (2026-12-07)
+TEMPLATE_VERSION=6
+# DB 를 만들 수 있는 가장 낮은 템플릿 버전 - 이보다 낮은 연결 계정은 DB 단계에서 멈춘다
+DB_TEMPLATE_VERSION=6
 TEMPLATE_VERSION_TAG="template-version"
 
 # GitHub 설치 state (로그인 계획 Task 6) - 공개 콜백이 믿을 수 있게 (사용자, 블록)을 서명한 짧은 JWT. 액세스 토큰과 종류(typ)로 구분한다
@@ -100,6 +103,7 @@ GH_NONCE_MAX_LENGTH=128
 AWS_BINDING_SERVER="server"
 AWS_BINDING_ACCOUNT="account"
 MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
+MESSAGE_AWS_DATABASES_LEFT="연결을 지웠어요. 이 계정에 남은 DB 자원({names})은 요금이 나갈 수 있어요. 연결을 끊으면 마법사가 지울 수 없으니 AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요"
 MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
 # 서버 자신의 AWS 자격이 끊겼을 때 (aws login 12시간 만료, 자격 없음 등) - 사용자가 할 수 있는 일이 아니라 운영자 일이다. 영어 원문(터미널 명령 안내)을 사용자에게 보이지 않는다
 SERVER_AWS_CREDENTIAL_PATTERN=re.compile(r"reauthenticate|aws login|LoginRefreshRequired|ExpiredToken|Unable to locate credentials|NoCredentialsError|InvalidClientTokenId", re.I)
@@ -117,6 +121,11 @@ ROLE_ASSUME_REJECTED_CODES=ROLE_ASSUME_DENIED_CODES + ("ValidationError",)
 MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
 # 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
 MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
+
+
+# 연결된 계정의 스택이 DB 권한이 들어오기 전 버전일 때 - ValueError 의 하위형이라 파이프라인이 한국어 메시지를 그대로 실패 사유로 쓴다
+class Aws_Template_Outdated(ValueError):
+    pass
 
 
 # 켬 모드에서 배포가 쓸 AWS 세션을 정할 수 없을 때 - ValueError 의 하위형이라 파이프라인·기존 except ValueError 가 한국어 메시지를 그대로 보여준다
@@ -219,6 +228,28 @@ class Aws_Account_Service:
                 return int(tag["Value"])
 
         return 0
+
+
+    # DB 를 만들기 전 관문 - 연결된 계정의 템플릿이 DB 권한 버전보다 낮으면 Aws_Template_Outdated. 연결이 없는 서버 계정(개발·소유자)은 버전이 없어 묻지 않는다
+    # 버전을 읽지 못한 일시 오류는 막지 않는다 - 진짜 권한 부족은 DB 호출의 AccessDenied 가 같은 안내로 받는다
+    @staticmethod
+    async def services_aws_account_assert_db_template(db:AsyncSession, session:boto3.Session, aws_account_id:int|None) -> None:
+        if aws_account_id is None:
+            return
+
+        account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, aws_account_id)
+
+        if not account or not account.role_arn:
+            return
+
+        try:
+            current=await asyncio.to_thread(Aws_Account_Service.services_aws_account_template_version, session, account.role_arn)
+        except (ClientError, BotoCoreError):
+            return
+
+        if current < DB_TEMPLATE_VERSION:
+            shown=f"v{current}" if current else "버전 표시 전"
+            raise Aws_Template_Outdated(f"이 계정은 DB 권한이 없는 옛 템플릿({shown})이에요. [스택 업데이트] 후 다시 시도하세요 (설정 > 계정 연결 > 스택 업데이트)")
 
 
     # 스택 업데이트가 필요한지 - 화면이 연결된 계정마다 물어보고, 필요하면 안내와 버튼을 띄운다. 남의 계정은 AWS 에 묻기 전에 404
@@ -661,13 +692,17 @@ class Aws_Account_Service:
             if settings.auth_enabled and await Deploy_Service.services_deploy_count_with_resources(db, a_id) > 0:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_AWS_RESOURCES_LEFT)
 
+            # 남은 DB 자원(DB·스냅샷·비밀)은 연결을 끊기 전에 모은다 - 막지 않고 알리기만 한다 (끊은 뒤에는 어느 배포가 이 계정이었는지 잃는다)
+            leftover_databases=await Deploy_Service.services_deploy_leftover_databases(db, a_id=a_id)
+
             await Deploy_Service.services_deploy_unlink_aws_account(db, a_id)
             await Connection_Crud.crud_connection_unlink_aws_account(db, a_id)
 
             await Aws_Account_Crud.crud_aws_account_delete(db, a_id)
 
             await db.commit()
-            return {'message': 'AWS 계정 연결 삭제'}
+            message=MESSAGE_AWS_DATABASES_LEFT.format(names=", ".join(leftover_databases)) if leftover_databases else 'AWS 계정 연결 삭제'
+            return {'message': message, 'leftover_database_resources': leftover_databases}
 
         except HTTPException:
             raise
@@ -1389,19 +1424,23 @@ class Connection_Service:
     @staticmethod
     async def services_connection_delete(db:AsyncSession, c_id:int, u_id:int|None=None) -> dict:
         connection=await Connection_Service.services_connection_get_by_id(db, c_id, u_id)
+        deleted_account=None
 
         if connection.aws_account_id:
             shared=[other for other in await Connection_Crud.crud_connection_get_all(db)
                     if other.c_id != c_id and other.aws_account_id == connection.aws_account_id]
 
             if not shared:
-                await Aws_Account_Service.services_aws_account_delete(db, connection.aws_account_id, u_id)
+                deleted_account=await Aws_Account_Service.services_aws_account_delete(db, connection.aws_account_id, u_id)
 
         try:
             await Connection_Crud.crud_connection_delete(db, c_id)
 
             await db.commit()
-            return {'message': '연결 블록 삭제'}
+            # 계정 연결을 같이 지웠으면 남은 DB 자원 안내를 그대로 전한다
+            if deleted_account and deleted_account.get('leftover_database_resources'):
+                return {**deleted_account, 'message': '연결 블록 삭제. ' + deleted_account['message']}
+            return {'message': '연결 블록 삭제', 'leftover_database_resources': []}
 
         except Exception as e:
             await db.rollback()

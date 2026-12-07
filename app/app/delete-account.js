@@ -7,6 +7,7 @@ import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { authApi } from '../src/api'
 import { useAuth } from '../src/auth/AuthProvider'
+import { dbLeftoverItems, dbLeftoverText } from '../src/databaseLogic'
 import { afterLogoutPath, deleteResultView, meViewState, parseLiveDeploys } from '../src/auth/logic'
 import { resetTo } from '../src/auth/resetTo'
 import { confirmAction } from '../src/confirm'
@@ -32,7 +33,7 @@ export default function DeleteAccountScreen() {
   const [busy, setBusy] = useState(false)
   // 실패 안내 - { message, items: [{ d_id, label }] }
   const [error, setError] = useState(null)
-  // 삭제가 끝난 뒤의 결과 - { message, leftovers }
+  // 삭제가 끝난 뒤의 결과 - { message, leftovers, dbLeftovers }
   const [ended, setEnded] = useState(null)
   const [copyState, setCopyState] = useState('idle')
   // 진행 중인 삭제 하나 - 확인 창 버튼을 여러 번 눌러도 한 번만
@@ -95,7 +96,7 @@ export default function DeleteAccountScreen() {
       // 세션이 지워져도 이 화면에 머물도록 먼저 붙들어 둔다 (정리는 결과가 그려진 뒤)
       release.current = holdRoute(SEGMENT)
       endedPending.current = true
-      setEnded(deleteResultView(response))
+      setEnded({ ...deleteResultView(response), dbLeftovers: dbLeftoverItems(response?.leftover_database_resources) })
     } catch (e) {
       busyRef.current = false
       if (!alive.current) return
@@ -157,6 +158,17 @@ export default function DeleteAccountScreen() {
               <Notice tone="warn">{ECR_GUIDE_TEXT}</Notice>
             </>
           )}
+          {ended.dbLeftovers.length > 0 && (
+            <>
+              <Text accessibilityRole="header" style={[styles.strong, { color: colors.text }]}>남아 있는 DB 자원</Text>
+              <View style={[styles.list, styles.dbList, { backgroundColor: colors.surface2, borderColor: colors.border }]}>
+                {ended.dbLeftovers.map((line) => (
+                  <Text key={line} selectable style={[styles.mono, wrapAnywhere, { color: colors.text }]}>{line}</Text>
+                ))}
+              </View>
+              <Notice tone="warn">{dbLeftoverText(ended.dbLeftovers)}</Notice>
+            </>
+          )}
           <Button variant="primary" label="처음으로" onPress={leaveResult} />
         </Card>
       </FitScreen>
@@ -212,6 +224,8 @@ const styles = StyleSheet.create({
   errorBox: { padding: spacing.lg, borderRadius: radius.md, gap: spacing.sm },
   item: { minHeight: 44, justifyContent: 'center', paddingHorizontal: spacing.md, borderWidth: 1, borderRadius: radius.md },
   itemText: { fontSize: 15, fontWeight: '700' },
+  strong: { fontSize: 14, lineHeight: 21, fontWeight: '700' },
+  dbList: { maxHeight: undefined, padding: spacing.md, gap: spacing.xs },
   list: { maxHeight: LIST_MAX_HEIGHT, borderWidth: 1, borderRadius: radius.md },
   listContent: { padding: spacing.md, gap: spacing.xs },
   mono: { fontFamily: monoFont, fontSize: 13, lineHeight: 19 },

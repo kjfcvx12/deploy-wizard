@@ -282,6 +282,18 @@ class Deploy_Crud:
         return [(row[0], row[1]) for row in result.all()]
 
 
+    # 배포 번호 -> 레포 주소 - 사용자(u_id) 또는 AWS 계정(a_id)의 것 전부 (삭제됨 포함). 계정 삭제 응답이 남는 DB 자원을 알릴 때 쓴다
+    @staticmethod
+    async def crud_deploy_labels(db:AsyncSession, u_id:int|None=None, a_id:int|None=None) -> dict[int, str]:
+        query=select(Deploy.d_id, Deploy.repo_url).order_by(Deploy.d_id)
+        if u_id is not None:
+            query=query.where(Deploy.u_id == u_id)
+        if a_id is not None:
+            query=query.where(Deploy.aws_account_id == a_id)
+        result=await db.execute(query)
+        return {row[0]: row[1] for row in result.all()}
+
+
     # 지울 배포의 로그·이슈·릴리스와 배포 기록 자체를 지운다 (SQLite 는 ON DELETE CASCADE 를 지키지 않아 자식부터 하나씩). 반환: 지운 배포 수
     @staticmethod
     async def crud_deploy_delete_forgettable(db:AsyncSession, u_id:int, live_statuses:list[str]) -> int:

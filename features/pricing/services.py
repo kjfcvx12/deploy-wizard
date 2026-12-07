@@ -11,7 +11,8 @@ import httpx
 from shared.settings import settings
 from shared.specs import SPEC_PAIRS, specs_pair_valid, specs_env_pair
 
-from features.pricing.scheme import Cost_Component, Cost_Estimate, Cost_Period, Price_Table, Pricing_Plan, Scale_Metric, Spec_Option
+from features.databases.services import DB_INSTANCE_CLASS, DB_STORAGE_GB
+from features.pricing.scheme import Cost_Component, Cost_Estimate, Cost_Period, Price_Table, Pricing_Plan, Rds_Price_Table, Scale_Metric, Spec_Option
 
 # 가격 파일 읽기와 캐시 (기획 설계 5.1) - 파일은 인증 없는 AWS 공개 가격 파일
 # 파싱 실패·누락은 예외가 아니라 None, 네트워크 실패도 낡은 캐시 또는 None 으로 돌려준다 (금액 없음)
@@ -24,6 +25,9 @@ FETCH_TIMEOUT=httpx.Timeout(10, connect=5)
 REFRESH_DEADLINE_SECONDS=20
 # 내려받는 크기 상한 - ECS 파일이 약 0.8MB 라 5MB 면 넉넉하다 (압축을 푼 뒤 크기로 센다)
 MAX_DOWNLOAD_BYTES=5 * 1024 * 1024
+# RDS 가격 파일은 모든 엔진·클래스가 들어 있어 ECS 파일보다 훨씬 크다 - 서울 파일이 약 21MB 인 것을 2026-12-07 에 확인했다 (넘으면 실패 -> 가격 미확인으로 처리)
+MAX_RDS_DOWNLOAD_BYTES=256 * 1024 * 1024
+RDS_REFRESH_DEADLINE_SECONDS=60
 # 갱신에 실패한 리전은 이 시간 동안 다시 가져오지 않는다 (낡은 캐시 또는 None 을 바로 돌려준다)
 REFRESH_BACKOFF=timedelta(minutes=10)
 # 리전별 마지막 갱신 실패 시각과 갱신 잠금 (서버 프로세스 안에서만 - 잠금은 만든 이벤트 루프에 묶여 있다)
@@ -41,6 +45,20 @@ FARGATE_ARM_GB_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?Fargate-ARM-GB-Hours$")
 # 리전 이름 모양 (ap-northeast-2, us-east-1 ...) - 캐시 파일 이름과 URL 에 그대로 들어가므로 이 모양만 받는다
 REGION_PATTERN=re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 ALB_FAMILY="Load Balancer-Application"
+# RDS 줄 고르기 - usagetype 접미사(리전 접두사는 위와 같은 방식)와 상품군·엔진·배치로 고른다. 가격 파일의 속성 이름은 서울 실제 파일로 확인했다 (2026-12-07, docs/aws-notes.md 가격 절). 못 찾으면 가격 미확인
+RDS_INSTANCE_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?InstanceUsage:" + re.escape(DB_INSTANCE_CLASS) + r"$")
+RDS_STORAGE_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:GP3-Storage$")
+RDS_BACKUP_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:ChargedBackupUsage$")
+RDS_INSTANCE_FAMILY="Database Instance"
+RDS_STORAGE_FAMILY="Database Storage"
+# 스냅샷(백업) 저장소는 실제 가격 파일(서울, 2026-12-07)에서 저장소와 다른 상품군이다
+RDS_SNAPSHOT_FAMILY="Storage Snapshot"
+RDS_ENGINE="PostgreSQL"
+RDS_SINGLE_AZ="Single-AZ"
+# 멈춰 있는 동안의 스냅샷 크기는 할당 저장소와 같다고 본다 (실제 사용량은 이보다 작을 수 있어 상한)
+DB_SNAPSHOT_GB=DB_STORAGE_GB
+# Secrets Manager 비밀 1개의 월 요금 (USD) - AWS Secrets Manager 요금표의 비밀당 월 $0.40. 이 저장소 docs/aws-notes.md 에는 근거가 없어 확인하지 못한 값이다 (고정 상수라 가격 파일을 읽지 않는다)
+SECRET_MONTHLY_USD=0.40
 # 사양 프리셋 (CPU 단위, MiB, 라벨) - 기본 사양은 AWS 문서의 Express 기본값 256/512 (실제 배포에서는 아직 확인 전)
 # 조합 목록은 shared/specs.py 의 SPEC_PAIRS 가 기준이고 여기서는 표시 이름만 붙인다
 SPEC_LABELS={
@@ -71,7 +89,8 @@ class Pricing_Service:
 
     # 기본 fetch - 가격 파일 URL 의 JSON 을 가져온다 (연결 5초·읽기 10초, 크기 상한을 넘으면 중간에 끊고 실패)
     @staticmethod
-    async def services_pricing_fetch(url:str) -> dict:
+    async def services_pricing_fetch(url:str, max_bytes:int|None=None) -> dict:
+        max_bytes=MAX_DOWNLOAD_BYTES if max_bytes is None else max_bytes
         body=bytearray()
 
         async with httpx.AsyncClient(timeout=FETCH_TIMEOUT) as client:
@@ -79,12 +98,12 @@ class Pricing_Service:
                 response.raise_for_status()
 
                 length=response.headers.get("content-length")
-                if length is not None and length.isdigit() and int(length) > MAX_DOWNLOAD_BYTES:
+                if length is not None and length.isdigit() and int(length) > max_bytes:
                     raise ValueError("가격 파일이 너무 큽니다")
 
                 async for chunk in response.aiter_bytes():
                     body.extend(chunk)
-                    if len(body) > MAX_DOWNLOAD_BYTES:
+                    if len(body) > max_bytes:
                         raise ValueError("가격 파일이 너무 큽니다")
 
         return json.loads(bytes(body))
@@ -249,6 +268,145 @@ class Pricing_Service:
             return table
 
 
+    # RDS 가격 파일을 DB 단가 표로 바꾸기 - 항목마다 못 찾으면 None, 셋 다 없거나 깨졌으면 None (0 으로 두지 않는다)
+    @staticmethod
+    def services_pricing_rds_parse(data:dict, region:str) -> Rds_Price_Table | None:
+        try:
+            find=Pricing_Service.services_pricing_find
+
+            # PostgreSQL 단일 AZ 행인지 확인
+            def engine_ok(attrs:dict) -> bool:
+                return attrs.get("databaseEngine") == RDS_ENGINE and attrs.get("deploymentOption") == RDS_SINGLE_AZ
+
+            instance=find(data, lambda usage, attrs: RDS_INSTANCE_PATTERN.fullmatch(usage) is not None and engine_ok(attrs), region, RDS_INSTANCE_FAMILY)
+            storage=find(data, lambda usage, attrs: RDS_STORAGE_PATTERN.fullmatch(usage) is not None and engine_ok(attrs), region, RDS_STORAGE_FAMILY)
+            snapshot=find(data, lambda usage, attrs: RDS_BACKUP_PATTERN.fullmatch(usage) is not None
+                          and attrs.get("databaseEngine") in (None, "Any", RDS_ENGINE), region, RDS_SNAPSHOT_FAMILY)
+            if instance is None and storage is None and snapshot is None:
+                return None
+            basis_date=str(data["publicationDate"])[:10]
+            datetime.strptime(basis_date, "%Y-%m-%d")
+            return Rds_Price_Table(region=region, basis_date=basis_date, instance_class=DB_INSTANCE_CLASS,
+                                   instance_hour=instance, storage_gb_month=storage, snapshot_gb_month=snapshot)
+        except Exception:
+            return None
+
+
+    # RDS 캐시 파일에서 (저장 시각, DB 단가 표) 읽기 - 없거나 깨졌거나 다른 리전·클래스면 None
+    @staticmethod
+    def services_pricing_rds_cache_read(region:str) -> tuple[datetime, Rds_Price_Table] | None:
+        try:
+            raw=json.loads((settings.cache_path / f"pricing-rds-{region}.json").read_text(encoding="utf-8"))
+            fetched_at=datetime.fromisoformat(raw["fetched_at"])
+            if fetched_at.tzinfo is None:
+                fetched_at=fetched_at.replace(tzinfo=timezone.utc)
+            table=Rds_Price_Table(**raw["table"])
+            if table.region != region or table.instance_class != DB_INSTANCE_CLASS:
+                return None
+            prices=[price for price in (table.instance_hour, table.storage_gb_month, table.snapshot_gb_month) if price is not None]
+            if not prices or not all(math.isfinite(price) and price > 0 for price in prices):
+                return None
+            return fetched_at, table
+        except Exception:
+            return None
+
+
+    # RDS 캐시 파일에 DB 단가 표와 저장 시각 쓰기 - 쓰기에 실패해도 표는 그대로 쓴다
+    @staticmethod
+    def services_pricing_rds_cache_write(table:Rds_Price_Table, now:datetime) -> None:
+        try:
+            settings.cache_path.mkdir(parents=True, exist_ok=True)
+            body={"fetched_at": now.isoformat(), "table": table.model_dump()}
+            (settings.cache_path / f"pricing-rds-{table.region}.json").write_text(json.dumps(body, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            logger.warning("RDS 가격 캐시를 저장하지 못했습니다")
+
+
+    # RDS 가격 파일 내려받기 - 크기 상한만 ECS 파일보다 크다
+    @staticmethod
+    async def services_pricing_rds_fetch(url:str) -> dict:
+        return await Pricing_Service.services_pricing_fetch(url, MAX_RDS_DOWNLOAD_BYTES)
+
+
+    # DB 단가 표 가져오기 - 비용 확인에서 DB 를 고른 경우에만 부른다. 캐시·실패 쉬기·동시 호출 규칙은 services_pricing_table 과 같고, 실패하면 낡은 캐시 또는 None (가격 미확인). 예외를 내보내지 않는다
+    @staticmethod
+    async def services_pricing_rds_table(region:str|None=None, fetch:Callable[[str], Awaitable[dict]]|None=None, now:datetime|None=None) -> Rds_Price_Table | None:
+        region=settings.aws_region if region is None else region
+        if not isinstance(region, str) or REGION_PATTERN.fullmatch(region) is None:
+            return None
+        fetch=fetch or Pricing_Service.services_pricing_rds_fetch
+        now=now or datetime.now(timezone.utc)
+        if now.tzinfo is None:
+            now=now.replace(tzinfo=timezone.utc)
+        ttl=timedelta(hours=settings.pricing_cache_hours)
+        key=f"rds-{region}"
+
+        cached=Pricing_Service.services_pricing_rds_cache_read(region)
+        if cached is not None and timedelta(0) <= now - cached[0] < ttl:
+            return cached[1]
+        if Pricing_Service.services_pricing_backoff_active(key, now):
+            return cached[1] if cached is not None else None
+
+        async with Pricing_Service.services_pricing_lock(key):
+            cached=Pricing_Service.services_pricing_rds_cache_read(region)
+            if cached is not None and timedelta(0) <= now - cached[0] < ttl:
+                return cached[1]
+            if Pricing_Service.services_pricing_backoff_active(key, now):
+                return cached[1] if cached is not None else None
+
+            try:
+                data=await asyncio.wait_for(fetch(PRICE_URL.format(service="AmazonRDS", region=region)), timeout=RDS_REFRESH_DEADLINE_SECONDS)
+                table=Pricing_Service.services_pricing_rds_parse(data, region)
+            except Exception as e:
+                logger.warning("RDS 가격 파일을 가져오지 못했습니다 (%s)", type(e).__name__)
+                table=None
+
+            if table is None:
+                REFRESH_FAILED_AT[key]=now
+                return cached[1] if cached is not None else None
+
+            REFRESH_FAILED_AT.pop(key, None)
+            Pricing_Service.services_pricing_rds_cache_write(table, now)
+            return table
+
+
+    # DB 비용 줄 만들기 (순수 함수) - (구성 요소 4개, 켜져 있을 때 시간당 합, 합계가 부분인지, 가정 문구, 멈춰 있는 동안 월 금액). 가격을 모르는 줄은 None 으로 두고 합에 넣지 않는다
+    @staticmethod
+    def services_pricing_database_lines(rds:Rds_Price_Table|None) -> tuple[list[Cost_Component], float, bool, list[str], float | None]:
+        hours=PERIODS[-1][1]
+        unknown="가격 미확인 (가격 파일에서 찾지 못했습니다)"
+        instance_month=None if rds is None or rds.instance_hour is None else rds.instance_hour * hours
+        storage_month=None if rds is None or rds.storage_gb_month is None else rds.storage_gb_month * DB_STORAGE_GB
+        snapshot_month=None if rds is None or rds.snapshot_gb_month is None else rds.snapshot_gb_month * DB_SNAPSHOT_GB
+
+        # 월 금액 하나를 비용 줄로 만들기 - 모르면 시간당·월 금액을 None 으로 두고 가격 미확인 문구를 단다
+        def line(name:str, month:float|None, note:str, stopped_only:bool=False) -> Cost_Component:
+            if month is None:
+                return Cost_Component(name=name, hourly_usd=None, note=unknown, monthly_usd=None, stopped_only=stopped_only)
+            return Cost_Component(name=name, hourly_usd=round(month / hours, 4), note=note, monthly_usd=round(month, 2), stopped_only=stopped_only)
+
+        components=[
+            line("RDS (PostgreSQL)", instance_month, f"{DB_INSTANCE_CLASS} · 단일 AZ · 한 달 {hours}시간 켜 둔 값"),
+            line("RDS 저장소", storage_month, f"{DB_STORAGE_GB}GB 범용 SSD(gp3)"),
+            line("DB 스냅샷(멈춤 중)", snapshot_month, f"멈춰 있는 동안에만 나가서 켜져 있을 때 합계에는 넣지 않았어요 · 크기를 저장소와 같은 {DB_SNAPSHOT_GB}GB로 본 상한", True),
+            line("비밀 저장(Secrets Manager)", SECRET_MONTHLY_USD, "비밀 1개 · 월 고정 요금 (멈춰 있는 동안에도 남아요)"),
+        ]
+        running_hourly=sum(month / hours for month in (instance_month, storage_month, SECRET_MONTHLY_USD) if month is not None)
+        partial=instance_month is None or storage_month is None
+
+        basis=f" (DB 가격 기준일 {rds.basis_date})" if rds is not None else ""
+        assumptions=[f"DB는 {DB_INSTANCE_CLASS} PostgreSQL 단일 AZ, 저장소 {DB_STORAGE_GB}GB(gp3)로 한 달 {hours}시간 켜 둔다고 계산했습니다{basis}"]
+        if snapshot_month is None:
+            assumptions.append(f"멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 스냅샷 가격 미확인, 확인된 비밀 요금은 한 달 ${SECRET_MONTHLY_USD:.2f}")
+        else:
+            assumptions.append(f"멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 ${snapshot_month + SECRET_MONTHLY_USD:.2f} "
+                               f"(스냅샷 상한 ${snapshot_month:.2f} + 비밀 ${SECRET_MONTHLY_USD:.2f}), 인스턴스·저장소 요금은 나가지 않습니다")
+        if partial:
+            assumptions.append("일부 DB 요금을 가격 파일에서 찾지 못해 가격 미확인으로 두었습니다. 합계는 그 부분이 빠진 부분 합계입니다")
+        stopped_monthly=None if snapshot_month is None else round(snapshot_month + SECRET_MONTHLY_USD, 2)
+        return components, running_hourly, partial, assumptions, stopped_monthly
+
+
     # 사양 프리셋 4개 - Fargate 표준 작업 크기 중 안전한 조합만 (첫 실제 배포에서 Express 수용 여부 확인 전)
     @staticmethod
     def services_pricing_spec_options() -> list[Spec_Option]:
@@ -298,7 +456,7 @@ class Pricing_Service:
 
     # 사양과 단가 표로 비용 추정 만들기 (순수 함수) - 사양이 None 이면 기본 사양(.env 의 유효한 쌍, 없으면 256/512), 프리셋이 아니면 ValueError
     @staticmethod
-    def services_pricing_estimate(table:Price_Table, cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None) -> Cost_Estimate:
+    def services_pricing_estimate(table:Price_Table, cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None, database:bool=False, rds:Rds_Price_Table|None=None) -> Cost_Estimate:
         is_default=cpu is None and memory is None
         from_env=False
         if is_default:
@@ -307,17 +465,24 @@ class Pricing_Service:
             raise ValueError("지원하지 않는 사양입니다. 정해진 사양 중에서 골라 주세요")
         option=next(o for o in Pricing_Service.services_pricing_spec_options() if o.cpu == cpu and o.memory == memory)
         fargate=option.vcpu * table.fargate_vcpu_hour + option.memory_gb * table.fargate_gb_hour
-        hourly=fargate + table.alb_hour
+        db_components=[]
+        db_hourly=0.0
+        db_partial=False
+        db_assumptions=[]
+        db_stopped_monthly=None
+        if database:
+            db_components, db_hourly, db_partial, db_assumptions, db_stopped_monthly=Pricing_Service.services_pricing_database_lines(rds)
+        hourly=fargate + table.alb_hour + db_hourly
         arm_hourly=None
         arm_saving=None
         if table.fargate_arm_vcpu_hour is not None and table.fargate_arm_gb_hour is not None:
-            arm_raw=option.vcpu * table.fargate_arm_vcpu_hour + option.memory_gb * table.fargate_arm_gb_hour + table.alb_hour
+            arm_raw=option.vcpu * table.fargate_arm_vcpu_hour + option.memory_gb * table.fargate_arm_gb_hour + table.alb_hour + db_hourly
             arm_hourly=round(arm_raw, 4)
             arm_saving=round((hourly - arm_raw) / hourly * 100, 1)
         max_hourly=None
         max_monthly=None
         if max_tasks is not None:
-            max_raw=max_tasks * fargate + table.alb_hour
+            max_raw=max_tasks * fargate + table.alb_hour + db_hourly
             max_hourly=round(max_raw, 4)
             max_monthly=round(max_raw * PERIODS[-1][1], 2)
         assumptions=[]
@@ -331,12 +496,22 @@ class Pricing_Service:
             assumptions.append("최대치는 트래픽이 늘어 작업이 최대 수까지 계속 유지될 때의 금액입니다")
         else:
             assumptions.append("증설을 고르지 않으면 AWS 기본 오토스케일이 작업 수를 늘릴 수 있습니다 (최대 수는 확인 전) — 작업 1개 기준으로 계산했습니다")
+        assumptions.extend(db_assumptions)
+        not_included=[
+            "트래픽에 따른 LCU 요금 (ALB 사용량)",
+            "데이터 전송 요금 (인터넷으로 나가는 트래픽)",
+            "로그 저장·조회 요금 (CloudWatch Logs)",
+            "ECR 이미지 저장 요금",
+        ]
+        if database:
+            not_included.append("DB 데이터 전송 요금과 자동 백업이 할당 저장소 크기를 넘는 부분")
         return Cost_Estimate(
             basis_date=table.basis_date, region=table.region,
             cpu=option.cpu, memory=option.memory, spec_label=option.label, spec_is_default=is_default,
             components=[
                 Cost_Component(name="Fargate (vCPU·메모리)", hourly_usd=round(fargate, 4), note=option.label),
                 Cost_Component(name="ALB (고정 시간당)", hourly_usd=round(table.alb_hour, 4), note="트래픽에 따른 LCU 요금은 제외"),
+                *db_components,
             ],
             hourly_usd=round(hourly, 4),
             periods=[Cost_Period(label=label, hours=hours, usd=round(hourly * hours, 2)) for label, hours in PERIODS],
@@ -344,13 +519,9 @@ class Pricing_Service:
             planned_usd=None if planned_hours is None else round(hourly * planned_hours, 2),
             max_tasks=max_tasks, max_hourly_usd=max_hourly, max_monthly_usd=max_monthly,
             arm64_hourly_usd=arm_hourly, arm64_saving_percent=arm_saving,
+            total_is_partial=db_partial, stopped_monthly_usd=db_stopped_monthly,
             assumptions=assumptions,
-            not_included=[
-                "트래픽에 따른 LCU 요금 (ALB 사용량)",
-                "데이터 전송 요금 (인터넷으로 나가는 트래픽)",
-                "로그 저장·조회 요금 (CloudWatch Logs)",
-                "ECR 이미지 저장 요금",
-            ],
+            not_included=not_included,
         )
 
 

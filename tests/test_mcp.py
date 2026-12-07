@@ -558,8 +558,8 @@ async def test_mcp_connections_hides_sensitive():
 
 
 # 비용 추정 응답 한 건 (가짜 가격) - 요청에 max_tasks·planned_hours 가 있으면 그 줄도 채운다
-def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None) -> dict:
-    return {
+def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|None=None, max_tasks:int|None=None, database:bool=False) -> dict:
+    data={
         "basis_date":"2026-11-11", "region":"ap-northeast-2", "currency":"USD",
         "cpu":cpu or "256", "memory":memory or "512",
         "spec_label":"0.25 vCPU / 0.5 GB", "spec_is_default":cpu is None,
@@ -578,6 +578,14 @@ def raw_estimate(cpu:str|None=None, memory:str|None=None, planned_hours:float|No
         "assumptions":["온디맨드 가격으로 계산했습니다"],
         "not_included":["트래픽에 따른 LCU 요금 (ALB 사용량)", "데이터 전송·로그 저장 비용"],
     }
+    if database:
+        data["components"]+=[
+            {"name":"RDS (PostgreSQL)", "hourly_usd":0.026, "monthly_usd":18.98, "note":"db.t4g.micro", "stopped_only":False},
+            {"name":"DB 스냅샷(멈춤 중)", "hourly_usd":0.0026, "monthly_usd":1.9, "note":"상한", "stopped_only":True},
+        ]
+        data["assumptions"]+=["멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30"]
+        data["stopped_monthly_usd"]=2.3
+    return data
 
 
 # 행동 도구 시험용 가짜 서버 - 요청을 모두 기록하고 경로별로 응답한다
@@ -593,6 +601,9 @@ class Fake_Wizard:
         self.estimate_edit=None
         self.server_aws_allowed:bool=True
         self.server_aws_status:int=200
+        self.queries:list[tuple[str, str, str]]=[]
+        self.delete_response:dict={"message":"배포 5를 삭제했습니다", "deleted":["service", "repo"]}
+        self.advice_extra:dict={}
 
     # 기록된 요청 중 메서드·경로가 같은 것의 개수
     def count(self, method:str, path:str) -> int:
@@ -606,6 +617,7 @@ class Fake_Wizard:
         body=json.loads(request.content) if request.content else None
         path=request.url.path
         self.requests.append((request.method, path, body))
+        self.queries.append((request.method, path, request.url.query.decode()))
         if request.method in ("POST", "DELETE") and self.fail_detail and path not in ("/api/deploys/advice", "/api/pricing/estimate"):
             return httpx.Response(409, json={"detail":self.fail_detail})
         if request.method == "GET" and path == "/api/deploys":
@@ -631,14 +643,14 @@ class Fake_Wizard:
             return httpx.Response(200, json={
                 "tier":"small", "confidence":"high", "cpu":None, "memory":None,
                 "cost":{"note":"트래픽에 따라 늘어납니다"}, "reasons":[], "needs":[], "unknowns":[],
-                "language":"node", "support_level":"official", "app_dir":".",
+                "language":"node", "support_level":"official", "app_dir":".", **self.advice_extra,
             })
         if request.method == "POST" and path == "/api/deploys":
             return httpx.Response(201, json=raw_deploy(9, "queued"))
         if request.method == "POST" and path.endswith(("/stop", "/start", "/redeploy")):
             return httpx.Response(200, json=raw_deploy(int(path.split("/")[3]), "stopped"))
         if request.method == "DELETE":
-            return httpx.Response(200, json={"message":"배포 5를 삭제했습니다", "deleted":["service", "repo"]})
+            return httpx.Response(200, json=self.delete_response)
         return httpx.Response(404, json={"detail":"없음"})
 
 
@@ -1384,3 +1396,281 @@ async def test_mcp_start_unlinked_shows_detail(name, call):
     assert exc_info.value.message == detail
     assert exc_info.value.status_code == 409
     assert preview["confirm_token"] not in exc_info.value.message
+
+
+# ---------- DB(RDS) - 배포 미리보기·삭제 미리보기 ----------
+
+DB_FOUND_LINE="PostgreSQL을 쓰는 앱으로 보여요. RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, 멈추면 스냅샷만 남아요)"
+
+
+# 가짜 서버에 DB 가 달린 멈춘 배포 하나를 둔다
+def fake_with_database(state:str="snapshotted", policy:str="snapshot") -> Fake_Wizard:
+    database={"d_id":5, "engine":"postgres", "state":state, "endpoint":None, "port":5432, "delete_policy":policy, "snapshot_id":"dw-stop-5-x", "env_names":["DATABASE_URL"]}
+    return Fake_Wizard(deploys=[raw_deploy(5, "stopped", database=database)])
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_has_database_lines():
+    fake=Fake_Wizard()
+    fake.advice_extra={"database":DB_FOUND_LINE}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        asked=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        created=await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="create", db_delete_policy="keep")
+        skipped=await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none")
+    finally:
+        await client.aclose()
+
+    assert "RDS PostgreSQL을 만들어요" in asked["summary"] and "한 번 더 묻습니다" in asked["summary"]
+    # 이 도구로는 배포 중 DB 질문에 답할 수 없다 - 미리 고르지 않으면 needs_input 에서 멈춘다고 알리고 db_mode 를 넘기라고 한다
+    assert "db_mode='create'" in asked["summary"] and "db_mode='none'" in asked["summary"] and "needs_input" in asked["summary"]
+    assert "질문에 답할 수 없어요" not in created["summary"] and "질문에 답할 수 없어요" not in skipped["summary"]
+    assert "삭제 시: 삭제하면 DB는 지우고 최종 스냅샷만 남깁니다" in asked["summary"]
+
+    assert "RDS PostgreSQL(db.t4g.micro)을 새로 만들어 연결합니다" in created["summary"] and "DB 요금이 따로" in created["summary"]
+    assert "DB 삭제 시: 삭제해도 DB는 그대로 남깁니다" in created["summary"] and "요금이 계속 나옵니다" in created["summary"]
+    assert "DB: 만들지 않고 배포합니다" in skipped["summary"] and "삭제 시" not in skipped["summary"]
+    assert fake.count("POST", "/api/deploys") == 0
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_without_database_has_no_database_lines():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO)
+    finally:
+        await client.aclose()
+    assert "DB" not in preview["summary"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_db_options_flow_only_when_given_and_bind_token():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="create", db_delete_policy="drop")
+        assert any("영구 삭제" in w for w in preview["warnings"])
+        # 다른 DB 값으로는 같은 토큰이 통하지 않는다
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none", db_delete_policy="drop", confirm_token=preview["confirm_token"])
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="create", db_delete_policy="drop", confirm_token=preview["confirm_token"])
+        plain=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, confirm_token=plain["confirm_token"])
+        for bad in ({"db_mode":"cancel"}, {"db_delete_policy":"burn"}):
+            with pytest.raises(Wizard_Error):
+                await Mcp_Service.services_mcp_deploy(client, store, REPO, **bad)
+    finally:
+        await client.aclose()
+    bodies=[b for m, p, b in fake.requests if m == "POST" and p == "/api/deploys"]
+    assert bodies == [{"repo_url":REPO, "db_mode":"create", "db_delete_policy":"drop"}, {"repo_url":REPO}]
+
+
+@pytest.mark.asyncio
+async def test_mcp_analyze_keeps_database_line():
+    fake=Fake_Wizard()
+    fake.advice_extra={"database":DB_FOUND_LINE}
+    client=make_client(fake.handler)
+    try:
+        result=await Mcp_Service.services_mcp_analyze(client, REPO)
+    finally:
+        await client.aclose()
+    assert result["database"] == DB_FOUND_LINE
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("policy, note", [
+    ("snapshot", "DB는 지우고 최종 스냅샷만 남깁니다"),
+    ("keep", "DB는 그대로 남깁니다"),
+])
+async def test_mcp_delete_preview_shows_policy_and_result(policy, note):
+    fake=fake_with_database(policy="snapshot")
+    fake.delete_response={"message":"배포 삭제", "deleted":["svc"], "database":{"policy":policy, "deleted":["dw-db-5"], "kept":["dw-final-5-x", "dw-secret-5"], "snapshot_id":"dw-final-5-x"}}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy=policy)
+        assert note in preview["summary"] and "confirm_step" not in preview
+        result=await Mcp_Service.services_mcp_delete(client, store, 5, preview["confirm_token"], db_policy=policy)
+        # 같은 정책이 아니면 토큰이 통하지 않는다
+        other=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy=policy)
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_delete(client, store, 5, other["confirm_token"], db_policy="keep" if policy == "snapshot" else "snapshot")
+    finally:
+        await client.aclose()
+    assert ("DELETE", "/api/deploys/5", f"db_policy={policy}") in fake.queries
+    assert result["status"] == "done" and result["database"] == {"policy":policy, "snapshot_id":"dw-final-5-x", "deleted_count":1, "kept_count":2}
+
+
+# 분석이 DB 를 만들 수 있다고 봤지만 안내 문구(database)는 없을 때도 같은 안내가 나온다
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_tells_agent_to_pass_db_mode_when_analysis_needs_database():
+    fake=Fake_Wizard()
+    fake.advice_extra={"needs":[{"kind":"database", "supported":True}]}
+    client=make_client(fake.handler)
+    try:
+        asked=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO)
+    finally:
+        await client.aclose()
+
+    assert "db_mode='create'" in asked["summary"] and "needs_input" in asked["summary"]
+
+
+# 서버가 DB 삭제를 백그라운드로 시작만 했으면(state=deleting) 끝난 것으로 보고하지 않고 state 를 그대로 알린다
+@pytest.mark.asyncio
+async def test_mcp_delete_reports_database_still_deleting():
+    fake=fake_with_database(policy="snapshot")
+    fake.delete_response={"message":"삭제를 시작했어요", "deleted":["svc"], "status":"deleting", "database":{"state":"deleting", "policy":"snapshot"}}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy="snapshot")
+        result=await Mcp_Service.services_mcp_delete(client, store, 5, preview["confirm_token"], db_policy="snapshot")
+    finally:
+        await client.aclose()
+
+    assert result["status"] == "done" and result["database"] == {"policy":"snapshot", "snapshot_id":None, "deleted_count":0, "kept_count":0, "state":"deleting"}
+
+
+# 정책을 안 주면 배포에 기록된 값이 미리보기에 보인다
+@pytest.mark.asyncio
+async def test_mcp_delete_preview_uses_recorded_policy():
+    fake=fake_with_database(policy="keep")
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_delete(client, Confirm_Store(300), 5)
+    finally:
+        await client.aclose()
+    assert "DB는 그대로 남깁니다" in preview["summary"]
+
+
+@pytest.mark.asyncio
+async def test_delete_requires_second_confirm_for_drop():
+    fake=fake_with_database()
+    fake.delete_response={"message":"배포 삭제", "deleted":[], "database":{"policy":"drop", "deleted":["dw-db-5", "dw-stop-5-x"], "kept":[], "snapshot_id":None}}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        first=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy="drop")
+        assert first["status"] == "confirmation_required" and first["confirm_step"] == "1/2"
+        assert any("[경고]" in w and "영구 삭제" in w for w in first["warnings"])
+        assert fake.count("DELETE", "/api/deploys/5") == 0
+
+        # 첫 토큰으로는 지워지지 않는다 - 두 번째 미리보기가 나온다
+        second=await Mcp_Service.services_mcp_delete(client, store, 5, first["confirm_token"], db_policy="drop")
+        assert second["status"] == "confirmation_required" and second["confirm_step"] == "2/2"
+        assert "DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요" in second["summary"]
+        assert second["confirm_token"] != first["confirm_token"]
+        assert fake.count("DELETE", "/api/deploys/5") == 0
+
+        # 첫 토큰은 이미 썼다 (다시 못 쓴다). 다른 정책·다른 배포에도 못 쓴다
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_delete(client, store, 5, first["confirm_token"], db_policy="drop")
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_delete(client, store, 5, second["confirm_token"], db_policy="snapshot")
+        assert fake.count("DELETE", "/api/deploys/5") == 0
+
+        # 두 번째 토큰은 지운다 - 이때 API 에 두 번째 확인(confirm_drop)을 밝힌다
+        again=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy="drop")
+        again_second=await Mcp_Service.services_mcp_delete(client, store, 5, again["confirm_token"], db_policy="drop")
+        result=await Mcp_Service.services_mcp_delete(client, store, 5, again_second["confirm_token"], db_policy="drop")
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_delete(client, store, 5, again_second["confirm_token"], db_policy="drop")
+    finally:
+        await client.aclose()
+    assert fake.count("DELETE", "/api/deploys/5") == 1
+    assert ("DELETE", "/api/deploys/5", "db_policy=drop&confirm_drop=true") in fake.queries
+    assert result["status"] == "done" and result["database"]["policy"] == "drop" and result["database"]["snapshot_id"] is None
+
+
+# 기록된 정책이 drop 이면 정책을 안 줘도 두 번 확인한다
+@pytest.mark.asyncio
+async def test_delete_recorded_drop_policy_also_needs_two_confirms():
+    fake=fake_with_database(policy="drop")
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        first=await Mcp_Service.services_mcp_delete(client, store, 5)
+        second=await Mcp_Service.services_mcp_delete(client, store, 5, first["confirm_token"])
+    finally:
+        await client.aclose()
+    assert first["confirm_step"] == "1/2" and second["confirm_step"] == "2/2"
+    assert fake.count("DELETE", "/api/deploys/5") == 0
+
+
+# 지울 DB 가 없으면 지금처럼 한 번 확인이고 DB 쿼리는 붙지 않는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("database", [None, {"state":"detected", "delete_policy":"drop"}, {"state":"deleted", "delete_policy":"drop"}])
+async def test_mcp_delete_without_live_database_is_single_confirm(database):
+    fake=Fake_Wizard(deploys=[raw_deploy(5, "stopped", database=database)])
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_delete(client, store, 5, db_policy="drop")
+        result=await Mcp_Service.services_mcp_delete(client, store, 5, preview["confirm_token"], db_policy="drop")
+    finally:
+        await client.aclose()
+    assert "confirm_step" not in preview and result["status"] == "done" and "database" not in result
+    assert ("DELETE", "/api/deploys/5", "") in fake.queries
+
+
+@pytest.mark.asyncio
+async def test_mcp_delete_rejects_unknown_policy():
+    fake=fake_with_database()
+    client=make_client(fake.handler)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_delete(client, Confirm_Store(300), 5, db_policy="burn")
+    finally:
+        await client.aclose()
+    assert "snapshot" in exc_info.value.message
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_asks_estimate_with_database_only_when_db_is_made():
+    advice_db={"needs":[{"kind":"database", "supported":True, "message":"마법사가 PostgreSQL을 만들어 줍니다"}]}
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="create")
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none")
+        await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        fake.advice_extra=advice_db
+        await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, db_mode="none")
+    finally:
+        await client.aclose()
+    estimates=[b for m, p, b in fake.requests if m == "POST" and p == "/api/pricing/estimate"]
+    assert estimates == [{"database":True}, {}, {}, {"database":True}, {}]
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_shows_database_cost_lines():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO, db_mode="create")
+    finally:
+        await client.aclose()
+    summary=preview["summary"]
+    assert "- RDS (PostgreSQL): 시간당 $0.0260 (한 달 약 $18.98)" in summary
+    assert "- DB 스냅샷(멈춤 중): 멈춰 있는 동안만 한 달 약 $1.90 (아래 합계에는 넣지 않음)" in summary
+    assert "멈춰 있는 동안(DB를 지우고 스냅샷만 남김): 한 달 약 $2.30 (스냅샷 상한 + 비밀)" in summary
+
+
+@pytest.mark.asyncio
+async def test_mcp_cost_lines_mark_unknown_database_price_and_partial_total():
+    estimate=raw_estimate(database=True)
+    estimate["components"][2]["hourly_usd"]=None
+    estimate["components"][2]["monthly_usd"]=None
+    estimate["total_is_partial"]=True
+    estimate["stopped_monthly_usd"]=None
+    text=chr(10).join(Mcp_Service.services_mcp_cost_lines(estimate))
+    assert "- RDS (PostgreSQL): 가격 미확인" in text
+    assert "$0.0000" not in text.split("합계")[0]
+    assert "합계: 시간당 $0.0348 (DB 일부 가격 미확인 - 부분 합계)" in text
+    assert "스냅샷 가격 미확인이라 금액을 모릅니다" in text
+    assert "한 달 계속 켜 두면 약 $25.40 (DB 일부 가격 미확인 - 부분 합계)" in text

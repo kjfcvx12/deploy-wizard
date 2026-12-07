@@ -13,6 +13,8 @@ from fastapi import HTTPException, status
 
 from features.advice.scheme import Advice_Request, Advice_Need, Advice_Cost, Advice_Signals, Deploy_Advice
 from features.accounts.services import Aws_Account_Service, Github_Service
+from features.databases.scheme import Database_Need, Database_Unsupported
+from features.databases.services import Database_Service, DB_INSTANCE_CLASS
 from features.envvars.scheme import Env_Found
 from features.envvars.services import Env_Service
 from features.pricing.services import Pricing_Service
@@ -287,6 +289,29 @@ class Advice_Service:
                              app_dir=detect.app_dir, commit_sha=commit_sha)
 
 
+    # 감지한 DB 한 줄 - 규칙만 쓴다. 요금 숫자는 넣지 않고 확인 화면에서 보여 준다고만 적는다. DB 를 안 쓰는 것으로 보이면 None
+    @staticmethod
+    def services_advice_database_line(found:Database_Need|Database_Unsupported|None) -> str|None:
+        if found is None:
+            return None
+        if isinstance(found, Database_Need):
+            return (f"PostgreSQL을 쓰는 앱으로 보여요. RDS PostgreSQL을 만들어요 ({DB_INSTANCE_CLASS}, 요금은 확인 화면에서 보여드려요, "
+                    "멈추면 스냅샷만 남아요)")
+        return f"DB를 자동으로 만들 수 없어요 - {found.reason}"
+
+
+    # needs 의 database 항목을 DB 감지 결과에 맞춘다 - 줄과 항목이 서로 어긋나지 않게. 감지가 없으면(라이브러리 신호만) 그대로 둔다
+    @staticmethod
+    def services_advice_apply_database(needs:list[Advice_Need], found:Database_Need|Database_Unsupported|None) -> list[Advice_Need]:
+        if found is None:
+            return needs
+        item=(Advice_Need(kind="database", supported=True, message="마법사가 PostgreSQL을 만들어 줍니다") if isinstance(found, Database_Need)
+              else Advice_Need(kind="database", supported=False, message=found.reason))
+        if any(need.kind == "database" for need in needs):
+            return [item if need.kind == "database" else need for need in needs]
+        return [item] + needs
+
+
     # 클론한 폴더 분석 - 언어 판별, 환경변수, 신호, 조립
     @staticmethod
     async def services_advice_inspect(repo_path:Path, commit_sha:str|None) -> Deploy_Advice:
@@ -295,7 +320,13 @@ class Advice_Service:
 
         envs=await Env_Service.services_env_analyze(app_path)
         signals=await asyncio.to_thread(Advice_Service.services_advice_signals, app_path, detect, envs)
-        return Advice_Service.services_advice_build(signals, detect, envs, commit_sha)
+        advice=Advice_Service.services_advice_build(signals, detect, envs, commit_sha)
+
+        hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
+        found=Database_Service.services_database_detect(envs, hints)
+        advice.database=Advice_Service.services_advice_database_line(found)
+        advice.needs=Advice_Service.services_advice_apply_database(advice.needs, found)
+        return advice
 
 
     # 비용 채우기 - 캐시된 원본은 건드리지 않고 복사본에 매번 채운다 (가격은 바뀔 수 있어 캐시에 두지 않는다). 가격 표가 없으면 비용은 비운 채로
@@ -315,7 +346,7 @@ class Advice_Service:
 
         result.cost=Advice_Cost(monthly_min=monthly, monthly_max=monthly, basis_date=estimate.basis_date,
                                 hourly_usd=estimate.hourly_usd,
-                                components=[component.model_dump() for component in estimate.components],
+                                components=[component.model_dump(include={"name", "hourly_usd", "note"}) for component in estimate.components],
                                 not_included=list(estimate.not_included), arm64_hourly_usd=estimate.arm64_hourly_usd,
                                 spec_label=estimate.spec_label, spec_is_default=estimate.spec_is_default)
         return result
