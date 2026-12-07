@@ -22,6 +22,13 @@ class Database_Crud:
         return result.scalars().all()
 
 
+    # 모든 DB 줄 - 작업 종료가 AWS 에 남은 DB 자원이 기록에 있는지 맞춰 볼 때 쓴다
+    @staticmethod
+    async def crud_database_get_all(db:AsyncSession) -> list[Deploy_Database]:
+        result=await db.execute(select(Deploy_Database))
+        return result.scalars().all()
+
+
     # DB 줄 만들기
     @staticmethod
     async def crud_database_create(db:AsyncSession, data:dict) -> Deploy_Database:

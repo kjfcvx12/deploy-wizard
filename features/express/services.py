@@ -25,6 +25,8 @@ SCALING_KEYS=("minTaskCount", "maxTaskCount", "autoScalingMetric", "autoScalingT
 DEPLOY_SINCE_SKEW_SECONDS=10
 # 경보가 꺼진 것으로 보는 상태 - INSUFFICIENT_DATA 는 아직 판단할 데이터가 없다는 뜻이라 막지 않는다
 ALARM_CLEAR_STATES={"OK", "INSUFFICIENT_DATA"}
+# 태그 목록에서 DB 쪽 자원인 종류 - 정리 스크립트가 지우는 차례(DB 인스턴스 -> 스냅샷·서브넷 그룹·보안그룹 -> 비밀)와 같은 순서
+DATABASE_KINDS=("rds_instance", "rds_snapshot", "rds_subnet_group", "security_group", "secret")
 
 
 class Express_Error(Exception):
@@ -314,7 +316,41 @@ class Express_Service:
         ecs.delete_express_gateway_service(serviceArn=service_arn)
 
 
-    # 우리 태그가 붙은 리소스 찾기 - 정리 스크립트용 (기획서 05장)
+    # 태그 API 가 돌려준 ARN 의 종류 - 모르는 것은 None (엉뚱한 지우기 경로로 가지 않게 목록에서 뺀다). 이름은 정리 스크립트가 호출 인자로 쓴다
+    # RDS·비밀·보안그룹의 필터 문자열은 ARN 에 들어 있는 서비스·종류 그대로다 (rds:db·rds:snapshot·rds:subgrp·secretsmanager:secret·ec2:security-group)
+    @staticmethod
+    def services_express_resource_of(arn:str) -> Express_Resource | None:
+        parts=arn.split(":", 5)
+        if len(parts) < 6:
+            return None
+        service, rest=parts[2], parts[5]
+
+        if service == "ecs":
+            return Express_Resource(kind="ecs_service", arn=arn, name=arn.split("/", 1)[-1])
+        if service == "ecr":
+            return Express_Resource(kind="ecr_repository", arn=arn, name=arn.split("/", 1)[-1])
+        if service == "rds":
+            kind, _, name=rest.partition(":")
+            # 자동 스냅샷(이름이 rds: 로 시작)은 우리가 만든 것도 지울 수 있는 것도 아니다
+            if kind == "db" and name:
+                return Express_Resource(kind="rds_instance", arn=arn, name=name)
+            if kind == "snapshot" and name and not name.startswith("rds:"):
+                return Express_Resource(kind="rds_snapshot", arn=arn, name=name)
+            if kind == "subgrp" and name:
+                return Express_Resource(kind="rds_subnet_group", arn=arn, name=name)
+            return None
+        if service == "secretsmanager" and rest.startswith("secret:"):
+            # 비밀 ARN 은 이름 뒤에 AWS 가 "-" 와 6글자를 붙인다
+            name=rest[len("secret:"):]
+            if len(name) > 7 and name[-7] == "-":
+                name=name[:-7]
+            return Express_Resource(kind="secret", arn=arn, name=name)
+        if service == "ec2" and rest.startswith("security-group/"):
+            return Express_Resource(kind="security_group", arn=arn, name=rest.split("/", 1)[1])
+        return None
+
+
+    # 우리 태그가 붙은 리소스 찾기 - 정리 스크립트용 (기획서 05장). ECS 서비스·ECR 저장소에 더해 DB 자원(RDS 인스턴스·스냅샷·서브넷 그룹, 비밀, 보안그룹)도 본다
     @staticmethod
     def services_express_list_managed(session:boto3.Session) -> list[Express_Resource]:
         tagging=session.client("resourcegroupstaggingapi")
@@ -323,14 +359,14 @@ class Express_Service:
         paginator=tagging.get_paginator("get_resources")
         pages=paginator.paginate(
             TagFilters=[{"Key": settings.managed_tag_key, "Values": [settings.managed_tag_value]}],
-            ResourceTypeFilters=["ecs:service", "ecr:repository"],
+            ResourceTypeFilters=["ecs:service", "ecr:repository", "rds:db", "rds:snapshot", "rds:subgrp", "secretsmanager:secret", "ec2:security-group"],
         )
 
         for page in pages:
             for item in page["ResourceTagMappingList"]:
-                arn=item["ResourceARN"]
-                kind="ecs_service" if ":ecs:" in arn else "ecr_repository"
-                resources.append(Express_Resource(kind=kind, arn=arn, name=arn.split("/", 1)[-1]))
+                resource=Express_Service.services_express_resource_of(item["ResourceARN"])
+                if resource is not None:
+                    resources.append(resource)
 
         return Express_Service.services_express_drop_gone(session, resources)
 

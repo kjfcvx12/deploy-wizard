@@ -127,6 +127,12 @@ class Deploy_Service:
         return sorted(names)
 
 
+    # 남을 DB 자원 목록 - 사용자(u_id) 또는 AWS 계정(a_id)의 배포가 남긴 DB·스냅샷·비밀. 기록이 사라지기 전에, 같은 트랜잭션 안에서 부른다. AWS 는 부르지 않는다
+    @staticmethod
+    async def services_deploy_leftover_databases(db:AsyncSession, u_id:int|None=None, a_id:int|None=None) -> list[str]:
+        return await Database_Service.services_database_leftover_summary(db, await Deploy_Crud.crud_deploy_labels(db, u_id, a_id))
+
+
     # 사용자의 배포 기록 삭제 - 살아 있지 않은 것(멈춤·삭제됨·서비스 없는 실패)과 딸린 로그·이슈·릴리스·환경변수·헬스체크·인시던트·복구 기록만. AWS 는 부르지 않는다
     # 지울 배포는 id 목록이 아니라 지우는 순간의 조건(u_id 이고 살아 있지 않음)으로 고른다 - 그 사이에 살아난 배포는 지우지 않는다
     # flush 까지, 커밋은 계정 삭제(Auth_Service)가 한 번에. 반환: 지운 배포 수

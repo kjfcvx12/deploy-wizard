@@ -550,6 +550,55 @@ async def test_delete_me_reports_leftover_ecr_repositories(client):
     assert client.calls == []
 
 
+# 남는 DB 자원 - 멈춘 배포의 DB 기록(deleted 가 아닌 것, 또는 스냅샷을 남기고 지운 것)을 지우기 전에 모아 알린다. 막지 않고, ARN·비밀 값은 응답에 없다
+@pytest.mark.asyncio
+async def test_delete_me_reports_leftover_database_resources_without_blocking(client):
+    from features.databases.models import Deploy_Database
+
+    login=await login_app(client)
+    u_id=login["user"]["u_id"]
+    secret_arn="arn:aws:secretsmanager:ap-northeast-2:123456789012:secret:deploy-wizard/db-1-AbCdEf"
+    d_ids=await seed(u_id, "a", [
+        {"repo_url": "https://github.com/o/snap", "status": "stopped"},
+        {"repo_url": "https://github.com/o/clean", "status": "deleted"},
+        {"repo_url": "https://github.com/o/kept", "status": "stopped"}])
+    other=await seed(u_id + 1000, "z", [{"repo_url": "https://github.com/o/not-mine", "status": "stopped"}])
+    async with AsyncSessionLocal() as db:
+        db.add_all([
+            Deploy_Database(d_id=d_ids[3], u_id=u_id, identifier="dw-db-x", state="snapshotted", snapshot_id="dw-stop-3-20261207010101", secret_arn=secret_arn),
+            # 비밀·스냅샷까지 지운 것(drop)은 남는 게 없다
+            Deploy_Database(d_id=d_ids[4], u_id=u_id, identifier="dw-db-y", state="deleted"),
+            # 삭제 방식 keep 으로 DB 를 그대로 둔 것
+            Deploy_Database(d_id=d_ids[5], u_id=u_id, identifier="dw-db-z", state="available", secret_arn=secret_arn),
+            Deploy_Database(d_id=other[3], u_id=u_id + 1000, identifier="dw-db-o", state="snapshotted", snapshot_id="dw-stop-9-20261207010101", secret_arn=secret_arn)])
+        await db.commit()
+
+    response=await delete_me(client, {"Authorization": f"Bearer {login['access_token']}"})
+
+    assert response.status_code == 200, response.text
+    body=response.json()
+    assert body["leftover_database_resources"] == [
+        f"#{d_ids[3]} https://github.com/o/snap DB(snapshotted, 스냅샷 dw-stop-3-20261207010101, 비밀 남음)",
+        f"#{d_ids[5]} https://github.com/o/kept DB(available, 비밀 남음)"]
+    assert "AWS 콘솔의 RDS·Secrets Manager" in body["message"]
+    assert "AWS CloudFormation 스택과 GitHub 앱 설치는 직접 지워 주세요" in body["message"]
+    assert "arn:aws" not in response.text and "AbCdEf" not in response.text
+    assert (await user_row(u_id))[0] == "deleted"
+    assert client.calls == []
+
+
+# 남는 DB 자원이 없으면 목록은 비고 안내 문장도 없다
+@pytest.mark.asyncio
+async def test_delete_me_no_database_message_when_none(client):
+    login=await login_app(client)
+
+    response=await delete_me(client, {"Authorization": f"Bearer {login['access_token']}"})
+
+    assert response.status_code == 200, response.text
+    assert response.json()["leftover_database_resources"] == []
+    assert "RDS" not in response.json()["message"]
+
+
 # 남는 저장소가 없으면 목록은 비고 안내 문장도 없다
 @pytest.mark.asyncio
 async def test_delete_me_no_leftover_ecr_message_when_none(client):

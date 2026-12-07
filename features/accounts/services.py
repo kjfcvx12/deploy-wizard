@@ -103,6 +103,7 @@ GH_NONCE_MAX_LENGTH=128
 AWS_BINDING_SERVER="server"
 AWS_BINDING_ACCOUNT="account"
 MESSAGE_AWS_UNLINKED="이 배포가 쓰던 AWS 계정 연결이 해제됐습니다. 서버 계정으로 대신 실행하지 않습니다 - 리소스가 남아 있다면 그 AWS 계정의 콘솔에서 직접 정리하고, 새 연결로 배포를 새로 만들어 주세요"
+MESSAGE_AWS_DATABASES_LEFT="연결을 지웠어요. 이 계정에 남은 DB 자원({names})은 요금이 나갈 수 있어요. 연결을 끊으면 마법사가 지울 수 없으니 AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요"
 MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
 # 서버 자신의 AWS 자격이 끊겼을 때 (aws login 12시간 만료, 자격 없음 등) - 사용자가 할 수 있는 일이 아니라 운영자 일이다. 영어 원문(터미널 명령 안내)을 사용자에게 보이지 않는다
 SERVER_AWS_CREDENTIAL_PATTERN=re.compile(r"reauthenticate|aws login|LoginRefreshRequired|ExpiredToken|Unable to locate credentials|NoCredentialsError|InvalidClientTokenId", re.I)
@@ -691,13 +692,17 @@ class Aws_Account_Service:
             if settings.auth_enabled and await Deploy_Service.services_deploy_count_with_resources(db, a_id) > 0:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_AWS_RESOURCES_LEFT)
 
+            # 남은 DB 자원(DB·스냅샷·비밀)은 연결을 끊기 전에 모은다 - 막지 않고 알리기만 한다 (끊은 뒤에는 어느 배포가 이 계정이었는지 잃는다)
+            leftover_databases=await Deploy_Service.services_deploy_leftover_databases(db, a_id=a_id)
+
             await Deploy_Service.services_deploy_unlink_aws_account(db, a_id)
             await Connection_Crud.crud_connection_unlink_aws_account(db, a_id)
 
             await Aws_Account_Crud.crud_aws_account_delete(db, a_id)
 
             await db.commit()
-            return {'message': 'AWS 계정 연결 삭제'}
+            message=MESSAGE_AWS_DATABASES_LEFT.format(names=", ".join(leftover_databases)) if leftover_databases else 'AWS 계정 연결 삭제'
+            return {'message': message, 'leftover_database_resources': leftover_databases}
 
         except HTTPException:
             raise
@@ -1355,6 +1360,7 @@ class Connection_Service:
     @staticmethod
     async def services_connection_create_aws(db:AsyncSession, c_id:int, u_id:int|None=None) -> Aws_Account_Setup:
         connection=await Connection_Service.services_connection_get_by_id(db, c_id, u_id)
+        deleted_account=None
 
         if connection.aws_account_id:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT,
@@ -1425,13 +1431,16 @@ class Connection_Service:
                     if other.c_id != c_id and other.aws_account_id == connection.aws_account_id]
 
             if not shared:
-                await Aws_Account_Service.services_aws_account_delete(db, connection.aws_account_id, u_id)
+                deleted_account=await Aws_Account_Service.services_aws_account_delete(db, connection.aws_account_id, u_id)
 
         try:
             await Connection_Crud.crud_connection_delete(db, c_id)
 
             await db.commit()
-            return {'message': '연결 블록 삭제'}
+            # 계정 연결을 같이 지웠으면 남은 DB 자원 안내를 그대로 전한다
+            if deleted_account and deleted_account.get('leftover_database_resources'):
+                return {**deleted_account, 'message': '연결 블록 삭제. ' + deleted_account['message']}
+            return {'message': '연결 블록 삭제', 'leftover_database_resources': []}
 
         except Exception as e:
             await db.rollback()

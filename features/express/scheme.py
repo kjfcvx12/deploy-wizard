@@ -21,7 +21,7 @@ class Express_Status(BaseModel):
 
 # 정리 대상 리소스 하나
 class Express_Resource(BaseModel):
-    # ecs_service|ecr_repository
+    # ecs_service|ecr_repository|rds_instance|rds_snapshot|rds_subnet_group|secret|security_group
     kind: str
     arn: str
     name: str

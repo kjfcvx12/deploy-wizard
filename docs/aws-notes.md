@@ -104,6 +104,8 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 
 검증 출처: 설치된 `botocore` 1.43.126 서비스 모델(`tests/test_databases_signatures.py` 가 아래 인자·응답 이름과 waiter 를 코드로 확인한다) + AWS Service Authorization Reference(RDS·EC2·Secrets Manager 페이지의 "API operations" 표, 2026-12-07 조회). **실제 호출은 한 번도 돌려 보지 않았다.** 아래 "M7에서 확인할 것"이 남아 있다.
 
+정리 목록의 DB 자원 (2026-12-07, 서명만 확인 - 실제 AWS 미검증): `services_express_list_managed` 의 태그 API `ResourceTypeFilters` 에 `rds:db`, `rds:snapshot`, `rds:subgrp`, `secretsmanager:secret`, `ec2:security-group` 을 더했다. botocore 1.43.126 `GetResources` 문서: 형식은 `service[:resourceType]` 이고 "각 문자열은 리소스 ARN 에 들어 있는 것과 같다". 그래서 ARN 모양(`arn:aws:rds:<리전>:<계정>:db:<이름>`·`snapshot:<이름>`·`subgrp:<이름>`, `arn:aws:secretsmanager:…:secret:<이름>-<6글자>`, `arn:aws:ec2:…:security-group/<sg-id>`)에서 이 다섯 문자열을 얻었다. **실제로 이 필터로 우리 태그 자원이 나오는지는 아직 돌려 보지 않았다** (Task 13 실제 확인). 종류는 ARN 에서 읽고(`rds_instance`·`rds_snapshot`·`rds_subnet_group`·`secret`·`security_group`), 모르는 ARN·자동 스냅샷(`snapshot:rds:…`)은 목록에서 뺀다. `scripts/cleanup.py` 는 이 목록의 것만 지운다: `delete_db_instance(SkipFinalSnapshot=True, DeleteAutomatedBackups=True)` -> `describe_db_instances` 로 사라질 때까지 -> `delete_db_snapshot`·`delete_db_subnet_group`·`delete_security_group`(DependencyViolation 은 다시 시도) -> `delete_secret(SecretId=<ARN>, ForceDeleteWithoutRecovery=True)`. 호출 서명은 위 표와 같다. `scripts/session_end.py` 는 이 목록 중 기록으로 설명되지 않는 것만 알리고 아무것도 지우지 않는다.
+
 ### 호출 표
 
 | 호출 | 필수 | 우리가 쓰는 선택 인자 |
@@ -197,6 +199,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 
 ### M7에서 확인할 것 (전부 미검증)
 
+- [ ] 태그 API 가 `rds:db`·`rds:snapshot`·`rds:subgrp`·`secretsmanager:secret`·`ec2:security-group` 필터로 우리 태그 자원을 돌려주는가 (`cleanup.py`·`session_end.py` 의 DB 목록). 보안그룹 태그에 Express 가 만든 그룹이 섞여 나오는지도
 - [ ] Express가 작업 보안그룹을 describe 응답으로 돌려주는가 (`activeConfigurations[].networkConfiguration.securityGroups`)
 - [ ] 우리 보안그룹을 `networkConfiguration`에 넘기면 ALB 헬스체크가 통과하는가
 - [ ] 같은 식별자로 복원하면 엔드포인트 호스트가 같은가

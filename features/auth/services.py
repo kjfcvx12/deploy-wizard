@@ -48,6 +48,7 @@ MESSAGE_DELETE_BUSY="지금 다른 작업이 DB를 쓰고 있습니다. 잠시 �
 MESSAGE_DELETE_LIVE="먼저 멈추거나 삭제해야 하는 서비스가 있습니다"
 MESSAGE_DELETE_DONE="계정을 삭제했습니다. AWS CloudFormation 스택과 GitHub 앱 설치는 직접 지워 주세요"
 MESSAGE_DELETE_ECR="남아 있는 ECR 이미지 저장소({names})도 AWS 콘솔에서 직접 지워 주세요"
+MESSAGE_DELETE_DB="남아 있는 DB 자원({names})은 요금이 나갈 수 있어요. AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요"
 # 탈퇴한 사용자 행에 남기는 값 - 개인 정보 대신 (암호화 열은 NOT NULL 이라 비울 수 없다). 블라인드 인덱스는 사용자마다 달라 같은 Google 계정이 새 사용자로 다시 가입할 수 있다
 DELETED_VALUE="deleted"
 
@@ -537,6 +538,8 @@ class Auth_Service:
 
             # 2. 남을 ECR 저장소 이름을 지우기 전에 모은다 (기록이 사라지면 사용자가 알 길이 없다). AWS 는 부르지 않는다
             leftovers=await Deploy_Service.services_deploy_leftover_repositories(db, u_id)
+            # 남을 DB 자원(DB·스냅샷·비밀)도 같이 모은다 - 막지 않고 알리기만 한다
+            leftover_databases=await Deploy_Service.services_deploy_leftover_databases(db, u_id)
 
             # 3. 기록 삭제 - 기능마다 flush 만, 커밋은 아래에서 한 번. 배포는 지우는 순간 조건(살아 있지 않음)으로 고른다
             deploys=await Deploy_Service.services_deploy_forget_user(db, u_id)
@@ -556,8 +559,9 @@ class Auth_Service:
 
             await db.commit()
             message=MESSAGE_DELETE_DONE + (". " + MESSAGE_DELETE_ECR.format(names=", ".join(leftovers)) if leftovers else "")
+            message+=(". " + MESSAGE_DELETE_DB.format(names=", ".join(leftover_databases))) if leftover_databases else ""
             return {"message": message, "deleted": {"deploys": deploys, "accounts": accounts, "notifications": notifications},
-                    "leftover_ecr_repositories": leftovers}
+                    "leftover_ecr_repositories": leftovers, "leftover_database_resources": leftover_databases}
 
         except HTTPException:
             await db.rollback()

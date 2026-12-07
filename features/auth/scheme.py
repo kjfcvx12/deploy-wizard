@@ -101,3 +101,5 @@ class Auth_Delete_Read(BaseModel):
     deleted: dict[str, int]
     # 지운 배포 기록이 남긴 ECR 저장소 이름 - 요금이 나갈 수 있으니 사용자가 직접 지운다 (자동으로 지우지 않는다)
     leftover_ecr_repositories: list[str] = []
+    # 남은 DB·스냅샷·비밀 한 줄씩 ("#<d_id> <레포> DB(<상태>, 스냅샷 <id>, 비밀 남음)") - 요금이 나갈 수 있어 사용자가 직접 확인한다 (ARN·비밀 값은 넣지 않는다)
+    leftover_database_resources: list[str] = []

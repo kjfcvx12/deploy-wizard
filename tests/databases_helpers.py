@@ -218,3 +218,76 @@ class Fake_Time:
     def sleep(self, seconds):
         self.sleeps.append(seconds)
         self.now+=seconds
+
+
+# ---- 태그 API 까지 흉내 내는 세계 (정리·작업 종료 스크립트 시험용) ----
+
+# 태그 API 가 쓰는 자원 종류 글자 - ARN 에 들어 있는 서비스:종류 (rds:db, secretsmanager:secret, ec2:security-group ...)
+def type_of_arn(arn:str) -> str:
+    parts=arn.split(":", 5)
+    return f"{parts[2]}:{parts[5].split(':')[0].split('/')[0]}"
+
+
+# 계정에 있는 자원 목록(arn, tags)과 호출 기록을 가진 가짜 세션 - 태그·종류 필터를 지켜서 돌려주고, 지우기 호출은 모두 기록한다
+# fail: {(메서드, 인자 값 하나): 던질 오류(또는 오류 목록)} - 호출 인자 값 중 하나가 맞으면 던진다
+class World_Aws:
+
+    def __init__(self, items, fail=None, instance_polls=1):
+        self.items=items
+        self.fail=fail or {}
+        self.calls=[]
+        self.instance_polls=instance_polls
+        self.deleting={}
+
+    def client(self, name):
+        return World_Client(self, name)
+
+    def deletes(self) -> list[tuple[str, str]]:
+        return [(method, next(iter(kw.values()))) for _, method, kw in self.calls if method.startswith("delete_")]
+
+
+class World_Client:
+
+    def __init__(self, world:World_Aws, service:str):
+        self.world=world
+        self.service=service
+
+    def get_paginator(self, name):
+        assert self.service == "resourcegroupstaggingapi" and name == "get_resources"
+        world=self.world
+
+        class Paginator:
+            def paginate(self, TagFilters, ResourceTypeFilters):
+                world.calls.append(("resourcegroupstaggingapi", "get_resources", {"TagFilters": TagFilters, "ResourceTypeFilters": ResourceTypeFilters}))
+                found=[]
+                for item in world.items:
+                    if all(item["tags"].get(f["Key"]) in f["Values"] for f in TagFilters) and type_of_arn(item["arn"]) in ResourceTypeFilters:
+                        found.append({"ResourceARN": item["arn"]})
+                return [{"ResourceTagMappingList": found}]
+
+        return Paginator()
+
+    def describe_db_instances(self, DBInstanceIdentifier):
+        self.world.calls.append((self.service, "describe_db_instances", {"DBInstanceIdentifier": DBInstanceIdentifier}))
+        left=self.world.deleting.get(DBInstanceIdentifier)
+        if left is None:
+            raise client_error("DBInstanceNotFound")
+        if left <= 0:
+            raise client_error("DBInstanceNotFound")
+        self.world.deleting[DBInstanceIdentifier]=left - 1
+        return {"DBInstances": [{"DBInstanceIdentifier": DBInstanceIdentifier, "DBInstanceStatus": "deleting"}]}
+
+    def __getattr__(self, method):
+        def call(**kwargs):
+            self.world.calls.append((self.service, method, kwargs))
+            for value in kwargs.values():
+                error=self.world.fail.get((method, value))
+                # 목록이면 호출 순서대로 하나씩 던지고 비면 성공
+                if isinstance(error, list):
+                    error=error.pop(0) if error else None
+                if error is not None:
+                    raise error
+            if method == "delete_db_instance":
+                self.world.deleting[kwargs["DBInstanceIdentifier"]]=self.world.instance_polls
+            return {}
+        return call

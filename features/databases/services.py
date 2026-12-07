@@ -17,7 +17,7 @@ from shared.settings import settings
 from features.databases.crud import Database_Crud
 from features.databases.scheme import Database_Need, Database_Unsupported, Database_Names, Database_Handles, Database_Endpoint, Database_Record, Database_Read
 from features.envvars.scheme import Env_Found
-from features.express.services import Express_Service
+from features.express.services import Express_Service, DATABASE_KINDS
 
 
 DB_USERNAME='appuser'
@@ -76,6 +76,13 @@ DB_RESTORABLE_STATES={'snapshotted', 'restoring'}
 DB_STOPPABLE_STATES={'available', 'snapshotting'}
 # 삭제 방식 (deploy_databases.delete_policy)
 DB_DELETE_POLICIES=('snapshot', 'keep', 'drop')
+# 기록이 "DB 가 살아 있을 수 있다"고 하는 상태 - 이때 AWS 에 DB·서브넷 그룹·보안그룹이 있는 것은 자연스럽다 (작업 종료가 따로 멈추거나 알린다)
+DB_PRESENT_STATES={'creating', 'available', 'snapshotting', 'restoring', 'deleting'}
+# 자원 이름에서 배포 번호를 읽는 규칙 (services_database_names 의 이름 규칙과 같다)
+OWN_INSTANCE_RE=re.compile(r'^dw-db-(\d+)$')
+OWN_SUBNET_GROUP_RE=re.compile(r'^dw-db-sng-(\d+)$')
+OWN_SNAPSHOT_RE=re.compile(r'^dw-(?:stop|final)-(\d+)-')
+OWN_SECRET_RE=re.compile(r'^deploy-wizard/db-(\d+)$')
 # 서비스를 만든 직후엔 describe 의 activeConfigurations 가 비어 있을 수 있다 - 작업 보안그룹을 이만큼 다시 읽어 본다 (간격은 settings.deploy_poll_seconds)
 DB_TASK_SG_TRIES=6
 
@@ -389,6 +396,69 @@ class Database_Service:
             await asyncio.to_thread(Database_Service.services_database_allow_from, session, row.security_group_id, group, row.port or DB_PORT)
         buffer_add(f"DB가 서비스의 연결을 받도록 허용했어요 (보안그룹 {len(groups)}개)")
         return len(groups)
+
+
+    # 태그가 붙은 DB 자원 중 기록으로 설명되지 않는 것 - 작업 종료가 "확인이 필요한 DB 리소스"로 알린다 (읽기만, 지우지 않는다)
+    # 설명되는 것: 멈춘 배포가 일부러 남긴 스냅샷·비밀(그 번호의 DB 줄이 있음), 기록이 DB 가 있다고 하는 상태의 인스턴스·서브넷 그룹·보안그룹
+    # 설명되지 않는 것: 기록 없는 이름, 기록은 멈췄다·지웠다인데 AWS 에 남은 인스턴스·그룹 (요금이 샐 수 있다)
+    @staticmethod
+    def services_database_unaccounted(rows:list, resources:list) -> list:
+        by_d_id={row.d_id: row for row in rows}
+        group_ids={row.security_group_id: row for row in rows if row.security_group_id}
+        unaccounted=[]
+
+        for resource in resources:
+            row=None
+            present_only=False
+            if resource.kind == 'rds_instance':
+                match=OWN_INSTANCE_RE.match(resource.name)
+                row, present_only=by_d_id.get(int(match.group(1))) if match else None, True
+            elif resource.kind == 'rds_subnet_group':
+                match=OWN_SUBNET_GROUP_RE.match(resource.name)
+                row, present_only=by_d_id.get(int(match.group(1))) if match else None, True
+            elif resource.kind == 'rds_snapshot':
+                match=OWN_SNAPSHOT_RE.match(resource.name)
+                row=by_d_id.get(int(match.group(1))) if match else None
+            elif resource.kind == 'secret':
+                match=OWN_SECRET_RE.match(resource.name)
+                row=by_d_id.get(int(match.group(1))) if match else None
+            elif resource.kind == 'security_group':
+                row, present_only=group_ids.get(resource.name), True
+            else:
+                continue
+
+            if row is None or (present_only and row.state not in DB_PRESENT_STATES):
+                unaccounted.append(resource)
+
+        return unaccounted
+
+
+    # 위 판정에 쓸 기록을 DB 에서 읽어 판정한다 - 기록을 못 읽으면 전부 확인이 필요한 것으로 본다 (조용히 빼지 않는다)
+    @staticmethod
+    async def services_database_unaccounted_resources(db:AsyncSession, resources:list) -> list:
+        try:
+            rows=await Database_Crud.crud_database_get_all(db)
+        except Exception:
+            await db.rollback()
+            return [resource for resource in resources if resource.kind in DATABASE_KINDS]
+        return Database_Service.services_database_unaccounted(rows, resources)
+
+
+    # 남는 DB 자원 한 줄씩 - 계정 삭제 응답용. labels 는 배포 번호 -> 레포 주소. AWS 는 부르지 않는다 (읽기만)
+    # 알리는 것: 상태가 deleted 도 detected 도 아닌 DB 줄, 그리고 deleted 라도 스냅샷을 남긴 줄 (스냅샷 정책으로 지우면 스냅샷·비밀이 남는다). 비밀은 있다는 사실만 - ARN·값은 넣지 않는다
+    @staticmethod
+    async def services_database_leftover_summary(db:AsyncSession, labels:dict[int, str]) -> list[str]:
+        lines=[]
+        for row in sorted(await Database_Crud.crud_database_get_by_d_ids(db, list(labels)), key=lambda r: r.d_id):
+            if row.state == 'detected' or (row.state == 'deleted' and not row.snapshot_id):
+                continue
+            details=[row.state]
+            if row.snapshot_id:
+                details.append(f"스냅샷 {row.snapshot_id}")
+            if row.secret_arn:
+                details.append("비밀 남음")
+            lines.append(f"#{row.d_id} {labels[row.d_id]} DB({', '.join(details)})")
+        return lines
 
 
     # 배포 하나의 DB 자원 이름 - 같은 번호면 언제나 같은 이름

@@ -23,7 +23,8 @@ from features.databases import models as database_models
 
 from features.deploys.services import Deploy_Service
 from features.accounts.services import Aws_Account_Service
-from features.express.services import Express_Service
+from features.express.services import Express_Service, DATABASE_KINDS
+from features.databases.services import Database_Service
 
 # 작업 종료 - 요금이 나가는 것을 모두 멈추고, 다음에 그대로 이어서 할 수 있게 한다 (CLAUDE.md "End of session")
 #   - 떠 있는 배포: ECS 서비스를 내린다. 기록은 `stopped`로 남는다
@@ -56,9 +57,11 @@ def accounts_plaintext_count() -> int | None:
 
 
 # 연결된 계정마다 - 올렸던 템플릿 파일을 지우고, 우리 태그가 붙은 채 남은 것이 있는지 본다
-# 반환: (줄들, 연결 계정을 못 읽었는지). 이전 전 DB 라 계정을 못 읽어도 개발 계정은 그대로 점검한다
-async def sweep_accounts(db, dry_run:bool) -> tuple[list[str], bool]:
+# DB 자원(RDS·스냅샷·서브넷 그룹·비밀·보안그룹)은 지우지 않는다 - 멈춘 배포의 기록으로 설명되지 않는 것만 따로 알린다 (읽기 전용)
+# 반환: (줄들, 확인이 필요한 DB 자원 줄들, 연결 계정을 못 읽었는지). 이전 전 DB 라 계정을 못 읽어도 개발 계정은 그대로 점검한다
+async def sweep_accounts(db, dry_run:bool) -> tuple[list[str], list[str], bool]:
     lines=[]
+    database_lines=[]
     targets=[(None, "개발 계정")]
     unreadable=False
 
@@ -83,12 +86,18 @@ async def sweep_accounts(db, dry_run:bool) -> tuple[list[str], bool]:
 
             left=await asyncio.to_thread(Express_Service.services_express_list_managed, session)
             for resource in left:
-                lines.append(f"  남아 있음  [{resource.kind}] {resource.arn}  ({name})")
+                if resource.kind not in DATABASE_KINDS:
+                    lines.append(f"  남아 있음  [{resource.kind}] {resource.arn}  ({name})")
+
+            databases=[resource for resource in left if resource.kind in DATABASE_KINDS]
+            if databases:
+                for resource in await Database_Service.services_database_unaccounted_resources(db, databases):
+                    database_lines.append(f"  확인 필요  [{resource.kind}] {resource.arn}  ({name})")
 
         except Exception as e:
             lines.append(f"  확인 못 함  {name} :{mask_text(str(e))[:160]}")
 
-    return lines, unreadable
+    return lines, database_lines, unreadable
 
 
 async def run(dry_run:bool, keep_images:bool) -> int:
@@ -100,7 +109,7 @@ async def run(dry_run:bool, keep_images:bool) -> int:
 
     async with AsyncSessionLocal() as db:
         report=await Deploy_Service.services_deploy_session_end(db, keep_images=keep_images, dry_run=dry_run)
-        sweep, accounts_unreadable=await sweep_accounts(db, dry_run)
+        sweep, database_sweep, accounts_unreadable=await sweep_accounts(db, dry_run)
 
     unmigrated=accounts_unreadable or bool(plaintext_accounts)
 
@@ -120,6 +129,10 @@ async def run(dry_run:bool, keep_images:bool) -> int:
         print("\n계정 점검")
         print("\n".join(sweep))
 
+    if database_sweep:
+        print("\n확인이 필요한 DB 리소스 (지우지 않았습니다 - 스냅샷·비밀은 작업 종료가 지우지 않아요. 필요 없으면 python scripts/cleanup.py 로 목록을 보고 정리하세요)")
+        print("\n".join(database_sweep))
+
     if any("aws login" in line for line in sweep + report["failed"]):
         print("\nAWS 로그인이 만료되었습니다. aws login 을 다시 한 뒤 이 스크립트를 한 번 더 실행하세요 - 그 전에는 AWS 쪽을 확인하거나 멈출 수 없습니다.")
 
@@ -128,7 +141,8 @@ async def run(dry_run:bool, keep_images:bool) -> int:
         print("\n방금 내린 서비스는 사라지는 데 몇 분 걸립니다. 계속 남아 있으면 python scripts/cleanup.py 로 확인하세요.")
 
     print("\n남겨 둔 것(무료): CloudFormation 스택·IAM 역할, GitHub 앱 설치, 배포 기록(data/wizard.db), .env")
-    print("남겨 둔 것(소액 요금): DB 비밀번호 비밀(Secrets Manager, 월 약 $0.40)·DB 스냅샷 / 삭제 정책 keep 으로 남긴 DB는 계속 요금이 나가요")
+    print("남겨 둔 것(소액 요금): DB 비밀번호 비밀(Secrets Manager, 월 약 $0.40)·DB 스냅샷 - 작업 종료는 이것들을 지우지 않아요 / 삭제 정책 keep 으로 남긴 DB는 계속 요금이 나가요")
+    print("전부 지우려면(이어서 할 것이 없을 때, DB 데이터도 사라져요): python scripts/cleanup.py 로 목록을 보고 --yes")
     print("이어서 하려면: aws login -> 서버 실행 -> 화면에서 멈춘 배포의 [다시 켜기]")
 
     # 끝난 것으로 착각하지 않게 맨 끝에 두고 0 이 아닌 값으로 끝낸다

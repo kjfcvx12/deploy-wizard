@@ -692,3 +692,57 @@ async def test_github_installation_delete(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_github_installation_delete_404(client):
     assert (await client.delete("/api/accounts/github/999")).status_code == 404
+
+
+# 계정 연결을 지울 때 그 계정을 쓰던 배포에 DB 자원(DB·스냅샷·비밀)이 남아 있으면 막지 않고 알린다 - 기록(Deploy_Database)이 deleted 가 아닌 것. ARN·비밀 값은 응답에 넣지 않는다
+@pytest.mark.asyncio
+async def test_account_delete_reports_leftover_database_resources_without_blocking(client, monkeypatch):
+    from shared.database import AsyncSessionLocal
+    from features.deploys.models import Deploy
+    from features.databases.models import Deploy_Database
+
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "555555555555")
+    a_id=(await client.post("/api/accounts/aws", json={"label": "x"})).json()["a_id"]
+    other_id=(await client.post("/api/accounts/aws", json={"label": "y"})).json()["a_id"]
+    secret_arn="arn:aws:secretsmanager:ap-northeast-2:555555555555:secret:deploy-wizard/db-1-AbCdEf"
+
+    async with AsyncSessionLocal() as db:
+        stopped=Deploy(repo_url="https://github.com/o/stopped-app", status="stopped", aws_account_id=a_id)
+        dropped=Deploy(repo_url="https://github.com/o/dropped-app", status="deleted", aws_account_id=a_id)
+        never=Deploy(repo_url="https://github.com/o/never-app", status="stopped", aws_account_id=a_id)
+        elsewhere=Deploy(repo_url="https://github.com/o/other-account-app", status="stopped", aws_account_id=other_id)
+        db.add_all([stopped, dropped, never, elsewhere])
+        await db.flush()
+        db.add_all([
+            Deploy_Database(d_id=stopped.d_id, identifier=f"dw-db-{stopped.d_id}", state="snapshotted", snapshot_id="dw-stop-1-20261207010101", secret_arn=secret_arn),
+            # 지워진 DB 라도 스냅샷을 남기는 정책이면 스냅샷·비밀이 남는다
+            Deploy_Database(d_id=dropped.d_id, identifier=f"dw-db-{dropped.d_id}", state="deleted", snapshot_id="dw-final-2-20261207020202", secret_arn=secret_arn),
+            # 감지만 하고 만든 적 없는 것은 AWS 에 아무것도 없다
+            Deploy_Database(d_id=never.d_id, identifier=f"dw-db-{never.d_id}", state="detected"),
+            Deploy_Database(d_id=elsewhere.d_id, identifier=f"dw-db-{elsewhere.d_id}", state="available", secret_arn=secret_arn)])
+        await db.commit()
+        ids=(stopped.d_id, dropped.d_id)
+
+    response=await client.delete(f"/api/accounts/aws/{a_id}")
+
+    assert response.status_code == 200, response.text
+    body=response.json()
+    assert body["leftover_database_resources"] == [
+        f"#{ids[0]} https://github.com/o/stopped-app DB(snapshotted, 스냅샷 dw-stop-1-20261207010101, 비밀 남음)",
+        f"#{ids[1]} https://github.com/o/dropped-app DB(deleted, 스냅샷 dw-final-2-20261207020202, 비밀 남음)"]
+    assert "AWS 콘솔" in body["message"] and "other-account-app" not in response.text
+    # 비밀·ARN 은 응답에 없다
+    assert "arn:aws" not in response.text and "AbCdEf" not in response.text
+    assert (await client.get(f"/api/accounts/aws/{a_id}")).status_code == 404
+
+
+# 남은 DB 자원이 없으면 목록은 비고 안내도 없다
+@pytest.mark.asyncio
+async def test_account_delete_without_database_leftovers(client, monkeypatch):
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "666666666666")
+    a_id=(await client.post("/api/accounts/aws", json={"label": "x"})).json()["a_id"]
+
+    body=(await client.delete(f"/api/accounts/aws/{a_id}")).json()
+
+    assert body["leftover_database_resources"] == []
+    assert body["message"] == "AWS 계정 연결 삭제"
