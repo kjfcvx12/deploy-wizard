@@ -436,8 +436,8 @@ class Deploy_Pipeline:
                 await Deploy_Pipeline.pipeline_step(buffer, 'provisioning_db', "DB를 준비합니다")
 
             try:
-                # DB 를 만들 배포는 연결된 계정의 스택이 DB 권한 버전(v6)인지 먼저 본다 - 옛 스택이면 AWS 에 아무것도 만들기 전에 한국어로 멈춘다 (서버 계정은 통과)
-                if deploy.db_mode == 'create':
+                # DB 를 만들 배포(또는 만들지 묻기 전)는 연결된 계정의 스택이 DB 권한 버전(v6)인지 먼저 본다 - 옛 스택이면 물어보지 않고 AWS 에 아무것도 만들기 전에 한국어로 멈춘다 (서버 계정은 통과)
+                if deploy.db_mode in ('create', None):
                     async with AsyncSessionLocal() as db:
                         await Aws_Account_Service.services_aws_account_assert_db_template(db, session, deploy.aws_account_id)
 

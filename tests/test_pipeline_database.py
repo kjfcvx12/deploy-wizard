@@ -478,3 +478,19 @@ async def test_db_mode_none_on_v5_account_skips_gate(client, monkeypatch):
 
     assert (await get_status(client, d_id))["status"] == "running"
     assert asked == []
+
+
+# v5 계정에서 DB 가 감지됐고 아직 고르지 않았다 - "DB를 만들까요?" 로 묻지 않고 같은 한국어 문구로 provisioning_db 에서 실패한다
+@pytest.mark.asyncio
+async def test_v5_account_with_detected_db_fails_instead_of_asking(client, monkeypatch):
+    d_id=await make_deploy(client)
+    calls=stub_boundaries(monkeypatch, DB_FOUND, ["psycopg"])
+    await set_deploy(d_id, aws_account_id=77)
+    asked=stub_template_gate(monkeypatch, outdated=True)
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=await get_status(client, d_id)
+    assert body["status"] == "failed" and body["error_step"] == "provisioning_db" and body["error_msg"] == OUTDATED_MESSAGE
+    assert asked == [77] and calls["order"] == ["push"]
+    assert not any(l.message.startswith("DB를 만들까요?") for l in await get_logs(d_id))

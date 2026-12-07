@@ -225,7 +225,7 @@ AWS_NOTES_FILE=Path(__file__).resolve().parent.parent / "docs" / "aws-notes.md"
 # 서비스 이름 접두어 - DB 기능이 쓰는 세 서비스
 DB_SERVICES=("rds:", "ec2:", "secretsmanager:")
 # 리소스를 좁힐 수 없는 읽기 전용 목록 조회 - 이 밖의 DB 서비스 동작은 Resource '*' 에 둘 수 없다
-DB_STAR_ALLOWED={"rds:DescribeDBInstances", "rds:DescribeDBSnapshots", "rds:DescribeDBSubnetGroups",
+DB_STAR_ALLOWED={"rds:DescribeDBInstances", "rds:DescribeDBSnapshots",
                  "ec2:DescribeSecurityGroups", "ec2:DescribeVpcs", "ec2:DescribeSubnets"}
 SECRET_ARN_TAIL=":secret:deploy-wizard/*"
 
@@ -288,23 +288,61 @@ def test_template_has_no_wildcard_admin_actions():
     assert star_db_actions == DB_STAR_ALLOWED
 
 
-# DB 쓰기 동작은 이름 접두어나 태그 조건으로 좁혀 있다 - 리소스가 '*' 인 쓰기 동작이 없다
+# 문장 이름으로 찾는다
+def statement_of(template:dict, sid:str) -> dict:
+    return next(s for _, s in all_statements(template) if s.get("Sid") == sid)
+
+
+# 태그 조건 - 조건 블록에서 (연산자, 키) 쌍을 돌려준다
+def condition_keys(statement:dict) -> dict:
+    return {key: value for operands in statement.get("Condition", {}).values() for key, value in operands.items()}
+
+
+# DB 쓰기 동작은 이름 접두어나 태그 조건으로 좁혀 있다 - 리소스가 '*' 인 쓰기 동작이 없고, 새로 만드는 리소스에는 태그 조건이 걸리며, 참조만 하는 리소스 문장에는 조건이 없다
 def test_template_db_write_actions_are_narrowed():
-    for role, statement in all_statements(load_template()):
+    template=load_template()
+
+    for role, statement in all_statements(template):
         actions=[a for a in as_list(statement["Action"]) if a.startswith(DB_SERVICES) and a not in DB_STAR_ALLOWED]
-        if not actions:
-            continue
-        resources=as_list(statement["Resource"])
-        assert "*" not in resources, (statement["Sid"], actions)
-        if statement["Sid"] in ("RdsCreate", "Ec2SecurityGroupCreate", "SecretsCreate"):
-            assert statement["Condition"]["StringEquals"]["aws:RequestTag/managed-by"] == "deploy-wizard"
-        if statement["Sid"] == "Ec2SecurityGroupManage":
-            assert statement["Condition"]["StringEquals"]["aws:ResourceTag/managed-by"] == "deploy-wizard"
-        if actions[0].startswith("rds:"):
-            assert all(":db:dw-db-" in r or ":subgrp:dw-db-sng-" in r or ":snapshot:dw-" in r
-                       or ":pg:default." in r or ":og:default:" in r for r in resources), resources
-        if actions[0].startswith("secretsmanager:"):
-            assert all(r.endswith(SECRET_ARN_TAIL) for r in resources), resources
+        if actions:
+            assert "*" not in as_list(statement["Resource"]), (statement["Sid"], actions)
+            if actions[0].startswith("secretsmanager:"):
+                assert all(r.endswith(SECRET_ARN_TAIL) for r in as_list(statement["Resource"])), statement["Sid"]
+
+    tag_request={"aws:RequestTag/managed-by": "deploy-wizard"}
+
+    # 새로 만드는 RDS 리소스 - 이름 접두어 + 요청 태그. 참조만 하는 pg/og/snapshot 은 여기 없다
+    created=statement_of(template, "RdsCreateNew")
+    assert condition_keys(created) == tag_request
+    assert sorted(as_list(created["Action"])) == ["rds:CreateDBInstance", "rds:CreateDBSubnetGroup", "rds:RestoreDBInstanceFromDBSnapshot"]
+    assert all(":db:dw-db-" in r or ":subgrp:dw-db-sng-" in r for r in as_list(created["Resource"]))
+
+    # 참조만 하는 RDS 리소스 - 태그 조건이 없고(걸면 거절된다), 새 DB·서브넷 그룹을 만드는 자원도 동작도 없다
+    referenced=statement_of(template, "RdsCreateReferenced")
+    assert "Condition" not in referenced
+    assert "rds:CreateDBSubnetGroup" not in as_list(referenced["Action"])
+    assert not any(":db:" in r for r in as_list(referenced["Resource"]))
+    assert all(re.search(r":(subgrp:dw-db-sng-|snapshot:dw-stop-|snapshot:dw-final-|pg:default\.|og:default:)\*$", r) for r in as_list(referenced["Resource"]))
+
+    # DB 삭제·스냅샷 원본은 우리 태그가 붙은 DB 만. 스냅샷·서브넷 그룹 정리는 이름으로만 (최종 스냅샷에는 삭제하는 순간 태그가 없다)
+    managed_db=statement_of(template, "RdsManageDb")
+    assert condition_keys(managed_db) == {"aws:ResourceTag/managed-by": "deploy-wizard"}
+    assert as_list(managed_db["Resource"]) == ["arn:aws:rds:*:${AWS::AccountId}:db:dw-db-*"]
+    assert "rds:AddTagsToResource" not in as_list(managed_db["Action"])
+    named=statement_of(template, "RdsManageNamed")
+    assert "Condition" not in named
+    assert not any(r.endswith("snapshot:dw-*") for r in as_list(named["Resource"]))
+
+    # EC2 - 새 보안그룹은 요청 태그, VPC 는 새로 만드는 것이 아니라 조건 없이 (조건을 걸면 요청 태그가 없어 거절된다)
+    sg_create=statement_of(template, "Ec2SecurityGroupCreate")
+    assert condition_keys(sg_create) == tag_request
+    assert as_list(sg_create["Resource"]) == ["arn:aws:ec2:*:${AWS::AccountId}:security-group/*"]
+    in_vpc=statement_of(template, "Ec2SecurityGroupCreateInVpc")
+    assert "Condition" not in in_vpc and as_list(in_vpc["Action"]) == ["ec2:CreateSecurityGroup"]
+    assert as_list(in_vpc["Resource"]) == ["arn:aws:ec2:*:${AWS::AccountId}:vpc/*"]
+    assert condition_keys(statement_of(template, "Ec2SecurityGroupTagOnCreate")) == {"ec2:CreateAction": "CreateSecurityGroup"}
+    assert condition_keys(statement_of(template, "Ec2SecurityGroupManage")) == {"aws:ResourceTag/managed-by": "deploy-wizard"}
+    assert condition_keys(statement_of(template, "SecretsCreate")) == tag_request
 
 
 # 실행 역할(ECS 가 컨테이너를 시작할 때 쓰는 역할)은 우리 접두어의 비밀 읽기 하나만 더 갖는다 - 위임 역할에는 다른 곳의 비밀 읽기가 없다
