@@ -25,7 +25,7 @@ FETCH_TIMEOUT=httpx.Timeout(10, connect=5)
 REFRESH_DEADLINE_SECONDS=20
 # 내려받는 크기 상한 - ECS 파일이 약 0.8MB 라 5MB 면 넉넉하다 (압축을 푼 뒤 크기로 센다)
 MAX_DOWNLOAD_BYTES=5 * 1024 * 1024
-# RDS 가격 파일은 모든 엔진·클래스가 들어 있어 ECS 파일보다 훨씬 클 것이다 - 크기는 아직 직접 확인하지 못했다 (넘으면 실패 -> 가격 미확인으로 처리)
+# RDS 가격 파일은 모든 엔진·클래스가 들어 있어 ECS 파일보다 훨씬 크다 - 서울 파일이 약 21MB 인 것을 2026-12-07 에 확인했다 (넘으면 실패 -> 가격 미확인으로 처리)
 MAX_RDS_DOWNLOAD_BYTES=256 * 1024 * 1024
 RDS_REFRESH_DEADLINE_SECONDS=60
 # 갱신에 실패한 리전은 이 시간 동안 다시 가져오지 않는다 (낡은 캐시 또는 None 을 바로 돌려준다)
@@ -45,7 +45,7 @@ FARGATE_ARM_GB_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?Fargate-ARM-GB-Hours$")
 # 리전 이름 모양 (ap-northeast-2, us-east-1 ...) - 캐시 파일 이름과 URL 에 그대로 들어가므로 이 모양만 받는다
 REGION_PATTERN=re.compile(r"^[a-z]{2}(-[a-z]+)+-\d$")
 ALB_FAMILY="Load Balancer-Application"
-# RDS 줄 고르기 - usagetype 접미사(리전 접두사는 위와 같은 방식)와 상품군·엔진·배치로 고른다. 가격 파일의 속성 이름은 실제 파일로 확인하지 못했다 (못 찾으면 가격 미확인)
+# RDS 줄 고르기 - usagetype 접미사(리전 접두사는 위와 같은 방식)와 상품군·엔진·배치로 고른다. 가격 파일의 속성 이름은 서울 실제 파일로 확인했다 (2026-12-07, docs/aws-notes.md 가격 절). 못 찾으면 가격 미확인
 RDS_INSTANCE_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?InstanceUsage:" + re.escape(DB_INSTANCE_CLASS) + r"$")
 RDS_STORAGE_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:GP3-Storage$")
 RDS_BACKUP_PATTERN=re.compile(r"^(?:[A-Z]{2,4}\d-)?RDS:ChargedBackupUsage$")
