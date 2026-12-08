@@ -1,5 +1,6 @@
 import { StyleSheet, View } from 'react-native'
 import { Text } from './Text'
+import { failedStepTitle } from '../constants'
 import { EXPLAIN_CHOICE_HELP } from '../helpTopics'
 import { monoFont, radius, spacing, useColors } from '../theme'
 import HelpButton from './common/HelpButton'
@@ -17,7 +18,7 @@ export default function ExplainCard({ explain, errorStep, errorMsg, hasResources
     <View testID="explain-card" style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border, borderLeftColor: colors.err }]}>
       <View style={styles.head}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.err }]}>
-          {explain?.summary || `${errorStep} 단계 실패`}
+          {explain?.summary || failedStepTitle(errorStep)}
         </Text>
         {!!source && (
           <View style={[styles.badge, { backgroundColor: colors.surface2 }]}>

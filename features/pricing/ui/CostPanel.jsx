@@ -5,7 +5,7 @@ import { withoutDbComponents } from '@features/deploys/ui/databaseLogic.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { pricingApi } from './api.js'
-import { BILLING_NOTICE, CREATED_RESOURCES, ESTIMATE_DEBOUNCE_MS, PRICE_FAIL_TEXT, SCALING_DEFAULTS } from './constants.js'
+import { BILLING_NOTICE, createdResources, ESTIMATE_DEBOUNCE_MS, PRICE_FAIL_TEXT, SCALING_DEFAULTS } from './constants.js'
 import {
   buildDeployOptions, buildEstimateBody, describeEstimate, estimateFromCost, parsePlannedHours, validateScaling,
 } from './costLogic.js'
@@ -172,7 +172,7 @@ export default function CostPanel({ cost, onChange, disabled, database = false }
     <section className="cost-panel" aria-label="예상 비용">
       <h3>배포하면 만들어지는 것과 비용</h3>
       <ul className="cost-resources">
-        {CREATED_RESOURCES.map((item) => <li key={item}>{item}</li>)}
+        {createdResources(database).map((item) => <li key={item}>{item}</li>)}
       </ul>
 
       <div className="cost-options">

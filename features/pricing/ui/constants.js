@@ -8,6 +8,9 @@ export const CREATED_RESOURCES = [
   '로드밸런서 (ALB, 외부 HTTPS 주소를 받는 입구)',
 ]
 
+// DB 를 넣어 추정할 때는 만들어지는 목록에도 DB 가 보여야 한다
+export const createdResources = (database) => (database ? [...CREATED_RESOURCES, 'RDS PostgreSQL 데이터베이스와 접속 비밀 (DB를 만들 때)'] : CREATED_RESOURCES)
+
 // 가격 표시와 상관없이 항상 보이는 요금 안내
 export const BILLING_NOTICE = '떠 있는 동안 요금이 계속 나옵니다. 잠시 안 쓸 거면 [멈춤], 지우려면 [삭제]를 누르세요.'
 

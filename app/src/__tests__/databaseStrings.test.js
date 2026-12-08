@@ -32,7 +32,6 @@ const SENTENCES = [
   ['질문 카드 버튼', 'DB 만들기', QUESTION_WEB, QUESTION_APP],
   ['질문 카드 버튼', 'DB 없이 계속', QUESTION_WEB, QUESTION_APP],
   ['삭제 패널 제목', '이 배포를 삭제할까요?', DELETE_WEB, DELETE_APP],
-  ['삭제 패널 본문', 'AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.', DELETE_WEB, DELETE_APP],
   ['삭제 패널 DB 질문', '데이터베이스는 어떻게 할까요?', DELETE_WEB, DELETE_APP],
   // drop 안내는 배치가 다르다 (웹은 이름을 문장 안에, 앱은 아래 줄에) - 앞 공통 부분만 겨룬다
   ['삭제 패널 drop 안내(공통 앞부분)', 'DB와 데이터가 영구 삭제됩니다. 계속하려면', DELETE_WEB, DELETE_APP],

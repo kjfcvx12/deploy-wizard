@@ -22,7 +22,7 @@ import StepProgress from '../../src/components/StepProgress'
 import { Button, Card, Collapsible, Notice } from '../../src/components/ui'
 import { isProgress, repoName, showsEnvCard } from '../../src/constants'
 import { confirmAction } from '../../src/confirm'
-import { dbDeleteQuery, dbDeleteResult, dbHasLive, dbNeedsQuestion, dbShowsStep } from '../../src/databaseLogic'
+import { dbDeleteQuery, dbDeleteResult, dbHasLive, dbHasResources, dbNeedsQuestion, dbShowsStep } from '../../src/databaseLogic'
 import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
 import { useAuthReady } from '../../src/auth/readyContext'
@@ -241,7 +241,7 @@ function DeployDetail({ d_id }) {
         </View>
       )
   } else {
-    const hasResources = Boolean(deploy.service_arn || deploy.image_uri)
+    const hasResources = dbHasResources(deploy)
     const idle = !isProgress(status) && status !== 'failed'
     const needsDb = dbNeedsQuestion(deploy)
     body = (

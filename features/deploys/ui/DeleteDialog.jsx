@@ -1,6 +1,6 @@
 import { useState } from 'react'
 
-import { DB_POLICIES, dbDeleteChoice, dbDropConfirmOk, dbHasLive, dbPolicyHelp, dbPolicyLabel } from './databaseLogic.js'
+import { DB_POLICIES, dbDeleteChoice, dbDeleteLead, dbDropConfirmOk, dbHasLive, dbPolicyHelp, dbPolicyLabel } from './databaseLogic.js'
 
 // 삭제 확인 창 - DB 가 있으면 DB 를 어떻게 할지 세 가지 중에서 고른다. drop 은 레포 이름을 똑같이 쳐야 열린다
 // onDelete(policy) - 지울 DB 가 없으면 policy 는 null
@@ -19,7 +19,7 @@ export default function DeleteDialog({ dialogRef, deploy, name, busy, onDelete }
   return (
     <dialog ref={dialogRef} onClose={() => setTyped('')}>
       <h2 style={{ marginTop: 0 }}>이 배포를 삭제할까요?</h2>
-      <p>AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.</p>
+      <p>{dbDeleteLead(hasLive, policy)}</p>
 
       {hasLive && (
         <fieldset className="db-delete">
@@ -43,7 +43,8 @@ export default function DeleteDialog({ dialogRef, deploy, name, busy, onDelete }
       )}
 
       <div className="row" style={{ justifyContent: 'flex-end' }}>
-        <button autoFocus onClick={close}>그대로 두기</button>
+        {/* React 의 autoFocus 는 닫힌 창에서 먹지 않아 showModal 이 첫 선택지에 초점을 준다 - 속성을 직접 달아 안전한 버튼에 둔다 */}
+        <button ref={(el) => el?.setAttribute('autofocus', '')} onClick={close}>그대로 두기</button>
         <button className="danger" disabled={busy || dropBlocked} onClick={() => { setTyped(''); onDelete(hasLive ? policy : null) }}>삭제</button>
       </div>
     </dialog>

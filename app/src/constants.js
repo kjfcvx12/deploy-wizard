@@ -73,3 +73,6 @@ export const NEED_LABEL = {
 export const tierLabel = (key) => TIER_LABEL[key] || key
 export const confidenceLabel = (key) => CONFIDENCE_LABEL[key] || key
 export const needLabel = (key) => NEED_LABEL[key] || key
+
+// 실패 제목 - 해설이 없을 때 내부 단계 이름 대신 화면에 쓰는 이름으로
+export const failedStepTitle = (errorStep) => (errorStep ? `${STEPS.find((step) => step.key === errorStep)?.label ?? errorStep} 단계 실패` : '배포 실패')

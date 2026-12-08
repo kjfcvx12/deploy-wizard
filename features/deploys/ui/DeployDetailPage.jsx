@@ -14,7 +14,7 @@ import { deployApi } from './api.js'
 import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard } from './constants.js'
 import DatabaseCard from './DatabaseCard.jsx'
 import DatabaseQuestionCard from './DatabaseQuestionCard.jsx'
-import { dbDeleteQuery, dbDeleteResult, dbNeedsQuestion, dbShowsStep } from './databaseLogic.js'
+import { dbHasResources, dbDeleteQuery, dbDeleteResult, dbNeedsQuestion, dbShowsStep } from './databaseLogic.js'
 import DeleteDialog from './DeleteDialog.jsx'
 import { HELP_TOPICS, STOPPED_COST_LINE } from './helpTopics.js'
 import StatusBadge from './StatusBadge.jsx'
@@ -240,7 +240,7 @@ function DeployDetail({ d_id }) {
     return error ? <div className="notice err">{error}</div> : <p className="muted">불러오는 중...</p>
   }
 
-  const hasResources = Boolean(deploy.service_arn || deploy.image_uri)
+  const hasResources = dbHasResources(deploy)
 
   return (
     <>
