@@ -655,7 +655,10 @@ class Stack_Scan_Service:
                 risky_places[f"{rel}:{line}"]=None
 
         # 5. 개발 서버 중계 - /api 를 그대로 넘기면 우리가 넣는 /api 와 겹친다 (계획 5)
-        proxy, cra_proxy, proxy_problem=Stack_Proxy_Service.services_stack_proxy_read(front_path, framework)
+        proxy, cra_proxy, proxy_problem, target_ports=Stack_Proxy_Service.services_stack_proxy_targets(front_path, framework)
+        # 중계 대상의 포트도 "포트가 둘" 검사에 넣는다
+        for port, where in target_ports.items():
+            ports.setdefault(port, where)
         passes_api=cra_proxy or any(not rule.strip and rule.prefix.startswith("/api") for rule in proxy)
 
         # /api 를 넣어야 하는 곳 - 바꿀 주소와, 기본값이 localhost 인 API 주소 변수

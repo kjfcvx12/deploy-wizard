@@ -292,3 +292,51 @@ def test_stack_proxy_scan_setup_proxy(tmp_path):
 
     assert "src/setupProxy.js" in result.problem
     assert Stack_Scan_Service.services_stack_scan_front(tmp_path).out_dir == "build"
+
+
+# 중계 대상의 포트도 "포트가 둘" 검사에 들어간다
+def test_stack_proxy_scan_two_target_ports(tmp_path):
+    body="'/users': 'http://localhost:8081',\n      '/auth': { target: 'http://127.0.0.1:9000' }"
+
+    result=scan(tmp_path, {"vite.config.js": vite_config(body)})
+
+    assert "포트가 둘 이상" in result.problem
+    assert "8081 (vite.config.js:5)" in result.problem and "9000 (vite.config.js:6)" in result.problem
+
+
+@pytest.mark.parametrize("config", [STRIP_PROXY, API_PROXY])
+def test_stack_proxy_scan_target_port_differs_from_code(tmp_path, config):
+    result=scan(tmp_path, {**config, "src/a.js": 'const A="http://localhost:9000"'})
+
+    # /api 겹침보다 포트 둘이 먼저다
+    assert "포트가 둘 이상" in result.problem and "겹칩니다" not in result.problem
+    assert "9000 (src/a.js:1)" in result.problem and "8081 (vite.config.js:5)" in result.problem
+
+
+def test_stack_proxy_scan_cra_target_port_differs_from_code(tmp_path):
+    package={**CRA_PACKAGE, "proxy": "http://localhost:8081"}
+
+    result=scan(tmp_path, {"src/a.js": 'const A="http://localhost:9000"'}, package)
+
+    assert "포트가 둘 이상" in result.problem
+    assert "9000 (src/a.js:1)" in result.problem and "8081 (package.json:1)" in result.problem
+
+
+def test_stack_proxy_scan_same_port_is_one(tmp_path):
+    body="'/users': 'http://localhost:8081',\n      '/auth': 'http://127.0.0.1:8081/'"
+
+    result=scan(tmp_path, {"vite.config.js": vite_config(body), "src/a.js": 'const A="http://127.0.0.1:8081"'})
+
+    assert result.problem is None
+
+
+# 덮어써진 규칙과 preview 의 대상은 세지 않는다
+def test_stack_proxy_scan_unused_target_port_is_not_counted(tmp_path):
+    text=("export default {\n"
+          "  server: { proxy: { '/users': 'http://localhost:9000', '/users': 'http://localhost:8081' } },\n"
+          "  preview: { proxy: { '/p': 'http://localhost:7000' } },\n"
+          "}\n")
+
+    result=scan(tmp_path, {"vite.config.js": text, "src/a.js": 'const A="http://localhost:8081"'})
+
+    assert result.problem is None

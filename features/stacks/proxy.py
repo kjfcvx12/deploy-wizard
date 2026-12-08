@@ -8,7 +8,7 @@ from features.stacks.scheme import Stack_Proxy
 
 # 접두사는 nginx 설정에 들어간다 - 허용 글자만 (.. 와 // 는 따로 거른다)
 PREFIX_RE=re.compile(r"/[A-Za-z0-9_\-./]{1,60}")
-TARGET_RE=re.compile(r"http://(?:localhost|127\.0\.0\.1):[0-9]{1,5}/?")
+TARGET_RE=re.compile(r"http://(?:localhost|127\.0\.0\.1):([0-9]{1,5})/?")
 OPTION_KEYS={"target", "changeOrigin", "secure", "rewrite"}
 MAX_RULES=20
 MAX_REWRITE_CHARS=300
@@ -119,11 +119,12 @@ class Stack_Proxy_Service:
         return quoted, m.group(2) if quoted else m.group(3), value_pos, code[m.end():end].strip()
 
 
-    # 대상이 내 PC 주소를 글자 그대로 적은 것인지
+    # 대상이 내 PC 주소를 글자 그대로 적은 것이면 그 포트, 아니면 None
     @staticmethod
-    def services_stack_proxy_is_local(value:str) -> bool:
+    def services_stack_proxy_port(value:str) -> int|None:
         m=STRING_RE.fullmatch(value)
-        return bool(m and TARGET_RE.fullmatch(m.group(2)))
+        target=TARGET_RE.fullmatch(m.group(2)) if m else None
+        return int(target.group(1)) if target else None
 
 
     # rewrite 가 접두사를 떼는 모양인지
@@ -137,42 +138,42 @@ class Stack_Proxy_Service:
         return bool(m) and re.sub(r"\\(.)", r"\1", m.group(3)) == prefix
 
 
-    # { target, ... } 형태 읽기 - (접두사를 떼는지, 못 읽는 이유)
+    # { target, ... } 형태 읽기 - (접두사를 떼는지, 대상 포트, 못 읽는 이유)
     @staticmethod
     def services_stack_proxy_options(code:str, bare:str, pairs:dict[int, int], opener:int,
-                                     prefix:str) -> tuple[bool, str|None]:
-        has_target=False
+                                     prefix:str) -> tuple[bool, int|None, str|None]:
+        port=None
         strip=False
 
         for start, end in Stack_Proxy_Service.services_stack_proxy_split(bare, pairs, opener):
             entry=Stack_Proxy_Service.services_stack_proxy_entry(code, bare, start, end)
             if not entry:
-                return False, "'키: 값' 모양이 아닌 설정이 있어요"
+                return False, None, "'키: 값' 모양이 아닌 설정이 있어요"
 
             _, key, _, value=entry
             if key not in OPTION_KEYS:
-                return False, f"{Stack_Scan_Service.services_stack_scan_safe(key[:40])} 설정은 옮길 수 없어요"
+                return False, None, f"{Stack_Scan_Service.services_stack_scan_safe(key[:40])} 설정은 옮길 수 없어요"
 
             if key == "target":
-                if not Stack_Proxy_Service.services_stack_proxy_is_local(value):
-                    return False, "target 은 'http://localhost:포트' 를 글자 그대로 적어야 해요"
-                has_target=True
+                port=Stack_Proxy_Service.services_stack_proxy_port(value)
+                if port is None:
+                    return False, None, "target 은 'http://localhost:포트' 를 글자 그대로 적어야 해요"
 
             elif key == "rewrite":
                 if not Stack_Proxy_Service.services_stack_proxy_is_strip(value, prefix):
-                    return False, "rewrite 는 접두사를 떼는 x => x.replace(/^\\/접두사/, '') 모양만 읽을 수 있어요"
+                    return False, None, "rewrite 는 접두사를 떼는 x => x.replace(/^\\/접두사/, '') 모양만 읽을 수 있어요"
                 strip=True
 
-        if not has_target:
-            return False, "target 이 없어요"
+        if port is None:
+            return False, None, "target 이 없어요"
 
-        return strip, None
+        return strip, port, None
 
 
-    # server.proxy 의 { } 안 읽기 - rules 에 접두사별로 담는다 (뒤의 것이 이긴다). 못 읽으면 (위치, 이유)
+    # server.proxy 의 { } 안 읽기 - rules 에 접두사별 (규칙, 대상 포트, 위치) 를 담는다 (뒤의 것이 이긴다). 못 읽으면 (위치, 이유)
     @staticmethod
     def services_stack_proxy_block(code:str, bare:str, pairs:dict[int, int], opener:int,
-                                   rules:dict[str, Stack_Proxy]) -> tuple[int, str]|None:
+                                   rules:dict[str, tuple[Stack_Proxy, int, int]]) -> tuple[int, str]|None:
         for start, end in Stack_Proxy_Service.services_stack_proxy_split(bare, pairs, opener):
             where=Stack_Proxy_Service.services_stack_proxy_skip(bare, start, 1)
             entry=Stack_Proxy_Service.services_stack_proxy_entry(code, bare, start, end)
@@ -189,30 +190,32 @@ class Stack_Proxy_Service:
                 # 객체 뒤에 다른 것이 붙으면 (as, 연산자) 값을 알 수 없다
                 if bare[pairs[value_pos] + 1:end].strip():
                     return where, f"'{shown}' 의 값 뒤에 다른 코드가 붙어 있어요"
-                strip, reason=Stack_Proxy_Service.services_stack_proxy_options(code, bare, pairs, value_pos, prefix)
+                strip, port, reason=Stack_Proxy_Service.services_stack_proxy_options(code, bare, pairs, value_pos, prefix)
                 if reason:
                     return where, f"'{shown}' 의 {reason}"
 
-            elif not Stack_Proxy_Service.services_stack_proxy_is_local(value):
-                return where, f"'{shown}' 의 대상은 'http://localhost:포트' 를 글자 그대로 적어야 해요"
+            else:
+                port=Stack_Proxy_Service.services_stack_proxy_port(value)
+                if port is None:
+                    return where, f"'{shown}' 의 대상은 'http://localhost:포트' 를 글자 그대로 적어야 해요"
 
-            rules[prefix]=Stack_Proxy(prefix=prefix, strip=strip)
+            rules[prefix]=(Stack_Proxy(prefix=prefix, strip=strip), port, where)
             if len(rules) > MAX_RULES:
                 return where, f"중계 규칙이 {MAX_RULES}개를 넘어요"
 
         return None
 
 
-    # 설정 코드에서 server.proxy 찾아 읽기 - 못 읽으면 (규칙들, (위치, 이유))
+    # 설정 코드에서 server.proxy 찾아 읽기 - ((규칙, 대상 포트, 위치) 목록, 못 읽으면 (위치, 이유))
     @staticmethod
-    def services_stack_proxy_code(code:str) -> tuple[list[Stack_Proxy], tuple[int, str]|None]:
+    def services_stack_proxy_code(code:str) -> tuple[list[tuple[Stack_Proxy, int, int]], tuple[int, str]|None]:
         # 문자열 안과 \ 로 묶인 글자의 괄호·쉼표는 세지 않는다
         _, strings=Stack_Scan_Service.services_stack_scan_spans(code)
         bare=re.sub(r"\\.", "  ", Stack_Scan_Service.services_stack_scan_blank(code, strings))
         found, pairs, balanced=Stack_Proxy_Service.services_stack_proxy_walk(code, bare)
         skip=Stack_Proxy_Service.services_stack_proxy_skip
 
-        rules:dict[str, Stack_Proxy]={}
+        rules:dict[str, tuple[Stack_Proxy, int, int]]={}
         read_end=-1
         # 괄호마다 한 번만 살핀다 - proxy 가 많아도 같은 빈칸을 되풀이해 훑지 않게
         contexts:dict[int, tuple[str|None, bool]]={}
@@ -274,58 +277,71 @@ class Stack_Proxy_Service:
         return list(rules.values()), None
 
 
-    # vite 설정 파일의 server.proxy - (규칙 목록, 못 읽는 이유)
+    # vite 설정 파일의 server.proxy - (규칙 목록, 대상 포트 -> 파일:줄, 못 읽는 이유)
     @staticmethod
-    def services_stack_proxy_vite(front_path:Path) -> tuple[list[Stack_Proxy], str|None]:
+    def services_stack_proxy_vite(front_path:Path) -> tuple[list[Stack_Proxy], dict[int, str], str|None]:
         name=next((n for n in VITE_CONFIGS if os.path.lexists(front_path / n)), None)
         if not name:
-            return [], None
+            return [], {}, None
 
         text, _=Stack_Scan_Service.services_stack_scan_read(front_path / name)
         if text is None:
-            return [], f"{name} 파일을 읽을 수 없어서 중계 설정을 확인하지 못했어요"
+            return [], {}, f"{name} 파일을 읽을 수 없어서 중계 설정을 확인하지 못했어요"
 
         code=Stack_Scan_Service.services_stack_scan_strip_comments(text)
-        rules, problem=Stack_Proxy_Service.services_stack_proxy_code(code)
+        found, problem=Stack_Proxy_Service.services_stack_proxy_code(code)
         if problem:
             pos, reason=problem
             line=code.count("\n", 0, pos) + 1
-            return [], f"{name}:{line} 의 중계 설정을 읽을 수 없어요 - {reason}"
+            return [], {}, f"{name}:{line} 의 중계 설정을 읽을 수 없어요 - {reason}"
 
-        return rules, None
+        ports:dict[int, str]={}
+        for _, port, pos in found:
+            ports.setdefault(port, f"{name}:{code.count(chr(10), 0, pos) + 1}")
+
+        return [rule for rule, _, _ in found], ports, None
 
 
-    # CRA 의 중계 설정 - (package.json 의 proxy 가 있는지, 못 읽는 이유)
+    # CRA 의 중계 설정 - (package.json 의 proxy 가 있는지, 대상 포트 -> 파일:줄, 못 읽는 이유)
     @staticmethod
-    def services_stack_proxy_cra(front_path:Path) -> tuple[bool, str|None]:
+    def services_stack_proxy_cra(front_path:Path) -> tuple[bool, dict[int, str], str|None]:
         if os.path.lexists(front_path / "src" / "setupProxy.js"):
-            return False, "src/setupProxy.js:1 의 중계 설정은 코드라서 읽을 수 없어요"
+            return False, {}, "src/setupProxy.js:1 의 중계 설정은 코드라서 읽을 수 없어요"
 
         data, problem=Stack_Scan_Service.services_stack_scan_package(front_path)
         if problem:
-            return False, problem
+            return False, {}, problem
 
         target=data.get("proxy")
         if target in (None, ""):
-            return False, None
-        if isinstance(target, str) and TARGET_RE.fullmatch(target):
-            return True, None
+            return False, {}, None
 
         text, _=Stack_Scan_Service.services_stack_scan_read(front_path / "package.json")
         found=re.search(r'"proxy"\s*:', text or "")
         line=text.count("\n", 0, found.start()) + 1 if found else 1
-        return False, f"package.json:{line} 의 proxy 는 'http://localhost:포트' 만 읽을 수 있어요"
+
+        local=TARGET_RE.fullmatch(target) if isinstance(target, str) else None
+        if local:
+            return True, {int(local.group(1)): f"package.json:{line}"}, None
+
+        return False, {}, f"package.json:{line} 의 proxy 는 'http://localhost:포트' 만 읽을 수 있어요"
+
+
+    # 중계 설정과 대상 포트 - (규칙 목록, CRA proxy 여부, 못 읽는 이유, 대상 포트 -> 파일:줄)
+    @staticmethod
+    def services_stack_proxy_targets(front_path:Path, framework:str) -> tuple[list[Stack_Proxy], bool, str|None, dict[int, str]]:
+        if framework == "vite":
+            rules, ports, reason=Stack_Proxy_Service.services_stack_proxy_vite(front_path)
+            return rules, False, reason, ports
+
+        if framework == "cra":
+            cra_proxy, ports, reason=Stack_Proxy_Service.services_stack_proxy_cra(front_path)
+            return [], cra_proxy, reason, ports
+
+        return [], False, None, {}
 
 
     # 개발 서버 중계 설정 읽기 - (규칙 목록, CRA proxy 여부, 못 읽는 이유)
     @staticmethod
     def services_stack_proxy_read(front_path:Path, framework:str) -> tuple[list[Stack_Proxy], bool, str|None]:
-        if framework == "vite":
-            rules, reason=Stack_Proxy_Service.services_stack_proxy_vite(front_path)
-            return rules, False, reason
-
-        if framework == "cra":
-            cra_proxy, reason=Stack_Proxy_Service.services_stack_proxy_cra(front_path)
-            return [], cra_proxy, reason
-
-        return [], False, None
+        return Stack_Proxy_Service.services_stack_proxy_targets(front_path, framework)[:3]
