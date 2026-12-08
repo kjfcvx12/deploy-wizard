@@ -17,6 +17,7 @@ INPUT_MEMBERS={
     ("rds", "describe_db_subnet_groups"): ["DBSubnetGroupName"],
     ("ec2", "create_security_group"): ["GroupName", "Description", "VpcId", "TagSpecifications"],
     ("ec2", "authorize_security_group_ingress"): ["GroupId", "IpPermissions", "IpPermissions.IpProtocol", "IpPermissions.FromPort", "IpPermissions.ToPort", "IpPermissions.UserIdGroupPairs.GroupId"],
+    ("ec2", "revoke_security_group_ingress"): ["GroupId", "IpPermissions", "IpPermissions.IpProtocol", "IpPermissions.FromPort", "IpPermissions.ToPort", "IpPermissions.UserIdGroupPairs.GroupId"],
     ("ec2", "delete_security_group"): ["GroupId"],
     ("ec2", "describe_security_groups"): ["GroupIds", "Filters"],
     ("ec2", "describe_vpcs"): ["Filters"],

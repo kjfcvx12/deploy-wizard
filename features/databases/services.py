@@ -422,6 +422,36 @@ class Database_Service:
         return len(groups)
 
 
+    # 서비스를 지우기 전에 - 거둘 접속 허용 규칙의 대상(작업 보안그룹)을 읽는다. 지운 뒤에는 읽을 수 없다. 거둘 일이 없으면 None, 못 읽으면 빈 목록
+    @staticmethod
+    async def services_database_task_groups(db:AsyncSession, session:boto3.Session, deploy, service_arn:str) -> list[str]|None:
+        if DB_NETWORK_STRATEGY != 'read_service_sg':
+            return None
+        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        if row is None or row.state in ('detected', 'deleted') or not row.security_group_id:
+            return None
+        return await asyncio.to_thread(Express_Service.services_express_task_security_groups, session, service_arn)
+
+
+    # 서비스를 지운 뒤 - DB 보안그룹에서 작업 보안그룹의 허용 규칙을 거둔다. 남으면 AWS 가 작업 보안그룹을 못 지워 서비스 정리가 끝나지 않는다 (2026-12-08 실제 확인)
+    # 서비스는 이미 지웠으니 실패해도 올리지 않고 사용자에게 알릴 글을 돌려준다 (알릴 것이 없으면 None)
+    @staticmethod
+    async def services_database_revoke_task_groups(db:AsyncSession, session:boto3.Session, deploy, groups:list[str]|None) -> str|None:
+        if groups is None:
+            return None
+        row=await Database_Crud.crud_database_get_by_d_id(db, deploy.d_id)
+        manual=(f"서비스 정리가 끝나지 않으면 로드밸런서 요금이 계속될 수 있으니, AWS 콘솔의 보안그룹 "
+                f"{Database_Service.services_database_names(deploy.d_id).sg_name} 에서 5432 규칙을 지워 주세요")
+        if not groups:
+            return f"작업 보안그룹을 읽지 못해 DB 접속 허용 규칙을 거두지 못했어요. {manual}"
+        try:
+            for group in groups:
+                await asyncio.to_thread(Database_Service.services_database_revoke_from, session, row.security_group_id, group, row.port or DB_PORT)
+        except Database_Error as e:
+            return f"DB 접속 허용 규칙을 거두지 못했어요 ({e}). 연결 계정이면 [스택 업데이트] 후에는 자동으로 거둬요. {manual}"
+        return None
+
+
     # 태그가 붙은 DB 자원 중 기록으로 설명되지 않는 것 - 작업 종료가 "확인이 필요한 DB 리소스"로 알린다 (읽기만, 지우지 않는다)
     # 설명되는 것: 기록된 스냅샷(snapshot_id 와 같은 이름)과 그 번호의 비밀(지운 기록이면 스냅샷을 남겼을 때만), 기록이 DB 가 있다고 하는 상태의 인스턴스·서브넷 그룹·보안그룹
     # 설명되지 않는 것: 기록 없는 이름, 기록은 멈췄다·지웠다인데 AWS 에 남은 인스턴스·그룹 (요금이 샐 수 있다)
@@ -699,6 +729,21 @@ class Database_Service:
                                 "UserIdGroupPairs": [{"GroupId": source_security_group_id}]}])
         except ClientError as e:
             if e.response["Error"]["Code"] != "InvalidPermission.Duplicate":
+                raise Database_Service.services_database_aws_error(e) from None
+        except BotoCoreError as e:
+            raise Database_Service.services_database_aws_error(e) from None
+
+
+    # 허용 규칙 회수 - allow_from 이 넣은 것과 같은 모양만 지운다 (사용자가 직접 넣은 규칙은 그대로). 규칙이나 그룹이 이미 없으면 끝난 것으로 본다
+    @staticmethod
+    def services_database_revoke_from(session:boto3.Session, db_security_group_id:str, source_security_group_id:str, port:int=DB_PORT) -> None:
+        try:
+            session.client("ec2").revoke_security_group_ingress(
+                GroupId=db_security_group_id,
+                IpPermissions=[{"IpProtocol": "tcp", "FromPort": port, "ToPort": port,
+                                "UserIdGroupPairs": [{"GroupId": source_security_group_id}]}])
+        except ClientError as e:
+            if e.response["Error"]["Code"] not in ("InvalidPermission.NotFound", "InvalidGroup.NotFound"):
                 raise Database_Service.services_database_aws_error(e) from None
         except BotoCoreError as e:
             raise Database_Service.services_database_aws_error(e) from None

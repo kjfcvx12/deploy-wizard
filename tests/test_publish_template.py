@@ -264,13 +264,13 @@ def all_statements(template:dict) -> list[tuple[str, dict]]:
     return rows
 
 
-# 템플릿의 template-version 태그 값과 코드의 TEMPLATE_VERSION 은 같고 6 이다
+# 템플릿의 template-version 태그 값과 코드의 TEMPLATE_VERSION 은 같고 7 이다
 def test_template_version_and_tag_match():
     template=load_template()
     tags={tag["Key"]: tag["Value"] for tag in template["Resources"]["DeployWizardTrustRole"]["Properties"]["Tags"]}
 
-    assert TEMPLATE_VERSION == 6
-    assert tags["template-version"] == str(TEMPLATE_VERSION) == "6"
+    assert TEMPLATE_VERSION == 7
+    assert tags["template-version"] == str(TEMPLATE_VERSION) == "7"
 
 
 # 모든 동작 이름은 서비스:동작 꼴이고, 전체 허용(Action '*')·서비스 전체(rds:* 등)는 없다. Resource '*' 에 둔 DB 서비스 동작은 읽기 전용 목록뿐
@@ -403,3 +403,11 @@ def test_template_rds_service_linked_role_is_narrowed():
     # 위임 역할의 IAM 동작은 이 셋뿐이다 (자기 역할 읽기, 두 실행 역할 넘기기, RDS 서비스 연결 역할)
     iam_actions={a for _, s in all_statements(template) for a in as_list(s["Action"]) if a.startswith("iam:")}
     assert iam_actions == {"iam:GetRole", "iam:PassRole", "iam:CreateServiceLinkedRole"}
+
+
+# 서비스를 지운 뒤 DB 보안그룹 규칙을 거두는 권한 - 우리 태그가 붙은 보안그룹만
+def test_template_allows_revoke_only_on_our_security_groups():
+    statement=statement_of(load_template(), "Ec2SecurityGroupManage")
+
+    assert "ec2:RevokeSecurityGroupIngress" in as_list(statement["Action"])
+    assert condition_keys(statement) == {"aws:ResourceTag/managed-by": "deploy-wizard"}

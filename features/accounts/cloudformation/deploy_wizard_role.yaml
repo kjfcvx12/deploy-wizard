@@ -32,7 +32,7 @@ Resources:
         # 이 템플릿의 버전 - 권한을 바꿀 때마다 올린다 (features/accounts/services.py 의 TEMPLATE_VERSION 과 같아야 한다)
         # 배포 마법사가 이 값을 읽어 낮으면 "스택 업데이트 필요"를 띄운다
         - Key: template-version
-          Value: '6'
+          Value: '7'
       Policies:
         - PolicyName: DeployWizardPermissions
           PolicyDocument:
@@ -247,6 +247,8 @@ Resources:
                 Effect: Allow
                 Action:
                   - ec2:AuthorizeSecurityGroupIngress
+                  # 서비스를 지운 뒤 DB 보안그룹의 허용 규칙을 거둔다 - 남으면 서비스 정리가 끝나지 않는다
+                  - ec2:RevokeSecurityGroupIngress
                   - ec2:DeleteSecurityGroup
                 Resource: !Sub arn:aws:ec2:*:${AWS::AccountId}:security-group/*
                 Condition:

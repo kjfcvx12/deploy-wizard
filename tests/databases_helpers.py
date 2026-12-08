@@ -67,6 +67,13 @@ class Fake_Client:
     def do_authorize_security_group_ingress(self, **kw):
         return {}
 
+    def do_revoke_security_group_ingress(self, **kw):
+        return {}
+
+    # Express 서비스 조회 - 작업 보안그룹은 sg-task 하나
+    def do_describe_express_gateway_service(self, **kw):
+        return {"service": {"activeConfigurations": [{"networkConfiguration": {"securityGroups": ["sg-task"]}}]}}
+
     def do_create_secret(self, **kw):
         self.aws.secret_value=kw["SecretString"]
         return {"ARN": "arn:aws:secretsmanager:ap-northeast-2:1:secret:new"}
