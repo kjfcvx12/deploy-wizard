@@ -1,5 +1,7 @@
 import json
 import re
+import shutil
+import subprocess
 
 import pytest
 
@@ -10,6 +12,39 @@ from features.stacks.scheme import Stack_Front, Stack_Proxy, Stack_Rewrite
 
 REWRITE=Stack_Rewrite(path="src/api.js", line=1, before="http://localhost:8081")
 CONFIG={"User": "app", "Cmd": ["sh", "-c", "uvicorn main:app"], "Entrypoint": None}
+# start.sh 를 실제로 돌려 볼 bash - 윈도의 System32 bash 는 WSL 이라 쓰지 않는다
+BASH=shutil.which("bash")
+NO_BASH=BASH is None or "system32" in BASH.lower()
+# 가짜 nginx - 신호를 받을 준비를 끝낸 뒤에 번호를 적는다
+FAKE_NGINX="""#!/bin/bash
+[ "$1" = -v ] && exit 0
+trap 'kill $nap 2>/dev/null; exit 0' TERM
+sleep 8 >/dev/null 2>&1 &
+nap=$!
+echo $$ > nginx.pid
+wait $nap
+"""
+# start.sh 띄우기 - 앱은 이미지의 CMD 처럼 sh -c 아래에서 돈다. 둘 다 뜬 뒤 start.sh 가 trap 을 걸 틈을 둔다
+DRIVE_HEAD="""PATH="$PWD:$PATH"
+bash start.sh sh -c 'bash app.sh; :' &
+start=$!
+for ((n=0; n<100; n++)); do [ -f ready ] && [ -f nginx.pid ] && break; sleep 0.1; done
+sleep 0.5
+"""
+DRIVE_TAIL="""
+wait $start
+echo "code=$? app=$(cat result 2>/dev/null)"
+"""
+# 멈춤 신호에 정리하고 끝나는 앱 - 정리에 시간이 걸린다. 남는 프로세스가 없게 스스로도 끝난다
+POLITE_APP="""trap 'sleep 0.5; echo cleaned > result; exit 0' TERM
+: > ready
+for ((n=0; n<80; n++)); do sleep 0.1; done
+"""
+STUBBORN_APP="""trap '' TERM
+: > ready
+for ((n=0; n<40; n++)); do sleep 0.1; done
+echo survived > result
+"""
 
 
 # 화면 읽기 결과 하나
@@ -363,6 +398,41 @@ def test_stack_start_script():
     assert "nginx -e " not in script
     assert "wait -n" in script
     assert "exit $(( code == 0 ? 1 : code ))" in script
+
+
+# start.sh 를 가짜 nginx 와 함께 실제 bash 로 돌린다 -> 마지막 줄 (종료 코드와 앱이 남긴 것)
+def run_start_script(tmp_path, app:str, action:str, stop_ticks:int=200) -> str:
+    script=(render_module.TEMPLATE_DIR / "start.sh").read_text(encoding="utf-8")
+    files={"start.sh": script.replace("i<200", f"i<{stop_ticks}"), "nginx": FAKE_NGINX, "app.sh": app,
+           "drive.sh": DRIVE_HEAD + action + DRIVE_TAIL}
+    for name, text in files.items():
+        Stack_Render_Service.services_stack_write_text(tmp_path / name, text)
+    (tmp_path / "nginx").chmod(0o755)
+
+    done=subprocess.run([BASH, "drive.sh"], cwd=tmp_path, capture_output=True, text=True, timeout=40)
+    return done.stdout.strip().splitlines()[-1]
+
+
+# docker stop·ECS 의 멈춤 신호는 sh -c 아래의 앱까지 가고, 앱이 정리를 마칠 때까지 기다린 뒤 0 으로 끝난다
+@pytest.mark.skipif(NO_BASH, reason="bash 가 없어요")
+def test_stack_start_script_forwards_stop_to_app(tmp_path):
+    assert run_start_script(tmp_path, POLITE_APP, "kill -TERM $start") == "code=0 app=cleaned"
+
+
+# nginx 가 죽으면 앱도 멈춤 신호를 받고, 컨테이너는 실패로 끝난다
+@pytest.mark.skipif(NO_BASH, reason="bash 가 없어요")
+def test_stack_start_script_stops_app_when_nginx_dies(tmp_path):
+    result=run_start_script(tmp_path, POLITE_APP, "kill -KILL $(cat nginx.pid)")
+
+    assert result.endswith("app=cleaned") and not result.startswith("code=0 ")
+
+
+# 멈춤 신호를 무시하는 앱이 있어도 기다리는 시간이 지나면 끝난다
+@pytest.mark.skipif(NO_BASH, reason="bash 가 없어요")
+def test_stack_start_script_does_not_hang_on_stubborn_app(tmp_path):
+    result=run_start_script(tmp_path, STUBBORN_APP, "kill -KILL $(cat nginx.pid)", stop_ticks=5)
+
+    assert result.endswith("app=") and not result.startswith("code=0 ")
 
 
 # 만들 수 없으면 파일을 하나도 남기지 않는다
