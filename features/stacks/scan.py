@@ -12,8 +12,8 @@ from features.stacks.scheme import Stack_Front, Stack_Rewrite
 # 레포 내용은 믿을 수 없는 입력이다 - 파일 수·크기·찾은 곳의 수를 제한하고 심볼릭 링크는 따라가지 않는다
 SCAN_EXTS={".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".vue", ".svelte", ".html"}
 MARKUP_EXTS={".vue", ".svelte", ".html"}
-SKIP_DIRS={"node_modules", "dist", "build", "out", ".git", "tests", "__tests__"}
-SKIP_FILES=("*.test.*", "*.spec.*", "vite.config.*")
+SKIP_DIRS={"node_modules", "dist", "build", "out", ".git", "tests", "__tests__", "e2e", "cypress"}
+SKIP_FILES=("*.test.*", "*.spec.*", "vite.config.*", "playwright.config.*", "cypress.config.*")
 MAX_FILES=500
 MAX_FILE_BYTES=200_000
 MAX_HITS=2000
@@ -25,12 +25,15 @@ SCAN_MARKS=("localhost", "127.0.0.1", "VITE_", "REACT_APP_")
 VITE_CONFIGS=("vite.config.js", "vite.config.mjs", "vite.config.ts",
               "vite.config.cjs", "vite.config.mts", "vite.config.cts")
 OUT_DIRS={"vite": "dist", "cra": "build", "next": "out"}
-DEV_PORTS={"vite": 5173, "cra": 3000, "next": 3000}
+# 화면 자신의 포트 - vite 는 개발 서버와 preview
+DEV_PORTS={"vite": (5173, 4173), "cra": (3000,), "next": (3000,)}
 # 번들러가 빌드 때 넣어 주는 변수 이름 앞부분
 ENV_PREFIXES={"vite": ("VITE_",), "cra": ("REACT_APP_",), "next": ()}
 
 # 이름 조각이 이러면 API 주소 변수가 아니다
 NOT_API_PARTS={"KEY", "SECRET", "TOKEN", "PASSWORD", "ID", "TIMEOUT", "VERSION", "MOCK", "ENABLED", "DEBUG"}
+# 이름 조각의 끝이 이래도 비밀값이다 (APIKEY)
+NOT_API_ENDINGS=("KEY", "SECRET", "TOKEN")
 API_WORDS=("API", "BACKEND", "SERVER")
 
 NOTHING_FOUND="화면이 API를 부르는 곳을 찾지 못했어요"
@@ -48,9 +51,21 @@ VAR_RE=re.compile(r"\b(?:VITE|REACT_APP)_[A-Za-z0-9_]+\b", re.ASCII)
 
 # 변수 이름 바로 뒤에서 기본값 주소가 시작하는 모양 - 모두 길이를 제한해 긴 한 줄에서도 느려지지 않는다
 _URL_QUOTE=r"""["'`](?=(?:https?|wss?)://)"""
-DEFAULT_OR_RE=re.compile(r"[^;,{}\n]{0,100}?(?:\|\||\?\?)\s{0,20}\(?\s{0,20}" + _URL_QUOTE)
-DEFAULT_TERNARY_RE=re.compile(r"""["'\]]{0,2}\s{0,20}\?(?![.?])[^;{}\n]{0,100}?:\s{0,20}""" + _URL_QUOTE)
+DEFAULT_OR_RE=re.compile(r"([^;,{}\n]{0,100}?)(?:\|\||\?\?)\s{0,20}\(?\s{0,20}" + _URL_QUOTE)
+DEFAULT_TERNARY_RE=re.compile(r"""["'\]]{0,2}\s{0,20}\?(?![.?])([^;{}\n]{0,100}?):\s{0,20}""" + _URL_QUOTE)
 DEFAULT_DESTRUCTURE_RE=re.compile(r"\s{0,20}(?::\s{0,20}[A-Za-z_$][\w$]{0,60}\s{0,20})?=\s{0,20}" + _URL_QUOTE)
+# 변수와 || ?? 사이에 이게 있으면 변수는 조건일 뿐이다 (?. 와 ?? 는 지우고 본다)
+CONDITION_RE=re.compile(r"&&|\?|==|!=")
+
+# window·globalThis 에서 읽는 값은 실행 중 설정이라 빌드 변수가 아니다 - 이름 바로 앞까지의 접근 경로
+RUNTIME_READ_RE=re.compile(r"(?<![\w$.])(?:window|globalThis)(?:\s{1,5}as\s{1,5}[A-Za-z_$][\w$]{0,40}\))?"
+                           r"""(?:!?\??\.[A-Za-z_$][\w$]{0,60}|!?(?:\?\.)?\[\s{0,5}["'][\w$]{0,60}["']\s{0,5}\])*"""
+                           r"""!?(?:\??\.|(?:\?\.)?\[\s{0,5}["'])$""")
+# const { VITE_X } = window.env 형태 - 이름 뒤에서부터 본다
+RUNTIME_DESTRUCTURE_RE=re.compile(r"[^{}\n]{0,200}\}\s{0,20}=\s{0,20}\(?(?:window|globalThis)\b")
+
+# 이 줄의 주소는 /api 로 바꾸면 뜻이 달라질 수 있다 (socket.io 의 네임스페이스, URL 의 기준 주소)
+RISKY_RE=re.compile(r"(?<![\w$])io\(|\bnew\s{1,5}URL\(")
 
 # 설정 파일에서 볼 키와, 그 키가 있어야 하는 위치 (바깥 키 목록)
 CONFIG_KEYS={"base": [], "outDir": ["build"], "port": ["server"]}
@@ -92,6 +107,12 @@ class Stack_Hits:
 
 
 class Stack_Scan_Service:
+
+    # 레포에서 온 글자를 응답에 담을 수 있게 - 짝 없는 대리 문자는 JSON 으로 옮길 수 없다
+    @staticmethod
+    def services_stack_scan_safe(text:str) -> str:
+        return text.encode("utf-8", errors="replace").decode("utf-8")
+
 
     # 주석 구간과 문자열 내용 구간 찾기 - ' " 는 줄 끝에서 풀리고, ':' 바로 뒤의 // 는 주석이 아니다
     @staticmethod
@@ -337,7 +358,7 @@ class Stack_Scan_Service:
     @staticmethod
     def services_stack_scan_config(front_path:Path, framework:str, data:dict) -> Stack_Config:
         scripts=Stack_Scan_Service.services_stack_scan_scripts(data)
-        config=Stack_Config(out_dir=OUT_DIRS[framework], own_ports={DEV_PORTS[framework]},
+        config=Stack_Config(out_dir=OUT_DIRS[framework], own_ports=set(DEV_PORTS[framework]),
                             prefixes=ENV_PREFIXES[framework])
         problems=[]
 
@@ -356,7 +377,8 @@ class Stack_Scan_Service:
                 if path in (".", "./"):
                     config.warnings.append("package.json 의 homepage 가 상대 경로라, 화면 안쪽 주소에서 새로고침하면 깨질 수 있어요")
                 elif path not in ("", "/"):
-                    problems.append(f"package.json 의 homepage({homepage[:60]}) 에 경로가 있어요 - "
+                    shown=Stack_Scan_Service.services_stack_scan_safe(homepage[:60])
+                    problems.append(f"package.json 의 homepage({shown}) 에 경로가 있어요 - "
                                     "함께 배포하는 화면은 주소의 맨 앞(/)에서 열려야 해요")
 
         if framework == "vite":
@@ -376,7 +398,8 @@ class Stack_Scan_Service:
 
                     for key, pos, value in Stack_Scan_Service.services_stack_scan_config_values(code):
                         if key == "port":
-                            if value and value.isdigit():
+                            # isdigit() 은 "²" 도 참이라 int() 가 터진다
+                            if value and re.fullmatch(r"[0-9]{1,5}", value):
                                 config.own_ports.add(int(value))
                         else:
                             values.append((key, f"{name}:{code.count(chr(10), 0, pos) + 1}", value))
@@ -400,7 +423,7 @@ class Stack_Scan_Service:
                     config.warnings.append(f"{where} 의 base 가 상대 경로라, 화면 안쪽 주소에서 새로고침하면 깨질 수 있어요")
 
                 elif value != "/":
-                    shown=f"({value[:60]})" if value else ""
+                    shown=f"({Stack_Scan_Service.services_stack_scan_safe(value[:60])})" if value else ""
                     problems.append(f"{where} 의 base{shown} 때문에 함께 배포할 수 없어요 - base 는 '/' 여야 해요")
 
             if len(out_dirs) > 1:
@@ -412,16 +435,38 @@ class Stack_Scan_Service:
         return config
 
 
-    # 변수 이름 뒤(같은 줄)의 기본값 주소가 시작하는 칸 - 없으면 None
+    # 이름이 { } 구조 분해 자리에 있는지
+    @staticmethod
+    def services_stack_scan_in_braces(line:str, start:int) -> bool:
+        before=line[max(0, start - 200):start]
+        return before.rfind("{") > before.rfind("}")
+
+
+    # window·globalThis 에서 읽는 자리인지
+    @staticmethod
+    def services_stack_scan_is_runtime(line:str, start:int, end:int) -> bool:
+        if RUNTIME_READ_RE.search(line, max(0, start - 200), start):
+            return True
+
+        return bool(RUNTIME_DESTRUCTURE_RE.match(line, end)) and Stack_Scan_Service.services_stack_scan_in_braces(line, start)
+
+
+    # 변수 이름 뒤의 기본값 주소가 시작하는 칸 - 없으면 None
     @staticmethod
     def services_stack_scan_default(line:str, start:int, end:int, reads_env:bool) -> int|None:
-        match=DEFAULT_OR_RE.match(line, end) or DEFAULT_TERNARY_RE.match(line, end)
+        match=DEFAULT_OR_RE.match(line, end)
+        if match and CONDITION_RE.search(match.group(1).replace("??", "").replace("?.", "")):
+            match=None
+
+        # VAR ? VAR : "..." 만 기본값이다 - 참일 때 다른 값을 쓰면 VAR 는 스위치다
+        if not match:
+            match=DEFAULT_TERNARY_RE.match(line, end)
+            if match and line[start:end] not in VAR_RE.findall(match.group(1)):
+                match=None
 
         # const { VITE_X = "..." } = import.meta.env 형태 - 그냥 상수 대입은 기본값이 아니다
-        if not match and reads_env:
-            before=line[max(0, start - 200):start]
-            if before.rfind("{") > before.rfind("}"):
-                match=DEFAULT_DESTRUCTURE_RE.match(line, end)
+        if not match and reads_env and Stack_Scan_Service.services_stack_scan_in_braces(line, start):
+            match=DEFAULT_DESTRUCTURE_RE.match(line, end)
 
         return match.end() if match else None
 
@@ -452,8 +497,25 @@ class Stack_Scan_Service:
     # 주석을 지운 코드 한 파일에서 주소와 변수 찾기
     @staticmethod
     def services_stack_scan_code(rel:str, code:str, own_ports:set[int], hits:Stack_Hits) -> None:
-        for number, line in enumerate(code.split("\n"), start=1):
+        lines=code.split("\n")
+
+        for number, line in enumerate(lines, start=1):
             reads_env=".env" in line
+            risky=bool(RISKY_RE.search(line))
+
+            # 줄이 || ?? 로 끝나면 다음의 비지 않은 줄까지 이어서 기본값을 본다
+            head=line.rstrip()
+            joined=line
+            wrapped=None
+            if head.endswith(("||", "??")):
+                following=number
+                while following < len(lines) and not lines[following].strip():
+                    following+=1
+                if following < len(lines):
+                    tail=lines[following].lstrip()
+                    joined=f"{head} {tail}"
+                    # (다음 줄 번호, 이어 붙인 곳에서 tail 이 시작하는 칸, 그 줄의 들여쓰기)
+                    wrapped=(following + 1, len(head) + 1, len(lines[following]) - len(tail))
 
             for m in VAR_RE.finditer(line):
                 name=m.group()
@@ -461,11 +523,17 @@ class Stack_Scan_Service:
                     continue
                 if not Stack_Scan_Service.services_stack_scan_take(hits):
                     return
+                if Stack_Scan_Service.services_stack_scan_is_runtime(line, m.start(), m.end()):
+                    continue
                 hits.variables.add(name)
 
-                column=Stack_Scan_Service.services_stack_scan_default(line, m.start(), m.end(), reads_env)
-                if column is not None:
-                    kind=Stack_Scan_Service.services_stack_scan_url_kind(line, column, own_ports)
+                column=Stack_Scan_Service.services_stack_scan_default(joined, m.start(), m.end(), reads_env)
+                if column is None:
+                    continue
+                kind=Stack_Scan_Service.services_stack_scan_url_kind(joined, column, own_ports)
+                if wrapped and column >= wrapped[1]:
+                    hits.defaults.append((name, rel, wrapped[0], column - wrapped[1] + wrapped[2], kind))
+                else:
                     hits.defaults.append((name, rel, number, column, kind))
 
             for m in ADDRESS_RE.finditer(line):
@@ -473,7 +541,7 @@ class Stack_Scan_Service:
                     continue
                 if not Stack_Scan_Service.services_stack_scan_take(hits):
                     return
-                hits.addresses.append((rel, number, m.start(), m.group(0), int(m.group(1))))
+                hits.addresses.append((rel, number, m.start(), m.group(0), int(m.group(1)), risky))
 
             for m in UNCHANGEABLE_RE.finditer(line):
                 if m.group(1) and int(m.group(1)) in own_ports:
@@ -512,7 +580,7 @@ class Stack_Scan_Service:
 
                 rel=path.relative_to(front_path).as_posix()
                 # 글자로 옮길 수 없는 파일 이름은 응답에 담을 수 없다
-                rel_safe=rel.encode("utf-8", errors="replace").decode("utf-8")
+                rel_safe=Stack_Scan_Service.services_stack_scan_safe(rel)
                 text, skipped=Stack_Scan_Service.services_stack_scan_read(path)
 
                 if skipped == "large":
@@ -538,7 +606,10 @@ class Stack_Scan_Service:
     def services_stack_scan_is_api(name:str, kinds:set[str]) -> bool:
         upper=name.upper()
 
-        if set(upper.split("_")) & NOT_API_PARTS or kinds & {"external", "ws"}:
+        parts=upper.split("_")
+        if set(parts) & NOT_API_PARTS or any(part.endswith(NOT_API_ENDINGS) for part in parts):
+            return False
+        if kinds & {"external", "ws"}:
             return False
 
         return any(word in upper for word in API_WORDS) or "local" in kinds
@@ -571,14 +642,19 @@ class Stack_Scan_Service:
 
         rewrites:dict[tuple, Stack_Rewrite]={}
         ports:dict[int, str]={}
-        for rel, line, column, before, port in hits.addresses:
+        risky_places:dict[str, None]={}
+        for rel, line, column, before, port, risky in hits.addresses:
             if (rel, line, column) in defaults:
                 continue
             rewrites.setdefault((rel, line, before), Stack_Rewrite(path=rel, line=line, before=before))
             ports.setdefault(port, f"{rel}:{line}")
+            if risky:
+                risky_places[f"{rel}:{line}"]=None
 
         # 5. 경고
         warnings=list(config.warnings)
+        warnings+=[f"{where} 의 주소는 /api 로 바꾸면 동작이 달라질 수 있어요 (io( 나 new URL( 에 쓰는 주소예요)"
+                   for where in risky_places]
         warnings+=[f"{name}: /api 를 넣는 API 주소 변수가 아니라서 비운 채로 빌드해요" for name in empty_vars]
 
         unchanged=dict.fromkeys((rel, line) for rel, line, column in hits.unchangeable
