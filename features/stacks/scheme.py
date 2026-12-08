@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from features.repos.scheme import Repo_App
+
 
 # 빌드용 복사본에서 "/api" 로 바꿀 주소 한 곳 - path 는 화면 폴더 기준
 class Stack_Rewrite(BaseModel):
@@ -27,3 +29,28 @@ class Stack_Front(BaseModel):
     warnings: list[str] = []
     # 있으면 함께 배포를 제안하지 않는다 (파일:줄 포함)
     problem: str | None = None
+
+
+# 함께 배포 판정
+class Stack_Plan(BaseModel):
+    available: bool
+    reason: str | None = None
+    # 화면 1 + 백엔드 1 로 갈라졌으면 available 과 상관없이 채운다
+    back: Repo_App | None = None
+    front: Repo_App | None = None
+    read: Stack_Front | None = None
+
+
+# 분석 화면에 보여 줄 요약
+class Stack_Summary(BaseModel):
+    available: bool
+    reason: str | None = None
+    back_dir: str | None = None
+    back_language: str | None = None
+    front_dir: str | None = None
+    framework: str | None = None
+    # path 는 레포 기준 ("frontend/src/api.js")
+    rewrites: list[Stack_Rewrite] = []
+    build_vars: list[str] = []
+    proxy: list[str] = []
+    warnings: list[str] = []

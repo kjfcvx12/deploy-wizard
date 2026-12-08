@@ -1,0 +1,162 @@
+import os
+import re
+from pathlib import Path, PurePosixPath
+
+from features.repos.scheme import Repo_App, Repo_Detect
+from features.stacks.scan import Stack_Scan_Service
+from features.stacks.scheme import Stack_Plan, Stack_Summary
+
+
+# 화면 앱의 start 명령 - 개발 서버나 파일 서버만. vite 는 뒤에 옵션만 온다 (vite build && node ... 는 서버)
+FRONT_START_RE=re.compile(r"\s*(?:(?:react-scripts start|craco start|(?:npx )?serve|http-server)(?![^\s&;|])"
+                          r"|vite(?: dev| preview)?(?=\s*(?:$|[&;|])|\s+-))")
+NEXT_CONFIGS=("next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs")
+NEXT_EXPORT_RE=re.compile(r"""output\s*:\s*["']export["']""")
+BACK_LANGUAGES={"python", "node"}
+DOCKERFILE_WARNING="함께 배포에서는 백엔드의 Dockerfile 을 쓰지 않아요"
+
+
+class Stack_Service:
+
+    # package.json 의 의존성 이름
+    @staticmethod
+    def services_stack_deps(data:dict) -> set[str]:
+        deps:set[str]=set()
+        for key in ("dependencies", "devDependencies"):
+            if isinstance(data.get(key), dict):
+                deps|=set(data[key])
+        return deps
+
+
+    # next 설정에 output: "export" 가 있는지
+    @staticmethod
+    def services_stack_is_next_export(app_path:Path) -> bool:
+        for name in NEXT_CONFIGS:
+            text, _=Stack_Scan_Service.services_stack_scan_read(app_path / name)
+            if text and NEXT_EXPORT_RE.search(Stack_Scan_Service.services_stack_scan_strip_comments(text)):
+                return True
+        return False
+
+
+    # 빌드하면 파일만 나오는 화면 앱인지 - start 가 있는 CRA 도 화면이다
+    @staticmethod
+    def services_stack_is_front(app_path:Path) -> bool:
+        if os.path.islink(app_path):
+            return False
+
+        data, _=Stack_Scan_Service.services_stack_scan_package(app_path)
+        scripts=Stack_Scan_Service.services_stack_scan_scripts(data)
+        build=scripts.get("build")
+        start=scripts.get("start")
+        if not build or (start and not FRONT_START_RE.match(start)):
+            return False
+
+        deps=Stack_Service.services_stack_deps(data)
+        if "nuxt" in deps:
+            return False
+        if Stack_Scan_Service.services_stack_scan_framework(data) == "next":
+            return "next export" in build or Stack_Service.services_stack_is_next_export(app_path)
+
+        return "vite" in deps or "react-scripts" in deps
+
+
+    # 레포 루트에서 앱 폴더까지 심볼릭 링크가 끼어 있는지
+    @staticmethod
+    def services_stack_is_linked(repo_path:Path, app_dir:str) -> bool:
+        path=repo_path
+        for part in PurePosixPath(app_dir).parts:
+            path=path / part
+            if os.path.islink(path):
+                return True
+        return False
+
+
+    # 이유 문장에 넣을 폴더 이름
+    @staticmethod
+    def services_stack_show(app_dir:str) -> str:
+        if app_dir == ".":
+            return "루트"
+        return Stack_Scan_Service.services_stack_scan_safe(app_dir[:100]) + "/"
+
+
+    # 함께 배포할 수 있는지 판정 - 앱이 하나면 None. 규칙만 쓴다
+    @staticmethod
+    def services_stack_plan(repo_path:Path, detect:Repo_Detect) -> Stack_Plan|None:
+        apps=[Repo_App(**detect.model_dump(exclude={"other_apps"})), *detect.other_apps]
+        if len(apps) < 2:
+            return None
+
+        # 1. 앱 수와 심볼릭 링크 - 링크는 읽기 전에 거른다
+        if len(apps) > 2:
+            return Stack_Plan(available=False,
+                              reason=f"앱이 {len(apps)}개라 함께 배포할 수 없어요 - 화면 1개와 백엔드 1개일 때만 돼요")
+
+        show=Stack_Service.services_stack_show
+        for app in apps:
+            if Stack_Service.services_stack_is_linked(repo_path, app.app_dir):
+                return Stack_Plan(available=False,
+                                  reason=f"{show(app.app_dir)} 폴더가 심볼릭 링크라 함께 배포할 수 없어요")
+
+        # 2. 화면과 백엔드 가르기
+        fronts=[app for app in apps
+                if app.language == "node" and Stack_Service.services_stack_is_front(repo_path / app.app_dir)]
+
+        for app in apps:
+            if app.language != "node" or app in fronts:
+                continue
+            data, _=Stack_Scan_Service.services_stack_scan_package(repo_path / app.app_dir)
+            if Stack_Service.services_stack_deps(data) & {"next", "nuxt"}:
+                return Stack_Plan(available=False,
+                                  reason=f"{show(app.app_dir)} 는 서버에서 화면을 그리는 앱(Next.js·Nuxt)이라 "
+                                         "함께 배포할 수 없어요")
+
+        names=", ".join(show(app.app_dir) for app in apps)
+        if len(fronts) > 1:
+            return Stack_Plan(available=False, reason=f"화면 앱이 2개({names})라 함께 배포할 수 없어요 - 백엔드가 없어요")
+        if not fronts:
+            return Stack_Plan(available=False,
+                              reason=f"백엔드 앱이 2개({names})라 함께 배포할 수 없어요 - "
+                                     "화면(Vite·CRA·정적 export) 앱을 찾지 못했어요")
+
+        front=fronts[0]
+        back=next(app for app in apps if app is not front)
+        if back.language not in BACK_LANGUAGES or back.support_level != "official":
+            return Stack_Plan(available=False,
+                              reason=f"백엔드({show(back.app_dir)})가 {back.language} 라 함께 배포할 수 없어요 - "
+                                     "Python·Node.js 백엔드만 돼요")
+
+        # 3. 화면이 API를 부르는 방식
+        read=Stack_Scan_Service.services_stack_scan_front(repo_path / front.app_dir)
+
+        return Stack_Plan(available=read.problem is None, reason=read.problem, back=back, front=front, read=read)
+
+
+    # 판정 -> 분석 화면용 요약. 경로는 레포 기준으로 바꾼다
+    @staticmethod
+    def services_stack_summary(plan:Stack_Plan|None) -> Stack_Summary|None:
+        if plan is None:
+            return None
+
+        safe=Stack_Scan_Service.services_stack_scan_safe
+        summary=Stack_Summary(available=plan.available, reason=plan.reason)
+
+        if plan.back:
+            summary.back_dir=safe(plan.back.app_dir)
+            summary.back_language=plan.back.language
+            if plan.back.has_dockerfile:
+                summary.warnings.append(DOCKERFILE_WARNING)
+
+        if plan.front:
+            summary.front_dir=safe(plan.front.app_dir)
+
+        if plan.read:
+            prefix="" if summary.front_dir in (None, ".") else f"{summary.front_dir}/"
+            summary.framework=plan.read.framework
+            summary.rewrites=[rule.model_copy(update={"path": prefix + rule.path}) for rule in plan.read.rewrites]
+            summary.build_vars=list(plan.read.build_vars)
+            summary.proxy=[rule.prefix for rule in plan.read.proxy]
+            if plan.read.cra_proxy:
+                summary.proxy.append("package.json 의 proxy")
+            summary.warnings+=plan.read.warnings
+
+        return summary
