@@ -1,4 +1,5 @@
 import base64
+import json
 import os
 import re
 import shutil
@@ -9,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 from shared.settings import settings
+from shared.masking import MASK
 from shared.proc import proc_run, Proc_Error
 
 # 이미지 빌드와 ECR 푸시 (M2)
@@ -18,6 +20,9 @@ from shared.proc import proc_run, Proc_Error
 DOCKER_UNREACHABLE=re.compile(
     r"Cannot connect to the Docker daemon|docker daemon is not running|error during connect"
     r"|failed to connect to the docker API|dockerDesktopLinuxEngine|//\./pipe/docker", re.I)
+
+# 이미지의 실행 설정 중 필요한 세 칸만 묻는다 - proc_run 이 출력을 가리므로 Env 까지 받으면 ENV SECRET_KEY= 같은 줄에서 JSON 이 잘린다
+IMAGE_CONFIG_FORMAT='{"User":{{json .Config.User}},"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}}}'
 
 
 class Build_Service:
@@ -176,6 +181,19 @@ class Build_Service:
             return True
         except Proc_Error:
             return False
+
+
+    # 로컬 이미지의 USER·ENTRYPOINT·CMD - 가려진 값이 있으면 망가진 시작 명령을 쓰지 않고 멈춘다
+    @staticmethod
+    def services_build_image_config(image_tag:str) -> dict:
+        output=proc_run(["docker", "image", "inspect", "--format", IMAGE_CONFIG_FORMAT, image_tag], timeout=30)
+
+        # 표준 오류의 경고 줄이 섞여 올 수 있다
+        line=next((line for line in reversed(output.splitlines()) if line.startswith("{")), None)
+        if line is None or MASK in line:
+            raise ValueError("백엔드 이미지의 시작 명령을 읽을 수 없어요 - 명령에 비밀값을 직접 적지 말고 환경변수로 넣어 주세요")
+
+        return json.loads(line)
 
 
     # 로컬 이미지 삭제 - 실패해도 무시

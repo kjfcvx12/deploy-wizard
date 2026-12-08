@@ -1,0 +1,312 @@
+import json
+import re
+
+import pytest
+
+import features.stacks.render as render_module
+from features.stacks.render import Stack_Render_Service, STACK_PORT, STACK_HEALTH_PATH
+from features.stacks.scheme import Stack_Front, Stack_Proxy, Stack_Rewrite
+
+
+REWRITE=Stack_Rewrite(path="src/api.js", line=1, before="http://localhost:8081")
+CONFIG={"User": "app", "Cmd": ["sh", "-c", "uvicorn main:app"], "Entrypoint": None}
+
+
+# 화면 읽기 결과 하나
+def front_read(**kwargs) -> Stack_Front:
+    return Stack_Front(**{"framework": "vite", **kwargs})
+
+
+# 화면 폴더 만들기 - package.json 과 잠금 파일
+def make_front(path, package:dict|None=None, *files:str):
+    path.mkdir(parents=True, exist_ok=True)
+    (path / "package.json").write_text(json.dumps(package or {}), encoding="utf-8")
+    for name in files:
+        (path / name).write_text("", encoding="utf-8")
+    return path
+
+
+# 설정에 있는 location 머리말 목록 - ^~ 는 일반 접두사와 같은 것으로 본다 (nginx 의 중복 기준)
+def locations(conf:str) -> list[str]:
+    return [found.replace("^~ ", "") for found in re.findall(r"location ((?:\S+ )?\S+) \{", conf)]
+
+
+# 잠금 파일에 맞는 설치 명령을 쓴다
+@pytest.mark.parametrize("files, expected", [
+    (("package-lock.json",), ["RUN npm ci --include=dev", "RUN npm run build"]),
+    (("yarn.lock",), ["RUN corepack enable", "RUN yarn install --frozen-lockfile", "RUN yarn run build"]),
+    (("pnpm-lock.yaml",), ["RUN corepack enable", "RUN pnpm install --frozen-lockfile", "RUN pnpm run build"]),
+    ((), ["RUN npm install --include=dev", "RUN npm run build"]),
+])
+def test_stack_front_dockerfile_install(tmp_path, files, expected):
+    make_front(tmp_path, None, *files)
+    lines=Stack_Render_Service.services_stack_front_dockerfile(tmp_path, front_read()).splitlines()
+
+    positions=[lines.index(line) for line in expected]
+    assert positions == sorted(positions)
+    assert ("RUN corepack enable" in lines) == ("RUN corepack enable" in expected)
+    assert "RUN mkdir -p /dw-out && cp -r dist/. /dw-out/" in lines
+
+
+# 빌드 변수는 빌드 줄 앞에 들어간다
+def test_stack_front_dockerfile_build_vars_before_build(tmp_path):
+    make_front(tmp_path)
+    text=Stack_Render_Service.services_stack_front_dockerfile(tmp_path, front_read(build_vars=["VITE_API_URL"]))
+
+    assert text.index("ENV VITE_API_URL=/api\n") < text.index("RUN npm run build")
+
+
+# engines.node 의 버전을 쓰고, 없거나 이상하면 22
+@pytest.mark.parametrize("package, version", [
+    ({"engines": {"node": ">=20"}}, "20"),
+    ({}, "22"),
+    ({"engines": "20"}, "22"),
+    ({"engines": {"node": "lts/*"}}, "22"),
+    ({"engines": {"node": "18\nRUN evil"}}, "18"),
+    ({"engines": {"node": "١٨"}}, "22"),
+])
+def test_stack_front_dockerfile_node_version(tmp_path, package, version):
+    make_front(tmp_path, package)
+    text=Stack_Render_Service.services_stack_front_dockerfile(tmp_path, front_read())
+
+    assert f"FROM node:{version}-slim\n" in text
+    assert "evil" not in text
+
+
+# 이름에 다른 글자가 있는 빌드 변수는 Dockerfile 에 넣지 않는다
+@pytest.mark.parametrize("name", ["", "A B", "VITE_API\nRUN evil", "VITE_API\n", "VITE_API=x", "VITE_API$X", "VITE_한글"])
+def test_stack_front_dockerfile_rejects_bad_var(tmp_path, name):
+    make_front(tmp_path)
+
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_front_dockerfile(tmp_path, front_read(build_vars=[name]))
+
+
+# 화면 폴더 밖을 가리키거나 다른 글자가 있는 결과 폴더는 거절한다
+@pytest.mark.parametrize("out_dir", ["", ".", "..", "../x", "/etc", "dist\nRUN evil", "dist;rm", "dist $(id)", "-r"])
+def test_stack_front_dockerfile_rejects_bad_out_dir(tmp_path, out_dir):
+    make_front(tmp_path)
+
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_front_dockerfile(tmp_path, front_read(out_dir=out_dir))
+
+
+# 상태 확인 경로는 허용 글자만, 아니면 "/"
+@pytest.mark.parametrize("path, expected", [
+    ("/health", "/health"),
+    ("/api/v1/health-check_1.json", "/api/v1/health-check_1.json"),
+    ("/", "/"),
+    ("health", "/"),
+    ("", "/"),
+    ("/x; } server {", "/"),
+    ("/health\n", "/"),
+    ("/health$host", "/"),
+    ("/a b", "/"),
+    ("/a#b", "/"),
+    (None, "/"),
+])
+def test_stack_health_path(path, expected):
+    assert Stack_Render_Service.services_stack_health_path(path) == expected
+
+
+# 기본 설정 - 공개 포트, 상태 확인, /api 전달, 화면 파일
+def test_stack_nginx_conf_default():
+    conf=Stack_Render_Service.services_stack_nginx_conf(front_read(rewrites=[REWRITE]), 8000, "/health")
+
+    assert STACK_PORT == 18080 and STACK_HEALTH_PATH == "/__dw_health"
+    assert "listen 18080;" in conf
+    assert "location = /__dw_health { proxy_pass http://127.0.0.1:8000/health; }" in conf
+    assert "location /api/ {" in conf
+    assert "location = /api { proxy_pass http://127.0.0.1:8000/; }" in conf
+    assert "proxy_redirect ~^/(.*)$ /api/$1;" in conf
+    assert "proxy_cookie_path ~^/(.+)$ /api/$1;" in conf
+    assert "location / { try_files $uri $uri/index.html /index.html; }" in conf
+    assert "map " not in conf
+    assert conf.count("{") == conf.count("}")
+
+
+# 이상한 상태 확인 경로는 설정에 들어가지 않는다
+def test_stack_nginx_conf_health_injection():
+    conf=Stack_Render_Service.services_stack_nginx_conf(front_read(build_vars=["VITE_API_URL"]), 8000, "/x; } server {")
+
+    assert conf.count("server {") == 1
+    assert "location = /__dw_health { proxy_pass http://127.0.0.1:8000/; }" in conf
+
+
+# 중계만 있으면 /api 블록을 넣지 않고 같은 접두사를 넘긴다
+def test_stack_nginx_conf_proxy_only():
+    read=front_read(proxy=[Stack_Proxy(prefix="/users")])
+    conf=Stack_Render_Service.services_stack_nginx_conf(read, 8000, "/")
+
+    assert "location /api/" not in conf
+    assert "location = /api " not in conf
+    assert "location ^~ /users {" in conf
+    assert "proxy_pass http://127.0.0.1:8000;" in conf
+    assert "rewrite" not in conf
+
+
+# strip 이면 접두사를 떼고 넘긴다
+def test_stack_nginx_conf_proxy_strip():
+    read=front_read(proxy=[Stack_Proxy(prefix="/api", strip=True), Stack_Proxy(prefix="/v1.0", strip=True)])
+    conf=Stack_Render_Service.services_stack_nginx_conf(read, 8000, "/")
+
+    assert "rewrite ^/api/?(.*)$ /$1 break;" in conf
+    assert r"rewrite ^/v1\.0/?(.*)$ /$1 break;" in conf
+
+
+# Vite 는 먼저 맞은 규칙을 쓰므로, 앞 접두사로 시작하는 뒤 규칙은 넣지 않는다
+def test_stack_nginx_conf_drops_dead_rules():
+    read=front_read(proxy=[Stack_Proxy(prefix="/a/b"), Stack_Proxy(prefix="/a"), Stack_Proxy(prefix="/a/c", strip=True),
+                           Stack_Proxy(prefix="/abc"), Stack_Proxy(prefix="/z"), Stack_Proxy(prefix="/z")])
+    conf=Stack_Render_Service.services_stack_nginx_conf(read, 8000, "/")
+
+    assert locations(conf) == ["= /__dw_health", "/a/b", "/a", "/z", "/"]
+
+
+# /api 를 넣는 배포에서 /api 를 떼는 중계는 기본 블록과 같으니 뺀다 - 뒤의 죽은 규칙도 살아나지 않는다
+@pytest.mark.parametrize("prefix", ["/api", "/api/"])
+def test_stack_nginx_conf_api_strip_is_not_duplicated(prefix):
+    read=front_read(build_vars=["VITE_API_URL"],
+                    proxy=[Stack_Proxy(prefix=prefix, strip=True), Stack_Proxy(prefix="/api/v1", strip=True),
+                           Stack_Proxy(prefix="/auth")])
+    conf=Stack_Render_Service.services_stack_nginx_conf(read, 8000, "/")
+
+    found=locations(conf)
+    assert found == ["= /__dw_health", "/api/", "= /api", "/auth", "/"]
+    assert len(found) == len(set(found))
+
+
+# /api 를 넣는데 /api/ 를 그대로 넘기는 중계가 있으면 만들지 않는다
+def test_stack_nginx_conf_api_pass_collision():
+    read=front_read(rewrites=[REWRITE], proxy=[Stack_Proxy(prefix="/api/")])
+
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_nginx_conf(read, 8000, "/")
+
+
+# 접두사는 렌더러에서도 검사한다
+@pytest.mark.parametrize("prefix", ["", "/", "api", "/a b", "/a;", "/a {", "/a\n", "/a$x", "/a/../b", "//a"])
+def test_stack_nginx_conf_rejects_bad_prefix(prefix):
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_nginx_conf(front_read(proxy=[Stack_Proxy(prefix=prefix)]), 8000, "/")
+
+
+# CRA 의 proxy 는 화면 요청(text/html)이 아니면 백엔드로 넘긴다
+def test_stack_nginx_conf_cra_proxy():
+    conf=Stack_Render_Service.services_stack_nginx_conf(front_read(framework="cra", cra_proxy=True), 5000, "/")
+
+    assert 'map "$request_method:$http_accept" $dw_spa { default 0; "~^(GET|HEAD):.*text/html" 1; }' in conf
+    assert conf.index("map ") < conf.index("server {")
+    assert "location = /index.html { }" in conf
+    assert "location / { try_files $uri @dw_other; }" in conf
+    assert "location @dw_other { if ($dw_spa) { rewrite ^ /index.html last; } proxy_pass http://127.0.0.1:5000; }" in conf
+    assert "$uri/index.html" not in conf
+    assert "location /api/" not in conf
+
+
+# 백엔드 포트가 공개 포트와 같으면 함께 배포할 수 없다
+def test_stack_nginx_conf_port_taken():
+    with pytest.raises(ValueError, match="백엔드가 18080 포트를 써서 함께 배포할 수 없어요"):
+        Stack_Render_Service.services_stack_nginx_conf(front_read(), 18080, "/")
+
+
+# 포트가 아닌 값은 설정에 넣지 않는다
+@pytest.mark.parametrize("port", [0, 70000, None, "8000; }", True])
+def test_stack_nginx_conf_rejects_bad_port(port):
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_nginx_conf(front_read(), port, "/")
+
+
+# 합치기 - 백엔드 이미지의 사용자와 시작 명령을 이어받는다
+def test_stack_final_dockerfile():
+    lines=Stack_Render_Service.services_stack_final_dockerfile("back", "front", CONFIG).splitlines()
+
+    expected=["FROM back", "USER root",
+              "RUN (command -v apt-get >/dev/null && apt-get update && apt-get install -y --no-install-recommends nginx "
+              "&& rm -rf /var/lib/apt/lists/*) || apk add --no-cache nginx bash",
+              "COPY --from=front /dw-out /dw/www", "COPY nginx.conf start.sh /dw/", "USER app",
+              'ENTRYPOINT ["/bin/bash","/dw/start.sh"]', 'CMD ["sh","-c","uvicorn main:app"]']
+    assert [line for line in lines if not line.startswith("#")] == expected
+
+
+# 원래 ENTRYPOINT 는 CMD 앞에 붙는다
+def test_stack_final_dockerfile_keeps_entrypoint():
+    config={"User": "node", "Entrypoint": ["docker-entrypoint.sh"], "Cmd": ["node", "x.js"]}
+    text=Stack_Render_Service.services_stack_final_dockerfile("deploy-wizard-3-back:ab0179c",
+                                                             "deploy-wizard-3-front:ab0179c", config)
+
+    assert 'CMD ["docker-entrypoint.sh","node","x.js"]' in text
+
+
+# 사용자가 비어 있으면 root 그대로
+@pytest.mark.parametrize("user", ["", None])
+def test_stack_final_dockerfile_empty_user(user):
+    text=Stack_Render_Service.services_stack_final_dockerfile("back", "front", {**CONFIG, "User": user})
+
+    assert [line for line in text.splitlines() if line.startswith("USER")] == ["USER root"]
+
+
+# 시작 명령의 줄바꿈은 JSON 안에 남아 새 줄이 되지 않는다
+def test_stack_final_dockerfile_command_newline_stays_in_json():
+    config={"User": "1000:1000", "Entrypoint": None, "Cmd": ["sh", "-c", "a\nRUN evil"]}
+    text=Stack_Render_Service.services_stack_final_dockerfile("back", "front", config)
+
+    assert "USER 1000:1000\n" in text
+    assert not any(line.startswith("RUN evil") for line in text.splitlines())
+
+
+# 시작 명령이 없거나 이상한 값이면 만들지 않는다
+@pytest.mark.parametrize("back_tag, front_tag, config", [
+    ("back", "front", {"User": "app", "Cmd": None, "Entrypoint": None}),
+    ("back", "front", {"User": "app", "Cmd": [], "Entrypoint": []}),
+    ("back", "front", {"User": "app", "Cmd": "node x.js"}),
+    ("back", "front", {"User": "app", "Cmd": ["node", 1]}),
+    ("back", "front", {**CONFIG, "User": "app\nRUN evil"}),
+    ("back", "front", {**CONFIG, "User": "app\n"}),
+    ("back\nRUN evil", "front", CONFIG),
+    ("back", "front /etc", CONFIG),
+])
+def test_stack_final_dockerfile_rejects(back_tag, front_tag, config):
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_final_dockerfile(back_tag, front_tag, config)
+
+
+# 빌드 폴더에 쓰는 파일은 모두 LF - 템플릿이 CRLF 로 체크아웃돼 있어도
+def test_stack_write_files_use_lf(tmp_path, monkeypatch):
+    templates=tmp_path / "templates"
+    templates.mkdir()
+    source=(render_module.TEMPLATE_DIR / "start.sh").read_text(encoding="utf-8")
+    (templates / "start.sh").write_bytes(source.replace("\n", "\r\n").encode("utf-8"))
+    monkeypatch.setattr(render_module, "TEMPLATE_DIR", templates)
+
+    workspace=tmp_path / "work"
+    make_front(workspace / "front", None, "package-lock.json")
+    read=front_read(build_vars=["VITE_API_URL"])
+
+    front_dir=Stack_Render_Service.services_stack_write_front(workspace, read)
+    final_dir=Stack_Render_Service.services_stack_write_final(workspace, read, 8000, "/health", "back", "front", CONFIG)
+
+    assert front_dir == workspace / "front"
+    assert final_dir == workspace / "final"
+    assert sorted(path.name for path in final_dir.iterdir()) == ["Dockerfile", "nginx.conf", "start.sh"]
+    for path in (front_dir / "Dockerfile", *final_dir.iterdir()):
+        content=path.read_bytes()
+        assert content and b"\r" not in content
+    assert (final_dir / "start.sh").read_bytes().startswith(b"#!/bin/bash\n")
+
+
+# 시작 스크립트 - 둘 중 하나가 죽으면 컨테이너가 끝난다
+def test_stack_start_script():
+    script=(render_module.TEMPLATE_DIR / "start.sh").read_text(encoding="utf-8")
+
+    assert "nginx -e /dev/stderr -c /dw/nginx.conf -g 'daemon off;' &" in script
+    assert "wait -n" in script
+    assert "exit $(( code == 0 ? 1 : code ))" in script
+
+
+# 만들 수 없으면 파일을 하나도 남기지 않는다
+def test_stack_write_final_leaves_nothing_on_error(tmp_path):
+    with pytest.raises(ValueError):
+        Stack_Render_Service.services_stack_write_final(tmp_path, front_read(), 18080, "/", "back", "front", CONFIG)
+
+    assert not (tmp_path / "final").exists()
