@@ -348,6 +348,10 @@ class Deploy_Pipeline:
         else:
             detect=Repo_App(language=deploy.language, support_level=deploy.support_level,
                             app_dir=deploy.app_dir or ".", manifest="")
+            # Dockerfile 을 만들려면 매니페스트·has_dockerfile 이 필요하다 - 저장하지 않는 값이라 클론해 둔 폴더에서 같은 앱을 다시 찾는다
+            if resume_index == 2:
+                redetect=await asyncio.to_thread(Repo_Service.services_repo_detect, repo_path)
+                detect=next((app for app in (redetect, *redetect.other_apps) if app.app_dir == detect.app_dir), detect)
             app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
 
         # 3. Dockerfile 생성 (템플릿 + LLM)

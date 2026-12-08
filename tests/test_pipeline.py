@@ -78,6 +78,37 @@ async def test_pipeline_resume_skips_earlier_steps(client, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_pipeline_resume_from_generating_redetects(client, monkeypatch, tmp_path):
+    d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
+
+    await stub_progress(d_id, status="failed", error_step="generating",
+                        commit_sha="a" * 40, language="python", support_level="official", app_dir=".",
+                        dockerfile=None)
+
+    # 이전 실행이 클론해 둔 폴더 - Dockerfile 은 매니페스트를 읽어 실제로 만든다
+    monkeypatch.setattr(pipeline_module.settings, "work_dir", str(tmp_path))
+    repo_path=pipeline_module.settings.work_path / f"deploy_{d_id}"
+    repo_path.mkdir(parents=True)
+    (repo_path / "requirements.txt").write_text("fastapi\nuvicorn\n", encoding="utf-8")
+
+    monkeypatch.setattr(pipeline_module.Repo_Service, "services_repo_clone", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(lambda *a, **kw: None))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_push",
+                        staticmethod(lambda *a, **kw: "111111111111.dkr.ecr.ap-northeast-2.amazonaws.com/x:abc1234"))
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_build_session", staticmethod(fake_build_session))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_create",
+                        staticmethod(lambda *a, **kw: Express_Status(service_arn="arn:svc", service_name="dw-r-1")))
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_wait",
+                        staticmethod(lambda *a, **kw: Express_Status(service_arn="arn:svc", endpoint="https://x.example")))
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_remove_local", staticmethod(lambda *a, **kw: None))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert body["status"] == "running", body["error_msg"]
+
+
+@pytest.mark.asyncio
 async def test_pipeline_resume_rebuilds_when_local_image_gone(client, monkeypatch):
     d_id=(await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r"})).json()["d_id"]
 
