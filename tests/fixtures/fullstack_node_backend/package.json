@@ -1,0 +1,11 @@
+{
+  "name": "fullstack-test-node-back",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "start": "node server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}
