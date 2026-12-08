@@ -31,7 +31,7 @@ DOCKERFILE_WARNING="함께 배포에서는 백엔드의 Dockerfile 을 쓰지 �
 # 빌드용 복사본에서 빼는 것 - 이미지에 비밀값이 들어가지 않게. 레포의 .dockerignore 와 Dockerfile 은 쓰지 않는다
 COPY_SKIP_DIRS={".git", "node_modules", ".venv", "venv", "__pycache__"}
 COPY_SKIP_FILES=(*EXCLUDE_FILES, ".netrc", ".pypirc", ".envrc", "*.env", ".git-credentials", "id_ecdsa*", "id_dsa*",
-                 "*.ppk", ".dockerignore", "Dockerfile", "Dockerfile.dw")
+                 "*.ppk", "*.dockerignore", "Dockerfile", "Dockerfile.dw")
 # 패키지 설치 설정 - 설치에 필요할 수 있어 인증값이 없을 때만 복사한다. _auth 는 _authToken 도 잡는다
 PACKAGE_RC_FILES={".npmrc", ".yarnrc", ".yarnrc.yml"}
 CREDENTIAL_MARKS=(b"_auth", b"_password", b"npmauthtoken", b"npmauthident")

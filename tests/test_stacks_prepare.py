@@ -37,10 +37,11 @@ SKIPPED=[".git/config", "node_modules/x/index.js", ".venv/pyvenv.cfg", "venv/pyv
          "secrets.yaml", "config/secrets.json", ".netrc", ".pypirc", ".envrc", "prod.env", "config/App.ENV",
          "deep/.netrc", "secrets.yml", "secrets.toml", "credentials.ini", "credentials.txt", "credentials.csv",
          "secrets.xml", "secrets.properties", ".git-credentials", "id_ecdsa", "id_dsa.pub", "key.ppk",
-         ".env-local", ".env_production", ".env-dir/token"]
+         ".env-local", ".env_production", ".env-dir/token", "Dockerfile.dockerignore", "deep/Web.DockerIgnore",
+         "app.dockerignore"]
 KEPT=["main.py", "secrets.py", "build/helper.py", "dist/keep.js", "src/credentials.ts", "src/dockerfile/make.py",
       ".npmrc", "env.example", "src/Credentials.css", "src/CredentialsForm.module.css", "src/CredentialsIcon.svg",
-      "src/secrets.scss", "templates/credentials.j2"]
+      "src/secrets.scss", "templates/credentials.j2", "src/dockerignore.js"]
 
 
 def test_stack_prepare_excludes_secrets_and_keeps_source(tmp_path):

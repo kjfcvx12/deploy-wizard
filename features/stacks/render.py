@@ -19,6 +19,10 @@ IMAGE_RE=re.compile(r"[a-z0-9][a-z0-9_\-./]{0,200}(?::[A-Za-z0-9_][A-Za-z0-9_.\-
 USER_RE=re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.\-]{0,60}(?::[A-Za-z0-9_][A-Za-z0-9_.\-]{0,60})?")
 
 DEFAULT_NODE_VERSION="22"
+# engines.node 의 하한(>= >), 상한(< <=), 숫자 - [0-9] 만 본다
+NODE_LOWER_RE=re.compile(r">=?\s*v?([0-9]+)")
+NODE_UPPER_RE=re.compile(r"<(=?)\s*v?([0-9]+)[0-9.x*]*")
+NODE_NUMBER_RE=re.compile(r"[0-9]+")
 # (잠금 파일, 도구, 설치 명령) - 위에서부터 처음 있는 것을 쓴다
 LOCK_FILES=(("package-lock.json", "npm", "npm ci --include=dev"),
             ("yarn.lock", "yarn", "yarn install --frozen-lockfile"),
@@ -47,15 +51,34 @@ CRA_MAP='  map "$request_method:$http_accept" $dw_spa { default 0; "~^(GET|HEAD)
 
 class Stack_Render_Service:
 
-    # package.json 의 engines.node 에 적힌 첫 두 자리 숫자 - 없으면 기본 버전
+    # 범위 하나의 주 버전 - "N 이상"은 상한이 허락하면 기본 버전까지 올리고, 고정한 버전은 그대로. 숫자가 없으면 None
+    @staticmethod
+    def services_stack_node_major(clause:str) -> int|None:
+        lower=NODE_LOWER_RE.search(clause)
+        if not lower:
+            number=NODE_NUMBER_RE.search(NODE_UPPER_RE.sub("", clause))
+            return int(number.group()) if number else None
+
+        low=int(lower.group(1))
+        major=max(low, int(DEFAULT_NODE_VERSION))
+        for equal, upper in NODE_UPPER_RE.findall(clause):
+            if major > int(upper) or (major == int(upper) and not equal):
+                return low
+
+        return major
+
+
+    # package.json 의 engines.node 로 고른 버전 - || 로 나뉘면 가장 높은 것, 두 자리가 아니면 기본 버전
     @staticmethod
     def services_stack_node_version(front_path:Path) -> str:
         data, _=Stack_Scan_Service.services_stack_scan_package(front_path)
         engines=data.get("engines")
         node=engines.get("node") if isinstance(engines, dict) else None
 
-        found=re.search(r"[0-9]{2}", str(node or ""))
-        return found.group() if found else DEFAULT_NODE_VERSION
+        majors=[Stack_Render_Service.services_stack_node_major(clause) for clause in str(node or "")[:200].split("||")]
+        majors=[major for major in majors if major and 10 <= major <= 99]
+
+        return str(max(majors)) if majors else DEFAULT_NODE_VERSION
 
 
     # 화면 빌드 Dockerfile - 결과 파일을 /dw-out 에 모은다

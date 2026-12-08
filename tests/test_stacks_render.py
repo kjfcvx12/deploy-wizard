@@ -56,9 +56,37 @@ def test_stack_front_dockerfile_build_vars_before_build(tmp_path):
     assert text.index("ENV VITE_API_URL=/api\n") < text.index("RUN npm run build")
 
 
-# engines.node 의 버전을 쓰고, 없거나 이상하면 22
+# "N 이상"은 22 까지 올리고, 고정한 버전은 그 버전을 쓴다
+@pytest.mark.parametrize("node, version", [
+    (">=18", "22"),
+    (">=20", "22"),
+    (">= 18.17.0", "22"),
+    (">20", "22"),
+    (">=24", "24"),
+    (">=8", "22"),
+    ("18.x", "18"),
+    ("^18", "18"),
+    ("~20.1", "20"),
+    ("20", "20"),
+    ("v20.11.1", "20"),
+    (">=18 <23", "22"),
+    (">=18 <=22", "22"),
+    (">=18 <21", "18"),
+    (">=18.0.0 <22.0.0", "18"),
+    (">=18 <=20", "18"),
+    ("18.x || 20.x", "20"),
+    ("^20.19.0 || >=22.12.0", "22"),
+    ("^18.17 || >=20", "22"),
+])
+def test_stack_node_version_range(tmp_path, node, version):
+    make_front(tmp_path, {"engines": {"node": node}})
+
+    assert Stack_Render_Service.services_stack_node_version(tmp_path) == version
+
+
+# engines.node 가 없거나 이상하면 22 - 값의 다른 글자는 Dockerfile 에 들어가지 않는다
 @pytest.mark.parametrize("package, version", [
-    ({"engines": {"node": ">=20"}}, "20"),
+    ({"engines": {"node": "18.x"}}, "18"),
     ({}, "22"),
     ({"engines": "20"}, "22"),
     ({"engines": {"node": "lts/*"}}, "22"),
