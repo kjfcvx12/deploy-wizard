@@ -144,6 +144,16 @@ class Stack_Render_Service:
         return kept
 
 
+    # 접두사를 떼고 넘기는 블록에서 이동 주소와 쿠키 경로에 다시 붙이는 줄 - //다른호스트 로 가는 이동은 그대로 둔다
+    @staticmethod
+    def services_stack_restore_lines(prefix:str) -> list[str]:
+        base=prefix.rstrip("/")
+        return [f"      proxy_redirect http://$http_host/ {base}/;",
+                f"      proxy_redirect https://$http_host/ {base}/;",
+                f"      proxy_redirect ~^/(?!/)(.*)$ {base}/$1;",
+                f"      proxy_cookie_path ~^/(.+)$ {base}/$1;"]
+
+
     # nginx 설정 - 화면 파일을 주고 API 요청은 백엔드로 넘긴다
     @staticmethod
     def services_stack_nginx_conf(read:Stack_Front, back_port:int, back_health_path:str) -> str:
@@ -169,26 +179,30 @@ class Stack_Render_Service:
 
         # 1. /api - 접두사를 떼고, 이동 주소와 쿠키 경로에는 다시 붙인다
         if inject_api:
-            lines+=["    location /api/ {",
-                    f"      proxy_pass {back}/;",
-                    "      proxy_redirect http://$http_host/ /api/;",
-                    "      proxy_redirect https://$http_host/ /api/;",
-                    "      proxy_redirect ~^/(.*)$ /api/$1;",
-                    "      proxy_cookie_path ~^/(.+)$ /api/$1;",
-                    "    }",
-                    f"    location = /api {{ proxy_pass {back}/; }}"]
+            for header in ("/api/", "= /api"):
+                lines+=[f"    location {header} {{",
+                        f"      proxy_pass {back}/;",
+                        *Stack_Render_Service.services_stack_restore_lines("/api"),
+                        "    }"]
 
         # 2. 개발 서버 중계와 같은 접두사
         for rule in Stack_Render_Service.services_stack_proxy_locations(read.proxy, inject_api):
             lines.append(f"    location ^~ {rule.prefix} {{")
             if rule.strip:
                 lines.append(f"      rewrite ^{re.escape(rule.prefix)}/?(.*)$ /$1 break;")
-            lines+=[f"      proxy_pass {back};",
-                    "    }"]
+            lines.append(f"      proxy_pass {back};")
+            if rule.strip:
+                lines+=Stack_Render_Service.services_stack_restore_lines(rule.prefix)
+            lines.append("    }")
 
         # 3. 그 밖은 화면 파일
         if read.cra_proxy:
-            lines+=["    location = /index.html { }",
+            # "/" 는 try_files $uri 로는 파일이 아니라 백엔드로 간다. GET·HEAD 가 아니면 nginx 가 405 를 내므로 그때만 넘긴다
+            lines+=["    location = / {",
+                    "      error_page 405 = @dw_other;",
+                    "      try_files /index.html =404;",
+                    "    }",
+                    "    location = /index.html { }",
                     "    location / { try_files $uri @dw_other; }",
                     f"    location @dw_other {{ if ($dw_spa) {{ rewrite ^ /index.html last; }} proxy_pass {back}; }}"]
         else:

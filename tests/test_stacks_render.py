@@ -31,6 +31,21 @@ def locations(conf:str) -> list[str]:
     return [found.replace("^~ ", "") for found in re.findall(r"location ((?:\S+ )?\S+) \{", conf)]
 
 
+# location 블록 안의 줄들 (여러 줄짜리 블록)
+def block(conf:str, header:str) -> list[str]:
+    lines=conf.splitlines()
+    start=lines.index(f"    location {header} {{") + 1
+    return [line.strip() for line in lines[start:lines.index("    }", start)]]
+
+
+# 접두사를 뗀 블록이 이동 주소와 쿠키 경로에 접두사를 다시 붙이는 줄
+def restore(prefix:str) -> list[str]:
+    return [f"proxy_redirect http://$http_host/ {prefix}/;",
+            f"proxy_redirect https://$http_host/ {prefix}/;",
+            f"proxy_redirect ~^/(?!/)(.*)$ {prefix}/$1;",
+            f"proxy_cookie_path ~^/(.+)$ {prefix}/$1;"]
+
+
 # 잠금 파일에 맞는 설치 명령을 쓴다
 @pytest.mark.parametrize("files, expected", [
     (("package-lock.json",), ["RUN npm ci --include=dev", "RUN npm run build"]),
@@ -144,10 +159,11 @@ def test_stack_nginx_conf_default():
     assert STACK_PORT == 18080 and STACK_HEALTH_PATH == "/__dw_health"
     assert "listen 18080;" in conf
     assert "location = /__dw_health { proxy_pass http://127.0.0.1:8000/health; }" in conf
-    assert "location /api/ {" in conf
-    assert "location = /api { proxy_pass http://127.0.0.1:8000/; }" in conf
-    assert "proxy_redirect ~^/(.*)$ /api/$1;" in conf
-    assert "proxy_cookie_path ~^/(.+)$ /api/$1;" in conf
+    assert block(conf, "/api/") == ["proxy_pass http://127.0.0.1:8000/;", *restore("/api")]
+    assert block(conf, "= /api") == ["proxy_pass http://127.0.0.1:8000/;", *restore("/api")]
+    # //다른호스트 로 가는 이동은 건드리지 않는다
+    assert "~^/(.*)$" not in conf
+    assert "location = / " not in conf
     assert "location / { try_files $uri $uri/index.html /index.html; }" in conf
     assert "map " not in conf
     assert conf.count("{") == conf.count("}")
@@ -169,7 +185,7 @@ def test_stack_nginx_conf_proxy_only():
     assert "location /api/" not in conf
     assert "location = /api " not in conf
     assert "location ^~ /users {" in conf
-    assert "proxy_pass http://127.0.0.1:8000;" in conf
+    assert block(conf, "^~ /users") == ["proxy_pass http://127.0.0.1:8000;"]
     assert "rewrite" not in conf
 
 
@@ -180,6 +196,17 @@ def test_stack_nginx_conf_proxy_strip():
 
     assert "rewrite ^/api/?(.*)$ /$1 break;" in conf
     assert r"rewrite ^/v1\.0/?(.*)$ /$1 break;" in conf
+
+
+# 중계만 있는 앱의 /api 떼기도 이동 주소와 쿠키 경로에 접두사를 다시 붙인다
+@pytest.mark.parametrize("prefix, shown", [("/api", "/api"), ("/api/", "/api"), ("/svc/v1/", "/svc/v1")])
+def test_stack_nginx_conf_proxy_strip_restores_prefix(prefix, shown):
+    conf=Stack_Render_Service.services_stack_nginx_conf(front_read(proxy=[Stack_Proxy(prefix=prefix, strip=True)]),
+                                                        8000, "/")
+
+    lines=block(conf, f"^~ {prefix}")
+    assert lines[0].startswith("rewrite ^") and lines[1] == "proxy_pass http://127.0.0.1:8000;"
+    assert lines[2:] == restore(shown)
 
 
 # Vite 는 먼저 맞은 규칙을 쓰므로, 앞 접두사로 시작하는 뒤 규칙은 넣지 않는다
@@ -230,6 +257,9 @@ def test_stack_nginx_conf_cra_proxy():
     assert "location @dw_other { if ($dw_spa) { rewrite ^ /index.html last; } proxy_pass http://127.0.0.1:5000; }" in conf
     assert "$uri/index.html" not in conf
     assert "location /api/" not in conf
+    # "/" 는 Accept 와 상관없이 화면 - GET·HEAD 가 아니면(405) 백엔드로
+    assert block(conf, "= /") == ["error_page 405 = @dw_other;", "try_files /index.html =404;"]
+    assert len(locations(conf)) == len(set(locations(conf)))
 
 
 # 백엔드 포트가 공개 포트와 같으면 함께 배포할 수 없다
@@ -327,7 +357,10 @@ def test_stack_write_files_use_lf(tmp_path, monkeypatch):
 def test_stack_start_script():
     script=(render_module.TEMPLATE_DIR / "start.sh").read_text(encoding="utf-8")
 
-    assert "nginx -e /dev/stderr -c /dw/nginx.conf -g 'daemon off;' &" in script
+    # -e 는 nginx 1.19.5 부터라, 알아듣는 버전에만 넘긴다
+    assert 'nginx -v -e /dev/stderr >/dev/null 2>&1 && opt="-e /dev/stderr"' in script
+    assert "nginx $opt -c /dw/nginx.conf -g 'daemon off;' &" in script
+    assert "nginx -e " not in script
     assert "wait -n" in script
     assert "exit $(( code == 0 ? 1 : code ))" in script
 
