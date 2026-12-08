@@ -2,8 +2,9 @@ import json
 import pytest
 
 from features.repos.services import Repo_Service
+import features.dockerfiles.services as dockerfiles_module
 from features.dockerfiles.services import Dockerfile_Service
-from features.dockerfiles.scheme import Dockerfile_Fill
+from features.dockerfiles.scheme import Dockerfile_Fill, Dockerfile_Result
 
 
 def test_dockerfile_render_python():
@@ -163,3 +164,29 @@ def test_dockerfile_render_port_1024_is_non_root():
     fill=Dockerfile_Fill(runtime_version="22", install_command="npm install", start_command="npm start", port=1024)
 
     assert "USER node" in Dockerfile_Service.services_dockerfile_render("node", fill)
+
+
+# LLM 이 헬스체크 경로를 비우거나 / 없이 줘도 결과는 / 로 시작한다 - 빈 값이 AWS 로 가면 타깃 그룹이 계속 거절돼 배포가 시간 초과가 됐다 (2026-12-08 실제 d_id 19)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("given, expected", [("", "/"), ("   ", "/"), ("health", "/"), ("/a b", "/"), (" /health ", "/health")])
+async def test_dockerfile_official_llm_health_check_path_is_normalized(tmp_path, monkeypatch, given, expected):
+    (tmp_path / "package.json").write_text(json.dumps({"scripts": {"start": "node server.js"}}), encoding="utf-8")
+    detect=Repo_Service.services_repo_detect(tmp_path)
+
+    async def fake_parse(system, prompt, schema):
+        return Dockerfile_Fill(runtime_version="22", install_command="npm install", start_command="npm start", port=3000,
+                               health_check_path=given)
+
+    monkeypatch.setattr(dockerfiles_module.LLM_Client, "llm_parse", fake_parse)
+
+    result=await Dockerfile_Service.services_dockerfile_official(tmp_path, detect, Repo_Service.services_repo_collect(tmp_path, detect))
+
+    assert result.source == "template_llm"
+    assert result.health_check_path == expected
+
+
+# 전에 빈 값으로 저장된 캐시도 읽을 때 바로잡힌다
+def test_dockerfile_cached_empty_health_check_path_is_normalized():
+    cached=Dockerfile_Result.model_validate_json('{"dockerfile": "FROM node:22", "port": 3000, "health_check_path": "", "source": "template_llm"}')
+
+    assert cached.health_check_path == "/"
