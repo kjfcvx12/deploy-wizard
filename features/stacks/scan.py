@@ -362,6 +362,11 @@ class Stack_Scan_Service:
                             prefixes=ENV_PREFIXES[framework])
         problems=[]
 
+        # SvelteKit 은 결과 폴더와 설정이 vite 와 달라 아직 다루지 않는다
+        if any(isinstance(data.get(key), dict) and "@sveltejs/kit" in data[key]
+               for key in ("dependencies", "devDependencies")):
+            problems.append("SvelteKit 화면은 아직 함께 배포할 수 없어요")
+
         for script in scripts.values():
             for pattern in SCRIPT_PORT_RES:
                 config.own_ports|={int(m.group(1)) for m in pattern.finditer(script)}

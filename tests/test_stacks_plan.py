@@ -294,3 +294,15 @@ def test_stack_summary_is_json_safe(tmp_path):
 
     Stack_Service.services_stack_summary(plan).model_dump_json()
     Stack_Service.services_stack_summary(Stack_Plan(available=True, back=back, front=front)).model_dump_json()
+
+
+def test_stack_plan_sveltekit_is_not_yet_combinable(tmp_path):
+    package={"scripts": {"build": "vite build"},
+             "devDependencies": {"@sveltejs/kit": "2", "@sveltejs/adapter-static": "3", "vite": "5"}}
+    plan=plan_of(tmp_path, {"backend": PYTHON, "frontend": {**VITE, "package.json": json.dumps(package)}})
+
+    assert plan.available is False
+    assert "SvelteKit 화면은 아직 함께 배포할 수 없어요" in plan.reason
+    assert plan.reason == plan.read.problem
+    assert (plan.read.framework, plan.read.out_dir) == ("vite", "dist")
+    assert (plan.back.app_dir, plan.front.app_dir) == ("backend", "frontend")

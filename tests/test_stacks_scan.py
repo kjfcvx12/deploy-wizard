@@ -2,6 +2,8 @@ import os
 import json
 import time
 
+import pytest
+
 from features.stacks.scan import Stack_Scan_Service
 from features.stacks.scheme import Stack_Rewrite
 
@@ -430,3 +432,13 @@ def test_stack_scan_risky_rewrite_warns(tmp_path):
     assert [r.line for r in result.rewrites] == [1, 2, 3]
     risky=[warning for warning in result.warnings if "/api" in warning]
     assert [warning.split(" ")[0] for warning in risky] == ["src/api.js:1", "src/api.js:2"]
+
+
+@pytest.mark.parametrize("key", ["dependencies", "devDependencies"])
+def test_stack_scan_sveltekit_problem_ranks_with_config(tmp_path, key):
+    package={"scripts": {"build": "vite build"}, key: {"@sveltejs/kit": "2", "vite": "5"}}
+    result=scan(tmp_path, {"vite.config.js": 'export default { base: "/sub/" }',
+                           "src/api.js": 'a("http://localhost:8081");b("http://localhost:9000")'}, package)
+
+    assert "SvelteKit 화면은 아직 함께 배포할 수 없어요" in result.problem
+    assert (result.framework, result.out_dir) == ("vite", "dist")
