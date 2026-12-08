@@ -677,20 +677,37 @@ async def test_pipeline_fullstack_copy_error_hides_server_path(client, monkeypat
     assert "secret-dir" in caplog.text
 
 
-# 앱이 여럿인데 어느 것이 백엔드인지 모르는 레포 - 백엔드 둘, 앱 셋
+# 화면 + API 로 가를 수 없는 레포들 - 판별 규칙의 첫 앱이 백엔드인 모양
+GO_BACK={
+    **FRONT,
+    "server/go.mod": "module x\n\ngo 1.22\n",
+    "server/main.go": "package main\nfunc main() {}\n",
+    "server/Dockerfile": "FROM golang:1.22\n",
+}
+NEXT_SSR={
+    **BACK,
+    "web/package.json": json.dumps({"name": "w", "scripts": {"build": "next build", "start": "next start"},
+                                    "dependencies": {"next": "^15.0.0"}}),
+}
 TWO_BACKS={
     "api/requirements.txt": "fastapi\nuvicorn\n",
     "api/main.py": "from fastapi import FastAPI\napp=FastAPI()\n",
     "worker/requirements.txt": "fastapi\nuvicorn\n",
     "worker/main.py": "from fastapi import FastAPI\napp=FastAPI()\n",
 }
-THREE_APPS={**FULL, "worker/requirements.txt": "fastapi\n", "worker/main.py": "app=1\n"}
+# 첫 앱이 화면인데 백엔드를 골라 올릴 수 없는 모양 - 루트 화면 + Go 백엔드, 화면만 둘
+FRONT_FIRST_GO={
+    "package.json": VITE_PACKAGE,
+    "server/go.mod": "module x\n\ngo 1.22\n",
+    "server/main.go": "package main\nfunc main() {}\n",
+}
+TWO_FRONTS={"admin/package.json": VITE_PACKAGE, "client/package.json": VITE_PACKAGE}
 
 
-# '백엔드만'을 골랐는데 백엔드를 알 수 없으면 판별에서 멈춘다 - 화면일지도 모르는 첫 앱을 올리지 않는다
+# '백엔드만'을 골랐는데 올라갈 앱이 화면이면 판별에서 멈춘다
 @pytest.mark.asyncio
-@pytest.mark.parametrize("repo", [TWO_BACKS, THREE_APPS])
-async def test_pipeline_single_mode_without_backend_stops_at_analyzing(client, monkeypatch, repo):
+@pytest.mark.parametrize("repo, shown", [(FRONT_FIRST_GO, "루트"), (TWO_FRONTS, "admin/")])
+async def test_pipeline_single_mode_stops_when_front_would_be_built(client, monkeypatch, repo, shown):
     seen=stub_world(monkeypatch, repo)
     d_id=await create_deploy(client, app_mode="single")
 
@@ -698,7 +715,7 @@ async def test_pipeline_single_mode_without_backend_stops_at_analyzing(client, m
 
     deploy=await row(d_id)
     assert (deploy.status, deploy.error_step) == ("failed", "analyzing")
-    assert deploy.error_msg.startswith("'백엔드만 배포'를 할 수 없어요 - 어느 앱이 백엔드인지 알 수 없어요")
+    assert deploy.error_msg.startswith(f"'백엔드만 배포'를 할 수 없어요 - 배포될 {shown} 앱이 화면(정적 파일) 앱이고")
     assert seen["builds"] == [] and seen["creates"] == []
 
     # 레포를 고치고 다시 배포하면 새 커밋을 받는다
@@ -708,6 +725,20 @@ async def test_pipeline_single_mode_without_backend_stops_at_analyzing(client, m
 
     deploy=await row(d_id)
     assert (deploy.status, deploy.commit_sha, deploy.app_dir) == ("running", NEW_SHA, "backend"), deploy.error_msg
+
+
+# 올라갈 첫 앱이 화면이 아니면 가를 수 없는 레포여도 지금까지처럼 그 앱을 배포한다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repo, app_dir", [(GO_BACK, "server"), (NEXT_SSR, "backend"), (TWO_BACKS, "api")])
+async def test_pipeline_single_mode_deploys_first_app_when_it_is_not_a_front(client, monkeypatch, repo, app_dir):
+    seen=stub_world(monkeypatch, repo)
+    d_id=await create_deploy(client, app_mode="single")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.app_dir) == ("running", app_dir), deploy.error_msg
+    assert [folder for folder, _ in seen["builds"]] == [app_dir]
 
 
 # 앱이 하나인 레포는 '백엔드만'이어도 그대로 배포한다

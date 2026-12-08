@@ -38,7 +38,7 @@ logger=logging.getLogger(__name__)
 FRONT_BUILD_FAILED="화면 빌드에 실패했어요"
 STACK_COPY_FAILED="빌드용 복사본을 만들지 못했어요"
 STACK_WRITE_FAILED="빌드용 설정 파일을 만들지 못했어요"
-# '백엔드만'인데 백엔드를 알 수 없는 문구 머리 - 이어하기가 이 머리로 알아본다
+# '백엔드만'인데 화면 앱이 올라가게 되는 문구 머리 - 이어하기가 이 머리로 알아본다
 SINGLE_NO_BACK="'백엔드만 배포'를 할 수 없어요"
 
 # 배포 파이프라인 (M3)
@@ -241,7 +241,7 @@ class Deploy_Pipeline:
         if deploy.app_mode == 'fullstack' and (deploy.error_step == 'analyzing' or (
                 deploy.error_step == 'building' and (deploy.error_msg or '').startswith(FRONT_BUILD_FAILED))):
             return 'cloning'
-        # '백엔드만'이 백엔드를 못 찾아 멈춘 것도 레포를 고친 커밋이 필요하다
+        # '백엔드만'이 화면 앱이라 멈춘 것도 레포를 고친 커밋이 필요하다
         if (deploy.app_mode == 'single' and deploy.error_step == 'analyzing'
                 and (deploy.error_msg or '').startswith(SINGLE_NO_BACK)):
             return 'cloning'
@@ -290,11 +290,14 @@ class Deploy_Pipeline:
         return plan
 
 
-    # '백엔드만'은 앱이 여럿인데 백엔드를 알 수 없으면 멈춘다 - 화면일지도 모르는 첫 앱을 올리지 않는다. 앱이 하나면(plan 없음) 그대로
+    # '백엔드만'은 백엔드를 가려내지 못했고 올라갈 첫 앱이 화면이면 멈춘다. 첫 앱이 화면이 아니거나 앱이 하나면(plan 없음) 지금까지처럼
     @staticmethod
-    def pipeline_single_require(plan:Stack_Plan|None) -> None:
-        if plan is not None and plan.back is None:
-            raise ValueError(f"{SINGLE_NO_BACK} - 어느 앱이 백엔드인지 알 수 없어요 ({plan.reason})")
+    def pipeline_single_require(plan:Stack_Plan|None, repo_path:Path, detect:Repo_Detect) -> None:
+        if plan is None or plan.back is not None:
+            return
+        if detect.language == "node" and Stack_Service.services_stack_is_front(repo_path / detect.app_dir):
+            raise ValueError(f"{SINGLE_NO_BACK} - 배포될 {Stack_Service.services_stack_show(detect.app_dir)} 앱이 화면(정적 파일) 앱이고, "
+                             f"이 레포 모양에서는 백엔드를 골라 올릴 수 없어요 ({plan.reason})")
 
 
     # 복사본 만들기 (examples 면 분석용 예시 파일까지) -> 바꾼 줄. 409 가 아닌 오류에는 서버 경로가 섞일 수 있어 서버 로그에만 남긴다
@@ -500,8 +503,8 @@ class Deploy_Pipeline:
                 if fullstack:
                     plan=Deploy_Pipeline.pipeline_stack_require(plan)
                 else:
-                    Deploy_Pipeline.pipeline_single_require(plan)
-                if plan:
+                    await asyncio.to_thread(Deploy_Pipeline.pipeline_single_require, plan, repo_path, detect)
+                if plan and plan.back:
                     apps=[Repo_App(**detect.model_dump(exclude={"other_apps"})), *detect.other_apps]
                     detect=Repo_Detect(**plan.back.model_dump(),
                                        other_apps=[app for app in apps if app.app_dir != plan.back.app_dir])
