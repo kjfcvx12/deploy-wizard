@@ -62,6 +62,8 @@ class Deploy_Service:
 
         for deploy in deploys:
             deploy.env_pending=pending[deploy.d_id]
+            if deploy.app_mode == 'fullstack' and deploy.env_pending:
+                deploy.env_pending=len(await Deploy_Service.services_deploy_env_pending_names(db, deploy))
             deploy.open_incident_id, deploy.open_incident_status=open_states[deploy.d_id]
             deploy.database=databases.get(deploy.d_id)
 
@@ -81,12 +83,23 @@ class Deploy_Service:
         return deploy
 
 
+    # 값을 더 넣어야 하는 환경변수 이름 - 함께 배포의 PORT 는 컨테이너에 넣지 않으니 채울 값이 아니다 (M8)
+    @staticmethod
+    async def services_deploy_env_pending_names(db:AsyncSession, deploy:Deploy) -> list[str]:
+        names=await Env_Service.services_env_pending_names(db, deploy.d_id)
+        if deploy.app_mode == 'fullstack':
+            names=[name for name in names if name != "PORT"]
+        return names
+
+
     # 배포 d_id 조회 - u_id 를 주면 그 사용자 것만 (백그라운드는 주지 않는다)
     @staticmethod
     async def services_deploy_get_d_id(db: AsyncSession, d_id: int, u_id: int | None = None):
         deploy = await Deploy_Service.services_deploy_get_owned(db, d_id, u_id)
 
         deploy.env_pending=await Env_Service.services_env_pending_count(db, d_id)
+        if deploy.app_mode == 'fullstack' and deploy.env_pending:
+            deploy.env_pending=len(await Deploy_Service.services_deploy_env_pending_names(db, deploy))
         deploy.open_incident_id, deploy.open_incident_status=(await Incident_Service.services_incident_open_states(db, [d_id]))[d_id]
         deploy.database=(await Database_Service.services_database_read_many(db, [d_id])).get(d_id)
         return deploy
@@ -401,7 +414,7 @@ class Deploy_Service:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,
                                     detail='입력이 필요한 상태의 배포만 이어서 배포할 수 있습니다')
 
-            missing=await Env_Service.services_env_pending_names(db, d_id)
+            missing=await Deploy_Service.services_deploy_env_pending_names(db, deploy)
 
             if missing:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT,

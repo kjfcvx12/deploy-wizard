@@ -18,6 +18,8 @@ from features.envvars.services import Env_Service
 from features.advice.services import Advice_Service
 from features.incidents.recovery import Recovery_Service
 from features.repos.services import Repo_Service
+from features.databases.crud import Database_Crud
+from features.databases.scheme import Database_Need
 
 from recovery_helpers import (notified, aws_session, Fakes, make_deploy, make_incident, CUR_IMAGE, PREV_IMAGE)
 
@@ -87,14 +89,14 @@ async def fake_build_session(db, aws_account_id, cleanup=False):
 
 # 바깥(git·docker·ECR·ECS)을 가짜로 바꾸고 무엇을 받았는지 모은다. seen["repo"] 를 바꾸면 다음 클론의 내용이 바뀐다
 def stub_world(monkeypatch, repo:dict|None=None) -> dict:
-    seen={"repo": repo, "builds": [], "contexts": {}, "creates": [], "updates": [], "removed": []}
+    seen={"repo": repo, "sha": SHA, "builds": [], "contexts": {}, "creates": [], "updates": [], "removed": []}
 
     def clone(repo_url, branch, dest, on_line=None, token=None):
         if seen["repo"] is None:
             fail()
         Repo_Service.services_repo_remove(dest)
         write_files(dest, seen["repo"])
-        return SHA
+        return seen["sha"]
 
     def build(app_path, image_tag, support_level, on_line=None, extra_instruction=None):
         seen["builds"].append((app_path.name, image_tag))
@@ -513,3 +515,161 @@ async def test_pipeline_single_mode_resume_from_generating(client, monkeypatch):
 
     assert (await row(d_id)).status == "running"
     assert [folder for folder, _ in seen["builds"]] == ["service"]
+
+
+NEW_SHA="b" * 40
+
+
+# 화면 폴더의 빌드만 실패하게 한다. 돌려받은 목록을 비우면 다시 성공한다
+def break_front(monkeypatch, output:str="npm ERR! Missing script") -> list:
+    real_build=pipeline_module.Build_Service.services_build_image
+    broken=[True]
+
+    def build(app_path, *args, **kwargs):
+        real_build(app_path, *args, **kwargs)
+        if broken and app_path.name == "front":
+            raise pipeline_module.Proc_Error("명령 실패 (exit 1) :docker build", output)
+
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(build))
+    return broken
+
+
+# 함께 배포만 판별·화면 빌드 실패 뒤에 클론부터 다시 한다 - 앱 하나 배포의 이어하기는 그대로
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_mode, error_step, error_msg, expected", [
+    ("fullstack", "analyzing", "함께 배포를 할 수 없어요 - x", "cloning"),
+    ("fullstack", "building", "화면 빌드에 실패했어요. frontend/ 의 코드를 확인해 주세요", "cloning"),
+    ("fullstack", "building", "명령 실패 (exit 1) :docker build", "building"),
+    ("single", "analyzing", "x", "analyzing"),
+    (None, "analyzing", "x", "analyzing"),
+    ("single", "building", "화면 빌드에 실패했어요", "building"),
+])
+async def test_pipeline_resume_from_fullstack(client, app_mode, error_step, error_msg, expected):
+    d_id=await create_deploy(client, app_mode=app_mode)
+    await stub_progress(d_id, **saved(error_step=error_step, error_msg=error_msg))
+
+    assert await Deploy_Pipeline.pipeline_resume_from(d_id, await row(d_id)) == expected
+
+
+@pytest.mark.asyncio
+async def test_pipeline_fullstack_redeploy_after_analyzing_failure_takes_new_commit(client, monkeypatch):
+    seen=stub_world(monkeypatch, BACK)
+    d_id=await create_deploy(client, app_mode="fullstack")
+    await Deploy_Pipeline.pipeline_run(d_id)
+    assert (await row(d_id)).error_step == "analyzing"
+
+    seen.update(repo=FULL, sha=NEW_SHA)
+    assert (await client.post(f"/api/deploys/{d_id}/redeploy")).status_code < 300
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert deploy.status == "running", deploy.error_msg
+    assert deploy.commit_sha == NEW_SHA
+    assert [folder for folder, _ in seen["builds"]] == ["front", "back", "final"]
+
+
+# 떠 있는 함께 배포의 화면 빌드가 두 번 실패해도 DB·입력한 값·서비스가 쓰는 값은 그대로이고, 고친 커밋은 새로 받는다
+@pytest.mark.asyncio
+async def test_pipeline_fullstack_front_failure_keeps_database_and_values(client, monkeypatch):
+    seen=stub_world(monkeypatch, ROOT_BACK)
+    broken=break_front(monkeypatch)
+    monkeypatch.setattr(pipeline_module.Database_Service, "services_database_provision", staticmethod(fail))
+    monkeypatch.setattr(pipeline_module.Database_Service, "services_database_allow_task_sg",
+                        staticmethod(lambda *a, **kw: _done()))
+    secrets=[]
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_update",
+                        staticmethod(lambda *a, **kw: secrets.append((kw["secrets"], kw["environment"]))))
+
+    d_id=await create_deploy(client, app_mode="fullstack", db_mode="create")
+    await stub_progress(d_id, **saved(status="queued", app_dir=".", error_step=None, image_uri=IMAGE,
+                                      repository_name="deploy-wizard/r-1", service_arn="arn:svc"))
+    need=Database_Need(engine="postgres", env_style="url", env_names=["DATABASE_URL"])
+    async with AsyncSessionLocal() as db:
+        await Database_Crud.crud_database_create(db, {
+            "d_id": d_id, "engine": "postgres", "env_style": "url", "env_names": json.dumps(need.env_names),
+            "need_json": need.model_dump_json(), "identifier": f"dw-db-{d_id}", "state": "available",
+            "endpoint": "db.example", "port": 5432, "secret_arn": "arn:secret", "security_group_id": "sg-1"})
+        await db.commit()
+        await Env_Service.services_env_update(db, d_id, "APP_TITLE", Env_Update(value="hi", kind="config"))
+
+    for sha in (NEW_SHA, "c" * 40):
+        seen["sha"]=sha
+        await Deploy_Pipeline.pipeline_run(d_id)
+        deploy=await row(d_id)
+        assert (deploy.status, deploy.error_step, deploy.commit_sha) == ("failed", "building", sha), deploy.error_msg
+        snapshot=json.loads(deploy.live_snapshot)
+        assert (snapshot["commit_sha"], snapshot["status_before"], snapshot["back_port"]) == (SHA, "running", 9123)
+
+    broken.clear()
+    seen["sha"]="d" * 40
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.commit_sha) == ("running", "d" * 40), deploy.error_msg
+    async with AsyncSessionLocal() as db:
+        database=await Database_Crud.crud_database_get_by_d_id(db, d_id)
+    assert (database.state, database.identifier, database.secret_arn) == ("available", f"dw-db-{d_id}", "arn:secret")
+    assert len(secrets) == 1 and "DATABASE_URL" in secrets[0][0] and secrets[0][1]["APP_TITLE"] == "hi"
+
+
+async def _done():
+    return 0
+
+
+# 화면 빌드 로그의 이름은 백엔드 환경변수가 아니다
+@pytest.mark.asyncio
+async def test_pipeline_fullstack_front_failure_saves_no_env_names(client, monkeypatch):
+    stub_world(monkeypatch, FULL)
+    break_front(monkeypatch, "ReferenceError: GOOGLE_ID is not defined")
+    d_id=await create_deploy(client, app_mode="fullstack")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    assert (await row(d_id)).error_step == "building"
+    assert (await client.get(f"/api/deploys/{d_id}/env")).json() == []
+
+
+# 함께 배포의 값 없는 PORT 는 채울 값이 아니다 - 개수·목록·[이어서 배포] 모두. 앱 하나 배포는 지금처럼 막는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_mode, pending", [("fullstack", 0), (None, 1)])
+async def test_deploy_port_row_without_value(client, app_mode, pending):
+    d_id=await create_deploy(client, app_mode=app_mode)
+    await stub_progress(d_id, status="needs_input")
+    async with AsyncSessionLocal() as db:
+        read=await Env_Service.services_env_update(db, d_id, "PORT", Env_Update(kind="config"))
+
+    assert read.required is (pending == 1)
+    assert [env["required"] for env in (await client.get(f"/api/deploys/{d_id}/env")).json()] == [pending == 1]
+    assert (await client.get(f"/api/deploys/{d_id}")).json()["env_pending"] == pending
+    assert (await client.get("/api/deploys")).json()[0]["env_pending"] == pending
+
+    response=await client.post(f"/api/deploys/{d_id}/env/continue")
+    assert response.status_code == (409 if pending else 200), response.text
+
+
+# 복사본을 만들다 난 그 밖의 오류는 서버 경로를 남기지 않는다 - 자세한 내용은 서버 로그에만
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, fail_at", [("services_stack_prepare", 1), ("services_stack_prepare", 2),
+                                           ("services_stack_copy_examples", 1)])
+async def test_pipeline_fullstack_copy_error_hides_server_path(client, monkeypatch, caplog, name, fail_at):
+    stub_world(monkeypatch, FULL)
+    real=getattr(pipeline_module.Stack_Service, name)
+    calls=[]
+
+    def broken(*args):
+        calls.append(True)
+        if len(calls) != fail_at:
+            return real(*args)
+        if name == "services_stack_prepare":
+            raise HTTPException(status_code=500, detail="빌드용 복사본 만들기 실패 :/srv/secret-dir/x")
+        raise OSError("/srv/secret-dir/x")
+
+    monkeypatch.setattr(pipeline_module.Stack_Service, name, staticmethod(broken))
+    d_id=await create_deploy(client, app_mode="fullstack")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_step, deploy.error_msg) == ("failed", "analyzing", "빌드용 복사본을 만들지 못했어요")
+    assert not any("secret-dir" in log["message"] for log in await logs(client, d_id))
+    assert "secret-dir" in caplog.text

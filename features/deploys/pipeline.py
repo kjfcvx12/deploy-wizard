@@ -1,10 +1,11 @@
 import asyncio
 import json
+import logging
 import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import HTTPException
+from fastapi import HTTPException, status as http_status
 
 from shared.settings import settings
 from shared.database import AsyncSessionLocal
@@ -30,6 +31,12 @@ from features.notifications.services import Notification_Service
 from features.stacks.services import Stack_Service
 from features.stacks.render import Stack_Render_Service, STACK_PORT, STACK_HEALTH_PATH
 from features.stacks.scheme import Stack_Plan
+
+logger=logging.getLogger(__name__)
+
+# 함께 배포의 화면 빌드 실패 문구 머리 - 이어하기와 실패 처리가 이 머리로 알아본다 (explains 의 규칙도 같은 글)
+FRONT_BUILD_FAILED="화면 빌드에 실패했어요"
+STACK_COPY_FAILED="빌드용 복사본을 만들지 못했어요"
 
 # 배포 파이프라인 (M3)
 # 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> (DB 준비 ->) 배포
@@ -227,6 +234,10 @@ class Deploy_Pipeline:
         # 클론에서 실패했으면 새 커밋을 받지 못한 것 - 남은 예전 커밋·이미지로 이어 가면 옛 버전이 다시 배포된다 (2026-12-06 실제 확인)
         if deploy.error_step == 'cloning':
             return 'cloning'
+        # 함께 배포가 레포의 코드 때문에 멈췄으면(판별·화면 빌드) 고친 커밋을 받아야 한다
+        if deploy.app_mode == 'fullstack' and (deploy.error_step == 'analyzing' or (
+                deploy.error_step == 'building' and (deploy.error_msg or '').startswith(FRONT_BUILD_FAILED))):
+            return 'cloning'
         if deploy.error_step == 'analyzing':
             return 'analyzing'
         if not (deploy.language and deploy.support_level):
@@ -272,13 +283,26 @@ class Deploy_Pipeline:
         return plan
 
 
+    # 복사본 만들기 (examples 면 분석용 예시 파일까지) -> 바꾼 줄. 409 가 아닌 오류에는 서버 경로가 섞일 수 있어 서버 로그에만 남긴다
+    @staticmethod
+    async def pipeline_stack_copy(d_id:int, repo_path:Path, plan:Stack_Plan, workspace:Path, examples:bool=False) -> list[str]:
+        try:
+            changed=await asyncio.to_thread(Stack_Service.services_stack_prepare, repo_path, plan, workspace)
+            if examples:
+                await asyncio.to_thread(Stack_Service.services_stack_copy_examples, repo_path, plan, workspace)
+            return changed
+
+        except Exception as e:
+            if isinstance(e, HTTPException) and e.status_code == http_status.HTTP_409_CONFLICT:
+                raise ValueError(str(e.detail))
+            logger.warning("함께 배포 복사본 실패 d_id=%s : %s", d_id, mask_text(str(getattr(e, "detail", e))))
+            raise ValueError(STACK_COPY_FAILED)
+
+
     # 이미지를 만들 복사본 workspace/front·back 만들기 -> 백엔드 폴더. 바꾼 줄과 경고를 로그에 남긴다
     @staticmethod
     async def pipeline_stack_prepare(buffer:Deploy_Log_Buffer, repo_path:Path, plan:Stack_Plan, workspace:Path) -> Path:
-        try:
-            changed=await asyncio.to_thread(Stack_Service.services_stack_prepare, repo_path, plan, workspace)
-        except HTTPException as e:
-            raise ValueError(str(e.detail))
+        changed=await Deploy_Pipeline.pipeline_stack_copy(buffer.d_id, repo_path, plan, workspace)
 
         for line in changed:
             buffer.buffer_add(f"빌드용 복사본에서 바꿨어요 :{line}")
@@ -306,11 +330,11 @@ class Deploy_Pipeline:
     # 환경변수 이름과 DB 힌트. 함께 배포(plan)는 분석 화면과 같게 - 예시 파일까지 넣은 복사본을 따로 만들어 읽고 지우며, 화면 빌드 변수는 뺀다
     # 이미지를 만드는 복사본에는 .env* 를 넣지 않는다
     @staticmethod
-    async def pipeline_read_app(app_path:Path, repo_path:Path, plan:Stack_Plan|None, scan_path:Path) -> tuple[list[Env_Found], list[str]]:
+    async def pipeline_read_app(d_id:int, app_path:Path, repo_path:Path, plan:Stack_Plan|None,
+                                scan_path:Path) -> tuple[list[Env_Found], list[str]]:
         try:
             if plan:
-                await asyncio.to_thread(Stack_Service.services_stack_prepare, repo_path, plan, scan_path)
-                await asyncio.to_thread(Stack_Service.services_stack_copy_examples, repo_path, plan, scan_path)
+                await Deploy_Pipeline.pipeline_stack_copy(d_id, repo_path, plan, scan_path, examples=True)
                 app_path=scan_path / "back"
                 await asyncio.to_thread(Repo_Service.services_repo_normalize, app_path)
 
@@ -342,7 +366,7 @@ class Deploy_Pipeline:
         except Proc_Error as e:
             if Build_Service.services_build_docker_unreachable(e.output):
                 raise
-            raise Proc_Error(f"화면 빌드에 실패했어요. {Stack_Service.services_stack_show(plan.front.app_dir)} 의 코드를 "
+            raise Proc_Error(f"{FRONT_BUILD_FAILED}. {Stack_Service.services_stack_show(plan.front.app_dir)} 의 코드를 "
                              "확인해 주세요 (자동으로 고치지 않아요)", e.output)
 
 
@@ -468,7 +492,7 @@ class Deploy_Pipeline:
                                                   front_dir=plan.front.app_dir if fullstack else None)
 
             # 환경변수 이름 찾기 - 이름만 저장하고, 로그에도 개수만 남긴다
-            found, hints=await Deploy_Pipeline.pipeline_read_app(app_path, repo_path, plan if fullstack else None,
+            found, hints=await Deploy_Pipeline.pipeline_read_app(d_id, app_path, repo_path, plan if fullstack else None,
                                                                  settings.work_path / f"stack_{d_id}_scan")
             await Deploy_Pipeline.pipeline_save_envs(d_id, found)
             buffer.buffer_add(f"환경변수 {len(found)}개를 찾았습니다 (필수 {sum(1 for f in found if f.required)}개)")
@@ -770,7 +794,8 @@ class Deploy_Pipeline:
 
         # 값이 없어 죽은 변수 이름은 환경변수 목록에 남긴다 - 이름만, 실패하면 건너뛴다 (실패 처리를 막지 않는다)
         try:
-            names=Env_Service.services_env_names_from_error(f"{error_msg}\n{log_tail}")
+            # 화면 빌드 로그의 이름은 백엔드의 환경변수가 아니다
+            names=[] if error_msg.startswith(FRONT_BUILD_FAILED) else Env_Service.services_env_names_from_error(f"{error_msg}\n{log_tail}")
             if names:
                 async with AsyncSessionLocal() as db:
                     await Env_Service.services_env_save_found(db, d_id, [

@@ -201,8 +201,10 @@ class Env_Service:
 
     # 행 -> 응답 - 값은 복사하지 않고 있는지 없는지(has_value)만 담는다
     @staticmethod
-    def services_env_to_read(row:Deploy_Env_Var, needs_redeploy:bool=False) -> Env_Read:
-        return Env_Read(d_e_id=row.d_e_id, d_id=row.d_id, name=row.name, required=row.required, has_default=row.has_default,
+    def services_env_to_read(row:Deploy_Env_Var, needs_redeploy:bool=False, app_mode:str|None=None) -> Env_Read:
+        # 함께 배포의 PORT 는 컨테이너에 넣지 않는다 - 필수로 보이면 화면의 [이어서 배포]가 눌리지 않는다
+        required=row.required and not (app_mode == 'fullstack' and row.name == 'PORT')
+        return Env_Read(d_e_id=row.d_e_id, d_id=row.d_id, name=row.name, required=required, has_default=row.has_default,
                         kind=row.kind, source=row.source, source_hint=row.source_hint, status=row.status,
                         has_value=row.plain_value is not None or row.secret_ref is not None,
                         needs_redeploy=needs_redeploy)
@@ -236,9 +238,9 @@ class Env_Service:
     # 배포의 환경변수 목록 - 값은 싣지 않는다
     @staticmethod
     async def services_env_get_all(db:AsyncSession, d_id:int, u_id:int|None=None) -> list[Env_Read]:
-        await Env_Service.services_env_get_deploy(db, d_id, u_id)
+        deploy=await Env_Service.services_env_get_deploy(db, d_id, u_id)
         rows=await Env_Crud.crud_env_get_by_d_id(db, d_id)
-        return [Env_Service.services_env_to_read(row) for row in rows]
+        return [Env_Service.services_env_to_read(row, app_mode=deploy.app_mode) for row in rows]
 
 
     # 값 입력·종류 지정·건너뛰기 - 이름이 없으면 사용자가 직접 추가한 것으로 만든다
@@ -311,7 +313,8 @@ class Env_Service:
             await db.commit()
             # 값이 바뀌었거나, 건너뛰기로 컨테이너에 들어가는지 여부가 달라졌으면 다시 배포가 필요하다
             changed=value_changed or was_injected != Env_Service.services_env_is_injected(updated)
-            return Env_Service.services_env_to_read(updated, needs_redeploy=bool(deploy.service_arn) and changed)
+            return Env_Service.services_env_to_read(updated, needs_redeploy=bool(deploy.service_arn) and changed,
+                                                    app_mode=deploy.app_mode)
 
         except HTTPException:
             raise
@@ -342,7 +345,8 @@ class Env_Service:
             updated=await Env_Crud.crud_env_update(db, d_id, name, update_data)
 
             await db.commit()
-            return Env_Service.services_env_to_read(updated, needs_redeploy=bool(deploy.service_arn) and had_value)
+            return Env_Service.services_env_to_read(updated, needs_redeploy=bool(deploy.service_arn) and had_value,
+                                                    app_mode=deploy.app_mode)
 
         except HTTPException:
             raise
