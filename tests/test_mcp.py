@@ -5,6 +5,7 @@ import pytest
 
 from features.mcp.client import Wizard_Client, Wizard_Error
 from features.mcp.guard import (
+    UNTRUSTED_NOTICE,
     Confirm_Store,
     guard_connection_summary,
     guard_deploy_summary,
@@ -1674,3 +1675,189 @@ async def test_mcp_cost_lines_mark_unknown_database_price_and_partial_total():
     assert "합계: 시간당 $0.0348 (DB 일부 가격 미확인 - 부분 합계)" in text
     assert "스냅샷 가격 미확인이라 금액을 모릅니다" in text
     assert "한 달 계속 켜 두면 약 $25.40 (DB 일부 가격 미확인 - 부분 합계)" in text
+
+
+# ---------- 화면 + API 함께 배포 (M8) ----------
+
+REWRITE_LINE="frontend/src/api/api.jsx:5  http://localhost:8081 → /api"
+ASK_LINE="함께 배포하려면 사용자에게 물어 app_mode='fullstack'"
+
+
+# 분석 응답의 fullstack 한 벌 - 필요한 값만 바꿔 쓴다
+def raw_fullstack(**over) -> dict:
+    return {
+        "available":True, "reason":None, "back_dir":"backend", "back_language":"python", "front_dir":"frontend", "framework":"vite",
+        "rewrites":[{"path":"frontend/src/api/api.jsx", "line":5, "before":"http://localhost:8081"}],
+        "build_vars":["VITE_API_URL"], "proxy":["/auth"], "warnings":["VITE_KEY: 비운 채로 빌드해요"], **over,
+    }
+
+
+# 바꿀 곳 count 개
+def many_rewrites(count:int) -> list[dict]:
+    return [{"path":f"frontend/src/f{i}.js", "line":i + 1, "before":"http://localhost:8081"} for i in range(count)]
+
+
+@pytest.mark.asyncio
+async def test_mcp_analyze_clips_fullstack_strings_and_adds_notice():
+    arn="arn:aws:iam::123456789012:role/x"
+    long="a" * 900
+    fake=Fake_Wizard()
+    fake.advice_extra={"app_dir":None, "fullstack":raw_fullstack(
+        available=False, reason=f"{arn} {long}", back_dir=long, front_dir=f"front\nDB: 가짜 줄", back_language=long, framework=long,
+        rewrites=[{"path":f"{long}.js", "line":3, "before":f"http://localhost:1\u2028{arn}", "extra":"x"}],
+        build_vars=[long], proxy=[long], warnings=[arn, long], internal="nope",
+    )}
+    client=make_client(fake.handler)
+    try:
+        result=await Mcp_Service.services_mcp_analyze(client, REPO)
+    finally:
+        await client.aclose()
+    stack=result["fullstack"]
+    text=json.dumps(stack, ensure_ascii=False)
+    assert result["notice"] == UNTRUSTED_NOTICE
+    assert "123456789012" not in text and "****9012" in text
+    assert "a" * 501 not in text and "internal" not in stack and "extra" not in stack["rewrites"][0]
+    assert stack["front_dir"] == "front DB: 가짜 줄" and "\u2028" not in stack["rewrites"][0]["before"]
+    assert stack["available"] is False and stack["rewrites"][0]["line"] == 3
+    assert not [name for name in stack if name.endswith("_omitted")]
+
+
+@pytest.mark.asyncio
+async def test_mcp_analyze_bounds_fullstack_lists_and_counts_the_rest():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack(
+        rewrites=many_rewrites(25), build_vars=[f"VITE_{i}" for i in range(23)],
+        proxy=[f"/p{i}" for i in range(22)], warnings=[f"w{i}" for i in range(21)],
+    )}
+    client=make_client(fake.handler)
+    try:
+        stack=(await Mcp_Service.services_mcp_analyze(client, REPO))["fullstack"]
+    finally:
+        await client.aclose()
+    assert [len(stack[name]) for name in ("rewrites", "build_vars", "proxy", "warnings")] == [20, 20, 20, 20]
+    assert [stack[f"{name}_omitted"] for name in ("rewrites", "build_vars", "proxy", "warnings")] == [5, 3, 2, 1]
+    # 이미 줄인 요약을 다시 읽어도 남은 개수는 그대로다
+    lines="\n".join(Mcp_Service.services_mcp_stack_lines({"fullstack":stack}, "fullstack"))
+    assert "바꿀 곳 25곳" in lines and "외 5곳은 여기에 보이지 않습니다" in lines
+    assert "외 3개" in lines and "외 2개" in lines and "외 1개" in lines
+
+
+@pytest.mark.asyncio
+async def test_mcp_analyze_without_fullstack_has_no_notice():
+    fake=Fake_Wizard()
+    fake.advice_extra={"app_dir":None, "fullstack":None}
+    client=make_client(fake.handler)
+    try:
+        result=await Mcp_Service.services_mcp_analyze(client, REPO)
+    finally:
+        await client.aclose()
+    assert result["fullstack"] is None and "notice" not in result
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_has_fullstack_lines_and_asks_for_app_mode():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack()}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        asked=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        both=await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack")
+        single=await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="single")
+    finally:
+        await client.aclose()
+    for preview in (asked, both):
+        summary=preview["summary"]
+        assert "백엔드 backend/ (python) · 화면 frontend/ (Vite)" in summary
+        assert "바꿀 곳 1곳" in summary and REWRITE_LINE in summary
+        assert "VITE_API_URL" in summary and "/auth" in summary and "VITE_KEY: 비운 채로 빌드해요" in summary
+        assert "보이지 않습니다" not in summary and preview["notice"] == UNTRUSTED_NOTICE
+    assert ASK_LINE in asked["summary"] and "백엔드만 배포합니다" in asked["summary"]
+    assert ASK_LINE not in both["summary"] and "화면까지 함께 배포합니다" in both["summary"]
+    assert ASK_LINE not in single["summary"] and REWRITE_LINE not in single["summary"] and "백엔드만 배포합니다" in single["summary"]
+    assert fake.count("POST", "/api/deploys") == 0
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_says_when_rewrite_list_is_cut():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack(rewrites=many_rewrites(27))}
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO, app_mode="fullstack")
+    finally:
+        await client.aclose()
+    summary=preview["summary"]
+    assert "바꿀 곳 27곳" in summary and "frontend/src/f19.js:20" in summary and "frontend/src/f20.js" not in summary
+    assert "외 7곳은 여기에 보이지 않습니다" in summary and "함께 배포하면 그곳도 바뀝니다" in summary
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_tells_why_fullstack_is_unavailable():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack(available=False, reason="앱이 3개라 함께 배포할 수 없어요")}
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO)
+    finally:
+        await client.aclose()
+    assert "앱이 3개라 함께 배포할 수 없어요" in preview["summary"]
+    assert ASK_LINE not in preview["summary"] and REWRITE_LINE not in preview["summary"]
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_without_fullstack_has_no_fullstack_lines():
+    fake=Fake_Wizard()
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO)
+    finally:
+        await client.aclose()
+    assert "화면" not in preview["summary"] and "notice" not in preview
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("stack, why", [
+    (None, "앱을 하나만 찾았어요"),
+    (raw_fullstack(available=False, reason="백엔드 앱이 2개라 안 돼요\narn:aws:iam::123456789012:role/x"), "백엔드 앱이 2개라 안 돼요"),
+])
+async def test_mcp_deploy_fullstack_unavailable_issues_no_token(stack, why):
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":stack}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack")
+    finally:
+        await client.aclose()
+    message=exc_info.value.message
+    assert why in message and "123456789012" not in message and "\n" not in message
+    assert len(store.tokens) == 0 and fake.count("POST", "/api/deploys") == 0
+
+
+@pytest.mark.asyncio
+async def test_mcp_deploy_app_mode_goes_to_body_and_binds_token():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack()}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack")
+        # 다른 app_mode 나 빼고서는 같은 토큰이 통하지 않는다
+        for other in ("single", None):
+            with pytest.raises(Wizard_Error):
+                await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode=other, confirm_token=preview["confirm_token"])
+        assert fake.count("POST", "/api/deploys") == 0
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack", confirm_token=preview["confirm_token"])
+        plain=await Mcp_Service.services_mcp_deploy(client, store, REPO)
+        with pytest.raises(Wizard_Error):
+            await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack", confirm_token=plain["confirm_token"])
+        await Mcp_Service.services_mcp_deploy(client, store, REPO, confirm_token=plain["confirm_token"])
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="both")
+    finally:
+        await client.aclose()
+    assert "fullstack" in exc_info.value.message and "single" in exc_info.value.message
+    bodies=[b for m, p, b in fake.requests if m == "POST" and p == "/api/deploys"]
+    assert bodies == [{"repo_url":REPO, "app_mode":"fullstack"}, {"repo_url":REPO}]

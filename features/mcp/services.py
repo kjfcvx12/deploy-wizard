@@ -20,7 +20,7 @@ LIVE_STATUSES=frozenset({
 # wait_for_deploy 가 기다리다 멈추는 상태
 TERMINAL_STATUSES=frozenset({"running", "failed", "needs_input", "stopped", "deleted"})
 
-ADVICE_FIELDS=("tier", "confidence", "cpu", "memory", "cost", "reasons", "needs", "unknowns", "language", "support_level", "app_dir", "database")
+ADVICE_FIELDS=("tier", "confidence", "cpu", "memory", "cost", "reasons", "needs", "unknowns", "language", "support_level", "app_dir", "database", "fullstack")
 # 한 달 금액으로 보는 기간 이름 (가격 응답의 periods 라벨)
 MONTH_LABEL="한 달"
 NO_PRICE_LINE="가격을 가져오지 못했습니다 — 요금이 계속 나옵니다"
@@ -31,6 +31,13 @@ LOG_TAIL_MAX=200
 SERVER_AWS_DENIED="연결 블록 없이 배포할 수 없습니다 (이 서버는 서버 AWS 계정 사용을 허락하지 않았습니다). list_connections 로 AWS 가 연결된 블록을 고른 뒤 connection_id 를 넣어 주세요."
 TOKEN_ERROR="확인 토큰이 없거나 만료됐거나 이미 썼습니다. 미리보기부터 다시 하세요"
 CONFIRM_INSTRUCTION="사용자에게 이 내용을 보여 주고 명시적으로 승인을 받은 뒤에만 같은 도구를 confirm_token과 함께 다시 부르세요"
+APP_MODES=("single", "fullstack")
+# "화면 + API" 목록 하나에서 보이는 최대 개수 - 넘는 것은 몇 개인지만 알린다
+STACK_LIST_MAX=20
+STACK_TEXT_FIELDS=("reason", "back_dir", "back_language", "front_dir", "framework")
+STACK_LIST_FIELDS=("rewrites", "build_vars", "proxy", "warnings")
+FRAMEWORK_LABELS={"vite":"Vite", "cra":"CRA", "next":"Next.js"}
+ONE_APP_REASON="앱을 하나만 찾았어요 - 화면 1개와 백엔드 1개가 있어야 해요"
 DB_MODES=("create", "none")
 DB_POLICIES=("snapshot", "keep", "drop")
 # 삭제 방식별 한 줄 안내 - 미리보기가 이 말 그대로 보인다
@@ -98,6 +105,9 @@ class Mcp_Service:
             has_text=True
         if result.get("app_dir"):
             result["app_dir"]=guard_text_clip(result["app_dir"])
+            has_text=True
+        if result.get("fullstack"):
+            result["fullstack"]=Mcp_Service.services_mcp_stack_summary(result["fullstack"])
             has_text=True
         if has_text:
             result["notice"]=UNTRUSTED_NOTICE
@@ -286,6 +296,89 @@ class Mcp_Service:
             lines.append(f"DB 삭제 시: {DB_POLICY_NOTES[policy]}")
         return lines
 
+    # app_mode 가 있으면 담는다 - 값이 올바르지 않으면 Wizard_Error (미리보기·토큰·실행 본문이 같은 값을 쓴다)
+    @staticmethod
+    def services_mcp_app_options(app_mode:str|None) -> dict:
+        if app_mode is None:
+            return {}
+        if app_mode not in APP_MODES:
+            raise Wizard_Error("app_mode 는 fullstack(화면까지 함께 배포) 또는 single(앱 하나만 배포) 만 쓸 수 있습니다.")
+        return {"app_mode":app_mode}
+
+    # 레포에서 온 글 하나 - 줄바꿈을 없애(미리보기에 가짜 줄을 못 만들게) 마스킹·자른다
+    @staticmethod
+    def services_mcp_stack_text(value:str|None) -> str|None:
+        if value is None:
+            return None
+        return guard_text_clip(" ".join(str(value).splitlines()))
+
+    # 분석 응답의 fullstack 을 정해진 항목만 남겨 줄인다 - 긴 목록은 잘라 <이름>_omitted 에 남은 개수를 둔다 (다시 통과해도 같다)
+    @staticmethod
+    def services_mcp_stack_summary(raw:dict) -> dict:
+        text=Mcp_Service.services_mcp_stack_text
+        result={"available":raw.get("available") is True}
+        for name in STACK_TEXT_FIELDS:
+            result[name]=text(raw.get(name))
+        for name in STACK_LIST_FIELDS:
+            items=raw.get(name) or []
+            if name == "rewrites":
+                result[name]=[{"path":text(item.get("path")), "line":item.get("line"), "before":text(item.get("before"))}
+                              for item in items[:STACK_LIST_MAX]]
+            else:
+                result[name]=[text(item) for item in items[:STACK_LIST_MAX]]
+            omitted=(raw.get(f"{name}_omitted") or 0) + max(len(items) - STACK_LIST_MAX, 0)
+            if omitted:
+                result[f"{name}_omitted"]=omitted
+        return result
+
+    # 새 배포 미리보기의 "화면 + API" 줄들 - 함께 배포하면 무엇을 바꾸는지(사용자가 동의하는 목록) 보인다
+    @staticmethod
+    def services_mcp_stack_lines(advice:dict, app_mode:str|None) -> list[str]:
+        if not advice.get("fullstack"):
+            return []
+        stack=Mcp_Service.services_mcp_stack_summary(advice["fullstack"])
+        if not stack["available"]:
+            return [f"화면 + API: 함께 배포할 수 없어 앱 하나만 배포합니다 - {stack['reason'] or '이유를 알 수 없어요'}"]
+        if app_mode == "single":
+            return ["화면 + API: 백엔드만 배포합니다 (화면은 올라가지 않습니다)"]
+
+        back, front=("루트" if folder == "." else f"{folder}/" for folder in (stack["back_dir"], stack["front_dir"]))
+        framework=FRAMEWORK_LABELS.get(stack["framework"], stack["framework"])
+        lines=[f"화면 + API: 백엔드 {back} ({stack['back_language']}) · 화면 {front} ({framework})"]
+
+        omitted=stack.get("rewrites_omitted", 0)
+        total=len(stack["rewrites"]) + omitted
+        if total:
+            lines.append(f"바꿀 곳 {total}곳 (빌드용 복사본에서만 바꾸고 GitHub 레포는 그대로입니다)")
+            lines.extend(f"  {rule['path']}:{rule['line']}  {rule['before']} → /api" for rule in stack["rewrites"])
+            if omitted:
+                lines.append(f"  … 외 {omitted}곳은 여기에 보이지 않습니다. 함께 배포하면 그곳도 바뀝니다 (전체 목록은 웹 화면에서 확인하세요)")
+        for name, title in (("build_vars", "/api 를 넣는 빌드 변수"), ("proxy", "그대로 전달하는 개발 서버 중계 경로")):
+            if stack[name]:
+                rest=stack.get(f"{name}_omitted")
+                lines.append(f"{title}: {', '.join(stack[name])}" + (f" 외 {rest}개" if rest else ""))
+        lines.extend(f"화면 + API 주의: {warning}" for warning in stack["warnings"])
+        if stack.get("warnings_omitted"):
+            lines.append(f"화면 + API 주의: 외 {stack['warnings_omitted']}개는 생략했습니다")
+
+        if app_mode == "fullstack":
+            lines.append("화면까지 함께 배포합니다 (화면과 API 가 같은 주소)")
+        else:
+            lines.append("함께 배포하려면 사용자에게 물어 app_mode='fullstack' 을 함께 넘기세요. 안 넘기면 백엔드만 배포합니다")
+        return lines
+
+    # fullstack 을 골랐는데 분석이 함께 배포할 수 없다고 하면 Wizard_Error
+    @staticmethod
+    def services_mcp_stack_check(advice:dict, app_mode:str|None) -> None:
+        stack=advice.get("fullstack") or {}
+        if app_mode != "fullstack" or stack.get("available") is True:
+            return
+        reason=Mcp_Service.services_mcp_stack_text(stack.get("reason")) or ONE_APP_REASON
+        raise Wizard_Error(
+            "이 레포는 화면까지 함께 배포할 수 없습니다. app_mode 를 빼거나 'single' 로 다시 불러 주세요. "
+            f"이유 {UNTRUSTED_NOTICE}: {reason}"
+        )
+
     # 증설 값은 네 개를 모두 주거나 모두 빼야 한다 - 아니면 Wizard_Error
     @staticmethod
     def services_mcp_scaling_check(options:dict) -> None:
@@ -397,11 +490,13 @@ class Mcp_Service:
         scale_target:int|None=None,
         db_mode:str|None=None,
         db_delete_policy:str|None=None,
+        app_mode:str|None=None,
     ) -> dict:
         options=Mcp_Service.services_mcp_deploy_options(cpu, memory, planned_hours, min_tasks, max_tasks, scale_metric, scale_target)
         Mcp_Service.services_mcp_scaling_check(options)
         db_options=Mcp_Service.services_mcp_db_options(db_mode, db_delete_policy)
-        args={"repo_url":repo_url, "branch":branch, "connection_id":connection_id, **options, **db_options}
+        app_options=Mcp_Service.services_mcp_app_options(app_mode)
+        args={"repo_url":repo_url, "branch":branch, "connection_id":connection_id, **options, **db_options, **app_options}
         if confirm_token:
             Mcp_Service.services_mcp_consume(store, confirm_token, "deploy", args)
         await Mcp_Service.services_mcp_live_check(client, max_live)
@@ -424,10 +519,12 @@ class Mcp_Service:
                 body["github_installation_id"]=github_id
             body.update(options)
             body.update(db_options)
+            body.update(app_options)
             raw=await client.client_request("POST", "/api/deploys", json=body)
             return Mcp_Service.services_mcp_done(raw)
 
         advice=await Mcp_Service.services_mcp_analyze(client, repo_url, branch, github_id)
+        Mcp_Service.services_mcp_stack_check(advice, app_mode)
         estimate=await Mcp_Service.services_mcp_estimate(client, options, Mcp_Service.services_mcp_wants_database(advice, db_options))
         spec=f"추천 사양 {advice.get('tier') or '알 수 없음'}"
         if advice.get("cpu") and advice.get("memory"):
@@ -443,6 +540,9 @@ class Mcp_Service:
         db_lines=Mcp_Service.services_mcp_db_lines(advice, db_options)
         if db_lines:
             summary+="\n" + "\n".join(db_lines)
+        stack_lines=Mcp_Service.services_mcp_stack_lines(advice, app_mode)
+        if stack_lines:
+            summary+="\n" + "\n".join(stack_lines)
         warnings=[
             "ECR·ECS 서비스·ALB가 만들어지고 떠 있는 동안 요금이 계속 나옵니다.",
             "멈추거나 삭제하기 전까지 요금이 계속됩니다. 끝나면 stop_deploy 또는 delete_deploy 를 쓰세요.",
@@ -450,7 +550,10 @@ class Mcp_Service:
         if db_options.get("db_delete_policy") == "drop" and db_options.get("db_mode") != "none":
             warnings.append(DROP_WARNING + " (이 배포를 삭제할 때 delete_deploy 가 한 번 더 확인합니다)")
         warnings.extend(f"확인 필요: {guard_text_clip(item)}" for item in advice.get("unknowns") or [])
-        return Mcp_Service.services_mcp_preview(store, "deploy", args, summary, warnings)
+        preview=Mcp_Service.services_mcp_preview(store, "deploy", args, summary, warnings)
+        if stack_lines:
+            preview["notice"]=UNTRUSTED_NOTICE
+        return preview
 
     # 기존 배포에 하는 동작 하나 - 토큰 없이 부르면 미리보기, 토큰이 맞으면 실행 (새 서비스가 생기는 동작은 한도를 두 번 확인한다)
     @staticmethod

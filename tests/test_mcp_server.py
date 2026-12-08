@@ -562,3 +562,29 @@ async def test_server_deploy_tool_accepts_db_options(env):
     assert result.is_error is False and result.structured_content["status"] == "done"
     body=(await env.get("/api/deploys")).json()[0]
     assert body["db_mode"] == "create" and body["db_delete_policy"] == "keep"
+
+
+# 도구의 app_mode 가 미리보기 확인 문구를 거쳐 만든 배포까지 이어진다
+@pytest.mark.asyncio
+async def test_server_deploy_tool_accepts_app_mode(env, monkeypatch):
+    async def fake_analyze(client, repo_url, branch=None, github_installation_id=None):
+        return {"tier": "small", "language": "python", "unknowns": [], "fullstack": {
+            "available": True, "back_dir": "backend", "back_language": "python", "front_dir": "frontend", "framework": "vite",
+            "rewrites": [{"path": "frontend/src/api.js", "line": 3, "before": "http://localhost:8000"}],
+        }}
+
+    monkeypatch.setattr(Mcp_Service, "services_mcp_analyze", staticmethod(fake_analyze))
+    messages=[]
+
+    async def reading_accept(context, params):
+        messages.append(params.message)
+        return ElicitResult(action="accept", content={"ok": True})
+
+    async with Client(env.srv, mode="legacy", elicitation_callback=reading_accept) as c:
+        result=await c.call_tool("deploy", {"repo_url": REPO, "app_mode": "fullstack"})
+        tool=next(t for t in (await c.list_tools()).tools if t.name == "deploy")
+
+    assert result.is_error is False and result.structured_content["status"] == "done"
+    assert "frontend/src/api.js:3  http://localhost:8000 → /api" in messages[0]
+    assert "app_mode" in tool.description and "app_mode" in tool.input_schema["properties"]
+    assert (await env.get("/api/deploys")).json()[0]["app_mode"] == "fullstack"
