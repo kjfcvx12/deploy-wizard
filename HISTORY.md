@@ -72,6 +72,7 @@ Running record of progress and experiments. Terse English, newest first. One ent
 | 2026-12-09 | M7 | Published role template v7 to public S3, server points to it | was v5 | [worklog](docs/worklog/2026-12-09.md) |
 | 2026-12-09 | M7 | Browser check of web DB screens; fixed 5 wording/button issues (web+app) | web 304 / app 1643 tests pass | [worklog](docs/worklog/2026-12-09.md) |
 | 2026-12-09 | M8 | M8 front+back design written (single URL, nginx + backend) | design approved; next: implementation plan | [worklog](docs/worklog/2026-12-09.md) |
+| 2026-12-09 | M8 | M8 implementation plan written (14 tasks, 0-13) | found: resume from `generating` crashes (PermissionError), fix is Task 0 | [worklog](docs/worklog/2026-12-09.md) |
 
 ## Experiments
 
