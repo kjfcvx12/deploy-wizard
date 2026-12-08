@@ -1,3 +1,4 @@
+import { failedStepTitle } from '@features/deploys/ui/constants.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { HELP_TOPICS } from './helpTopics.js'
@@ -10,7 +11,7 @@ export default function ExplainCard({ explain, errorStep, errorMsg, hasResources
   return (
     <section className="card explain">
       <div className="row spread">
-        <h2>{explain?.summary || `${errorStep} 단계 실패`}</h2>
+        <h2>{explain?.summary || failedStepTitle(errorStep)}</h2>
         {explain && SOURCE_LABEL[explain.source] && (
           <span className="badge">{SOURCE_LABEL[explain.source]}{explain.cached ? ' (캐시)' : ''}</span>
         )}

@@ -141,3 +141,4 @@ Promote to official (write a template) at **4 successes out of 5 repos** for the
 | 2026-12-09 | Fix: `keep` delete left service DRAINING - revoke DB SG rule after service delete (template v7) | 1981 tests pass; real-AWS check pending |
 | 2026-12-09 | Real AWS check of `keep` fix with template v7 (delegated role) | rule revoked, service INACTIVE, ALB gone; test DB deleted |
 | 2026-12-09 | Published role template v7 to public S3, server points to it | was v5 |
+| 2026-12-09 | Browser check of web DB screens; fixed 5 wording/button issues (web+app) | web 304 / app 1643 tests pass |

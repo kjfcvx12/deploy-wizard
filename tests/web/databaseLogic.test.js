@@ -6,8 +6,9 @@ const {
   dbPolicyLabel, dbPolicyHelp, dbDeleteResult, dbStateLabel, dbStatusBadge, dbNeedsQuestion, dbAnswerPayload,
   dbDropConfirmOk, dbCardSummary, dbCostLines, dbLeftoverItems, dbLeftoverText, dbHasLive, dbCanRetryStop,
   dbAdviceCreatable, dbCreateOptions, dbDeleteQuery, dbShowsStep, dbDeleteChoice, withoutDbComponents,
+  dbDeleteLead, dbHasResources,
 } = await import('../../features/deploys/ui/databaseLogic.js')
-const { STATUS_LABEL, STEPS, PROGRESS } = await import('../../features/deploys/ui/constants.js')
+const { STATUS_LABEL, STEPS, PROGRESS, failedStepTitle } = await import('../../features/deploys/ui/constants.js')
 
 test('dbPolicyLabel: three policies and unknown values', () => {
   assert.equal(dbPolicyLabel('snapshot'), '스냅샷 남기고 삭제 (기본)')
@@ -291,4 +292,37 @@ test('dbDeleteChoice: the recorded policy or snapshot', () => {
   assert.equal(dbDeleteChoice({ delete_policy: 'keep' }), 'keep')
   assert.equal(dbDeleteChoice({ delete_policy: 'weird' }), 'snapshot')
   assert.equal(dbDeleteChoice(null), 'snapshot')
+})
+
+test('dbDeleteLead: never says every charge stops while something of the DB is kept', () => {
+  assert.match(dbDeleteLead(false, 'snapshot'), /요금이 모두 멈춥니다/)
+  assert.match(dbDeleteLead(true, 'drop'), /요금이 모두 멈춥니다/)
+  for (const policy of ['keep', 'snapshot', 'zzz', null]) {
+    assert.doesNotMatch(dbDeleteLead(true, policy), /모두 멈/)
+    assert.match(dbDeleteLead(true, policy), /계속 나옵니다\. 되돌릴 수 없습니다\./)
+  }
+  assert.match(dbDeleteLead(true, 'keep'), /DB·스냅샷의 요금/)
+  assert.match(dbDeleteLead(true, 'snapshot'), /스냅샷·비밀의 보관 요금/)
+})
+
+test('dbHasResources: a live database alone is something to clean up', () => {
+  assert.equal(dbHasResources({ database: { state: 'failed' } }), true)
+  assert.equal(dbHasResources({ image_uri: 'x' }), true)
+  assert.equal(dbHasResources({ service_arn: 'x' }), true)
+  assert.equal(dbHasResources({ database: { state: 'detected' } }), false)
+  assert.equal(dbHasResources({}), false)
+})
+
+test('failedStepTitle: step labels, not internal names', () => {
+  assert.equal(failedStepTitle('provisioning_db'), 'DB 준비 단계 실패')
+  assert.equal(failedStepTitle('building'), '빌드 단계 실패')
+  assert.equal(failedStepTitle('mystery'), 'mystery 단계 실패')
+  assert.equal(failedStepTitle(null), '배포 실패')
+})
+
+test('createdResources: the database and its secret are listed when the estimate includes a database', async () => {
+  const { createdResources, CREATED_RESOURCES } = await import('../../features/pricing/ui/constants.js')
+  assert.deepEqual(createdResources(false), CREATED_RESOURCES)
+  assert.equal(createdResources(true).length, CREATED_RESOURCES.length + 1)
+  assert.match(createdResources(true).at(-1), /RDS PostgreSQL.*비밀/)
 })

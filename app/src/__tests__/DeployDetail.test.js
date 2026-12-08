@@ -176,8 +176,13 @@ describe('배포 상세 화면 - 상태별 화면', () => {
 
   test('failed: 해설이 없으면 단계 이름으로 제목을 만들고, 만든 리소스가 없으면 정리 버튼이 없다', async () => {
     await open({ ...failedDeploy, explain: null, service_arn: null, image_uri: null })
-    expect(screen.getByText('building 단계 실패')).toBeTruthy()
+    expect(screen.getByText('빌드 단계 실패')).toBeTruthy()
     expect(screen.queryByText('만들어진 리소스 정리')).toBeNull()
+  })
+
+  test('failed: 서비스·이미지가 없어도 DB 가 남아 있으면 정리 버튼이 있다 (DB 삭제가 실패한 뒤 다시 지울 길)', async () => {
+    await open({ ...failedDeploy, service_arn: null, image_uri: null, database: { state: 'available', engine: 'postgres' } })
+    expect(screen.getByText('만들어진 리소스 정리')).toBeTruthy()
   })
 
   test('needs_input: 안내 문구, 대기 단계 표시, 다시 배포·멈춤은 숨기고 삭제는 둔다', async () => {

@@ -43,3 +43,6 @@ export const showsEnvCard = (status) => ENV_CARD_STATUSES.includes(status)
 export const DEPLOY_NOT_FOUND_TEXT = '배포를 찾을 수 없습니다. 이미 삭제된 배포일 수 있습니다.'
 
 export const repoName = (repo_url) => repo_url.replace('https://github.com/', '')
+
+// 실패 제목 - 해설이 없을 때 내부 단계 이름 대신 화면에 쓰는 이름으로
+export const failedStepTitle = (errorStep) => (errorStep ? `${STEPS.find((step) => step.key === errorStep)?.label ?? errorStep} 단계 실패` : '배포 실패')

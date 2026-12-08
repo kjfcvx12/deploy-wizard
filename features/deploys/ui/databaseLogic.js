@@ -196,3 +196,14 @@ export function dbShowsStep(deploy) {
   if (!deploy) return false
   return deploy.db_mode === 'create' || deploy.status === 'provisioning_db' || (deploy.status === 'failed' && deploy.error_step === 'provisioning_db')
 }
+
+// 삭제 창 첫 문장 - DB 를 남기거나 스냅샷을 남기면 요금이 계속 나오니 "모두 멈춘다"고 하지 않는다
+export function dbDeleteLead(hasLive, policy) {
+  const removed = 'AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져'
+  if (!hasLive || policy === 'drop') return `${removed} 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.`
+  const left = policy === 'keep' ? '남기는 DB·스냅샷의 요금' : '남기는 스냅샷·비밀의 보관 요금'
+  return `${removed} 그 요금은 멈추지만, ${left}은 계속 나옵니다. 되돌릴 수 없습니다.`
+}
+
+// 지울 것이 남은 배포인가 - 서비스·이미지가 없어도 DB 가 남아 있으면 정리할 수 있어야 한다 (DB 삭제가 실패한 뒤 다시 지울 길)
+export const dbHasResources = (deploy) => Boolean(deploy?.service_arn || deploy?.image_uri) || dbHasLive(deploy?.database)

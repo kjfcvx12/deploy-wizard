@@ -125,3 +125,18 @@ describeIf('웹 databaseLogic.js 와 같은 동작', () => {
     }
   })
 })
+
+describeIf('웹 databaseLogic.js 와 같은 삭제 안내·정리 대상', () => {
+  const web = hasWeb ? loadWeb() : {}
+
+  test('삭제 창 첫 문장과 정리할 자원 판단이 같다', () => {
+    for (const hasLive of [true, false]) {
+      for (const policy of [...(web.DB_POLICIES ?? []), 'zzz', null]) {
+        expect(appLogic.dbDeleteLead(hasLive, policy)).toBe(web.dbDeleteLead(hasLive, policy))
+      }
+    }
+    for (const deploy of [{}, null, { image_uri: 'i' }, { service_arn: 's' }, { database: { state: 'failed' } }, { database: { state: 'detected' } }]) {
+      expect(appLogic.dbHasResources(deploy)).toBe(web.dbHasResources(deploy))
+    }
+  })
+})

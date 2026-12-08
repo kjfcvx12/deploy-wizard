@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { StyleSheet, TextInput, View } from 'react-native'
 import { Text } from './Text'
-import { dbDeleteChoice, dbDropConfirmOk } from '../databaseLogic'
+import { dbDeleteChoice, dbDeleteLead, dbDropConfirmOk } from '../databaseLogic'
 import { monoFont, radius, spacing, useColors, wrapAnywhere } from '../theme'
 import PolicyChoice from './PolicyChoice'
 import { Button, Card, Notice } from './ui'
@@ -26,7 +26,7 @@ export default function DeleteDbPanel({ deploy, name, busy, error, onDelete, onC
   return (
     <Card testID="delete-db-panel" style={[styles.stack, { borderColor: colors.err }]}>
       <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>이 배포를 삭제할까요?</Text>
-      <Text style={[styles.body, { color: colors.text }]}>AWS에 만든 ECS 서비스와 ECR 이미지가 함께 지워져 이 배포의 요금이 모두 멈춥니다. 되돌릴 수 없습니다.</Text>
+      <Text style={[styles.body, { color: colors.text }]}>{dbDeleteLead(true, policy)}</Text>
 
       <Text style={[styles.strong, { color: colors.text }]}>데이터베이스는 어떻게 할까요?</Text>
       <PolicyChoice value={policy} onChange={choose} disabled={busy} showHelp="all" />

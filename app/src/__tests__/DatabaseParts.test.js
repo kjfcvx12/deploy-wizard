@@ -6,7 +6,7 @@ import DatabaseQuestionCard from '../components/DatabaseQuestionCard'
 import DeleteDbPanel from '../components/DeleteDbPanel'
 import DbCostLines from '../components/DbCostLines'
 import StepProgress from '../components/StepProgress'
-import { dbPolicyHelp, dbPolicyLabel } from '../databaseLogic'
+import { dbDeleteLead, dbPolicyHelp, dbPolicyLabel } from '../databaseLogic'
 
 jest.mock('../api', () => ({
   deployApi: { stopDatabase: jest.fn(), answerDatabase: jest.fn() },
@@ -221,6 +221,14 @@ describe('DeleteDbPanel', () => {
   test('기록된 방식이 keep 이면 keep 이 처음 골라져 있다', async () => {
     await render(<DeleteDbPanel deploy={{ ...deploy, database: { ...DB, delete_policy: 'keep' } }} name={NAME} onDelete={jest.fn()} onCancel={jest.fn()} />)
     expect(screen.getByRole('radio', { name: dbPolicyLabel('keep') }).props.accessibilityState.checked).toBe(true)
+  })
+
+  test('첫 문장은 고른 방식에 맞춰 바뀐다 - 남기는 것이 있으면 요금이 모두 멈춘다고 하지 않는다', async () => {
+    await render(<DeleteDbPanel deploy={deploy} name={NAME} onDelete={jest.fn()} onCancel={jest.fn()} />)
+    expect(screen.getByText(dbDeleteLead(true, 'snapshot'))).toBeTruthy()
+    await fireEvent.press(screen.getByRole('radio', { name: dbPolicyLabel('keep') }))
+    expect(screen.getByText(dbDeleteLead(true, 'keep'))).toBeTruthy()
+    expect(screen.queryByText(/요금이 모두 멈춥니다/)).toBeNull()
   })
 
   test('snapshot·keep 은 이름 입력 없이 바로 삭제한다', async () => {
