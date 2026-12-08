@@ -97,6 +97,50 @@ def test_stack_is_front_env_prefix(tmp_path, start, expected):
     assert Stack_Service.services_stack_is_front(path) is expected
 
 
+@pytest.mark.parametrize("package", [
+    # Vite SSR 템플릿
+    {"scripts": {"dev": "node server", "preview": "cross-env NODE_ENV=production node server",
+                 "build": "npm run build:client && npm run build:server"},
+     "dependencies": {"express": "4"}, "devDependencies": {"vite": "5"}},
+    {"main": "server.js", "scripts": {"build": "vite build"},
+     "dependencies": {"express": "4"}, "devDependencies": {"vite": "5"}},
+    {"scripts": {"build": "tsc"}, "dependencies": {"express": "4"}, "devDependencies": {"vite": "5"}},
+    *({"scripts": {"build": "vite build"}, "dependencies": {name: "1"}, "devDependencies": {"vite": "5"}}
+      for name in ("fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi")),
+    *({"scripts": {"build": "vite build"}, "devDependencies": {"@sveltejs/kit": "2", adapter: "5", "vite": "5"}}
+      for adapter in ("@sveltejs/adapter-node", "@sveltejs/adapter-auto")),
+    *({"scripts": {"build": "vite build", "start": start}, "devDependencies": {"vite": "5"}}
+      for start in ("vite & node server.js", "serve dist & node api.js", "serve -s dist && node api.js",
+                    "vite --host; node api.js", "http-server dist | node log.js", "vite&node server.js")),
+])
+def test_stack_is_front_rejects_node_servers(tmp_path, package):
+    assert Stack_Service.services_stack_is_front(package_dir(tmp_path, package)) is False
+
+
+def test_stack_is_front_sveltekit_static(tmp_path):
+    path=package_dir(tmp_path, {"scripts": {"build": "vite build"},
+                                "devDependencies": {"@sveltejs/kit": "2", "@sveltejs/adapter-static": "3", "vite": "5"}})
+
+    assert Stack_Service.services_stack_is_front(path) is True
+
+
+# create-next-app 기본 scripts
+NEXT_DEFAULT={"dev": "next dev", "build": "next build", "start": "next start", "lint": "next lint"}
+
+
+@pytest.mark.parametrize("scripts,config,expected", [
+    (NEXT_DEFAULT, 'export default { output: "export" }', True),
+    ({**NEXT_DEFAULT, "build": "next build && next export"}, "export default {}", True),
+    (NEXT_DEFAULT, "export default {}", False),
+    ({**NEXT_DEFAULT, "start": "node server.js"}, 'export default { output: "export" }', False),
+    ({**NEXT_DEFAULT, "start": "next start & node api.js"}, 'export default { output: "export" }', False),
+])
+def test_stack_is_front_next_default_scripts(tmp_path, scripts, config, expected):
+    path=package_dir(tmp_path, {"scripts": scripts, "dependencies": {"next": "14"}}, {"next.config.mjs": config})
+
+    assert Stack_Service.services_stack_is_front(path) is expected
+
+
 def test_stack_is_front_next_export(tmp_path):
     by_script=package_dir(tmp_path / "a", {"scripts": {"build": "next build && next export"},
                                            "dependencies": {"next": "13"}})

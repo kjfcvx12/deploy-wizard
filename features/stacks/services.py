@@ -7,9 +7,15 @@ from features.stacks.scan import Stack_Scan_Service
 from features.stacks.scheme import Stack_Plan, Stack_Summary
 
 
-# 화면 앱의 start 명령 - 개발 서버나 파일 서버만. vite 는 뒤에 옵션만 온다 (vite build && node ... 는 서버)
-FRONT_START_RE=re.compile(r"\s*(?:(?:react-scripts start|craco start|(?:npx )?serve|http-server)(?![^\s&;|])"
-                          r"|vite(?: dev| preview)?(?=\s*(?:$|[&;|])|\s+-))")
+# 화면 앱의 start 명령 - 개발 서버나 파일 서버만. vite 는 뒤에 옵션만 온다 (vite build 는 서버를 띄우지 않는다)
+FRONT_START_RE=re.compile(r"\s*(?:(?:react-scripts start|craco start|(?:npx )?serve|http-server)(?!\S)"
+                          r"|vite(?: dev| preview)?(?=\s*$|\s+-))")
+# 정적 export 인 next 의 기본 start
+NEXT_START_RE=re.compile(r"\s*next start(?!\S)")
+# 다른 명령을 이어 붙인 start 는 서버를 함께 띄울 수 있다
+CHAIN_RE=re.compile(r"[&;|]")
+# start 가 없어도 이 의존성이 있으면 서버다
+SERVER_DEPS={"express", "fastify", "koa", "@nestjs/core", "hono", "@hapi/hapi"}
 # start 앞의 cross-env 와 NAME=값 - 떼고 나서 위의 모양을 본다
 ENV_PREFIX_RE=re.compile(r"""\s*(?:(?:cross-env|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'&;|]*))\s+)*""")
 NEXT_CONFIGS=("next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs")
@@ -50,16 +56,30 @@ class Stack_Service:
         scripts=Stack_Scan_Service.services_stack_scan_scripts(data)
         build=scripts.get("build")
         start=scripts.get("start")
-        if not build or (start and not FRONT_START_RE.match(start, ENV_PREFIX_RE.match(start).end())):
+        if not build:
             return False
 
+        # 1. 빌드 결과가 파일뿐인 도구인지
         deps=Stack_Service.services_stack_deps(data)
-        if "nuxt" in deps:
+        if "nuxt" in deps or ("@sveltejs/kit" in deps and "@sveltejs/adapter-static" not in deps):
             return False
-        if Stack_Scan_Service.services_stack_scan_framework(data) == "next":
-            return "next export" in build or Stack_Service.services_stack_is_next_export(app_path)
 
-        return "vite" in deps or "react-scripts" in deps
+        is_next=Stack_Scan_Service.services_stack_scan_framework(data) == "next"
+        if is_next:
+            if "next export" not in build and not Stack_Service.services_stack_is_next_export(app_path):
+                return False
+        elif "vite" not in deps and "react-scripts" not in deps:
+            return False
+
+        # 2. start 가 서버를 띄우지 않는지
+        if not start:
+            return not deps & SERVER_DEPS
+
+        command=start[ENV_PREFIX_RE.match(start).end():]
+        if CHAIN_RE.search(command):
+            return False
+
+        return bool(FRONT_START_RE.match(command) or (is_next and NEXT_START_RE.match(command)))
 
 
     # 레포 루트에서 앱 폴더까지 심볼릭 링크가 끼어 있는지
