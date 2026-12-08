@@ -1426,7 +1426,7 @@ async def test_mcp_deploy_preview_has_database_lines():
     # 이 도구로는 배포 중 DB 질문에 답할 수 없다 - 미리 고르지 않으면 needs_input 에서 멈춘다고 알리고 db_mode 를 넘기라고 한다
     assert "db_mode='create'" in asked["summary"] and "db_mode='none'" in asked["summary"] and "needs_input" in asked["summary"]
     assert "질문에 답할 수 없어요" not in created["summary"] and "질문에 답할 수 없어요" not in skipped["summary"]
-    assert "삭제 시: 삭제하면 DB는 지우고 최종 스냅샷만 남깁니다" in asked["summary"]
+    assert "삭제 시: 삭제하면 DB는 지우고 최종 스냅샷을 남깁니다" in asked["summary"]
 
     assert "RDS PostgreSQL(db.t4g.micro)을 새로 만들어 연결합니다" in created["summary"] and "DB 요금이 따로" in created["summary"]
     assert "DB 삭제 시: 삭제해도 DB는 그대로 남깁니다" in created["summary"] and "요금이 계속 나옵니다" in created["summary"]
@@ -1482,7 +1482,7 @@ async def test_mcp_analyze_keeps_database_line():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("policy, note", [
-    ("snapshot", "DB는 지우고 최종 스냅샷만 남깁니다"),
+    ("snapshot", "DB는 지우고 최종 스냅샷을 남깁니다"),
     ("keep", "DB는 그대로 남깁니다"),
 ])
 async def test_mcp_delete_preview_shows_policy_and_result(policy, note):

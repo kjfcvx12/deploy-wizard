@@ -58,7 +58,7 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 4: ecs:RegisterTaskDefinition, ecs:CreateGateway, ecs:AssociateGatewayWithCluster - Express Mode 가 호출한 쪽 권한으로 부르는 동작 (2026-12-06)
 # 5: cloudwatch:DescribeAlarms, ecs:DescribeServices (읽기 전용) - 자동 복구의 배포 경보 대기, 연결된 계정의 INACTIVE 서비스 거르기 (2026-12-06)
 # 6: RDS·EC2 보안그룹·Secrets Manager 권한(우리 이름 접두어·태그로 좁힘), 실행 역할의 우리 비밀 읽기 - DB 기능 (2026-12-07)
-TEMPLATE_VERSION=6
+TEMPLATE_VERSION=7
 # DB 를 만들 수 있는 가장 낮은 템플릿 버전 - 이보다 낮은 연결 계정은 DB 단계에서 멈춘다
 DB_TEMPLATE_VERSION=6
 TEMPLATE_VERSION_TAG="template-version"

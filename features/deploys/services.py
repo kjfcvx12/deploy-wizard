@@ -534,7 +534,10 @@ class Deploy_Service:
                     await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "deleted", "endpoint": None, "running_since": None})
                     await db.commit()
                     snapshot_id=(result or {}).get("snapshot_id")
-                    buffer.buffer_add("DB 삭제를 마쳤어요" + (f" (스냅샷 {snapshot_id})" if snapshot_id else "") + ". 배포 삭제가 끝났어요")
+                    if (result or {}).get("policy") == "keep":
+                        buffer.buffer_add("DB는 그대로 두었어요 - DB 요금이 계속 나와요 (AWS 콘솔의 RDS 에서 직접 지워야 멈춰요). 배포 삭제가 끝났어요")
+                    else:
+                        buffer.buffer_add("DB 삭제를 마쳤어요" + (f" (스냅샷 {snapshot_id})" if snapshot_id else "") + ". 배포 삭제가 끝났어요")
                 except Exception as e:
                     await db.rollback()
                     # 서비스·이미지는 이미 지웠다 - 배포는 삭제로 표시하지 않고 원래 상태로 두어 같은 요청을 다시 하면 이어서 지운다
@@ -547,6 +550,16 @@ class Deploy_Service:
         finally:
             finished.set()
             await flusher
+
+
+    # 서비스 삭제 - 지운 뒤 DB 접속 허용 규칙까지 거둔다. 거두지 못하면 배포 로그에 경고를 남긴다 (커밋은 부른 쪽)
+    @staticmethod
+    async def services_deploy_service_delete(db:AsyncSession, session, deploy, service_arn:str, step:str) -> None:
+        groups=await Database_Service.services_database_task_groups(db, session, deploy, service_arn)
+        await asyncio.to_thread(Express_Service.services_express_delete, session, service_arn)
+        warning=await Database_Service.services_database_revoke_task_groups(db, session, deploy, groups)
+        if warning:
+            await Deploy_Crud.crud_deploy_log_create_many(db, [{"d_id": deploy.d_id, "step": step, "level": "warn", "message": mask_text(warning)}])
 
 
     # 멈춤 - 요금이 나가는 ECS 서비스만 내린다. 이미지와 기록은 남겨 [다시 켜기]가 빌드 없이 끝나게 한다. 사용자가 확인한 뒤에만 부른다
@@ -562,7 +575,7 @@ class Deploy_Service:
                                     detail='떠 있는 배포만 멈출 수 있습니다')
 
             session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
-            await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
+            await Deploy_Service.services_deploy_service_delete(db, session, deploy, deploy.service_arn, "stopped")
 
             # 서비스는 이미 내렸다 - 바로 stopped 로 기록한다 (서비스 없는 배포가 running 으로 남아 헬스체크·자동 복구가 도는 것을 막는다)
             update_deploy=await Deploy_Crud.crud_deploy_update(db, d_id, {"status": "stopped", "service_arn": None, "endpoint": None, "running_since": None, "live_snapshot": None})
@@ -844,7 +857,7 @@ class Deploy_Service:
 
                 if deploy.service_arn:
                     if not dry_run:
-                        await asyncio.to_thread(Express_Service.services_express_delete, session, deploy.service_arn)
+                        await Deploy_Service.services_deploy_service_delete(db, session, deploy, deploy.service_arn, "stopped")
 
                     service_ok=True
                     update_data.update({"service_arn": None, "endpoint": None, "running_since": None, "live_snapshot": None})
@@ -954,7 +967,7 @@ class Deploy_Service:
                 session=await Deploy_Service.services_deploy_session(db, deploy, cleanup=True)
 
                 if service_arn:
-                    await asyncio.to_thread(Express_Service.services_express_delete, session, service_arn)
+                    await Deploy_Service.services_deploy_service_delete(db, session, deploy, service_arn, "deleting")
                     deleted.append(service_arn)
 
                 if repository_name:

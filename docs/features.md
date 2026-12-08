@@ -98,7 +98,7 @@
 - **훅**: [멈춤]=서비스 삭제 뒤 스냅샷→DB 삭제, [다시 켜기]=`provisioning_db` 복원(보안그룹이 새로 생기므로 `allow_from` 다시) 뒤 `running`이면 이전 멈춤 스냅샷 정리(하드 룰 3 (c)), [삭제]=`snapshot`(기본, 비밀 남김)·`keep`·`drop`(스냅샷·비밀 지움, 한 번 더 확인), `session_end.py`=멈춤과 같은 길(비밀·스냅샷은 남김), `cleanup.py`=태그 자원을 순서대로 지움.
 - **`deploys.live_snapshot`**: 재배포 중 DB 질문을 [취소]하면 이미 떠 있는 서비스를 `running`으로 되돌려야 해서, 재배포 시작 때 서비스의 실제 값(이미지·커밋·포트·헬스)을 JSON으로 저장해 둔다. 되돌릴 값이 믿을 수 없으면 `failed`(`error_step=deploying`)로 둔다.
 - **의존**: `databases -> shared/*`만. `deploys`(파이프라인·서비스·라우터)·`advice`·`incidents/recovery`(재시작·되돌리기 때도 같은 DB 값을 넣는다)가 services 로만 부른다. 자세한 방향은 [`architecture.md`](./architecture.md) "의존 방향".
-- 비밀번호는 로그·DB·LLM·응답 어디에도 평문으로 없다(`mask_text`, 하드 룰 6). 위임 역할 권한은 템플릿 v6.
+- 비밀번호는 로그·DB·LLM·응답 어디에도 평문으로 없다(`mask_text`, 하드 룰 6). 위임 역할 권한은 템플릿 v7. 서비스를 지우는 모든 길(멈춤·삭제·작업 종료)은 `services_deploy_service_delete` 를 거친다 - 지운 뒤 DB 보안그룹의 작업 보안그룹 허용 규칙만 거둔다.
 
 ### accounts (M6, 진행 중)
 - **AWS 연결 완료**: `POST /aws`로 `external_id` 발급 → 사용자가 스택을 만든다 - 서버에 `AWS_TEMPLATE_URL`(`scripts/publish_template.py` 가 S3 에 올린 템플릿 주소)이 있으면 응답의 `quick_create_url`(퀵 생성 링크)로 열어 IAM 승인만 체크하고 계정 번호 12자리를 `POST /aws/{a_id}/connect` 로 보내면 서버가 역할 ARN 을 만들어 같은 검증을 한다(스택이 아직 없으면 200 pending 으로 계속 확인). 번호를 입력하면 화면이 `POST /aws/lookup` 으로 내 기존 연결을 찾아 "새로 만들면 기존 연결이 끊어진다"고 먼저 알린다(막지 않음). `connect` 는 사용자마다 서로 다른 번호 10개/시간으로 제한한다(`features/accounts/limiter.py`, 프로세스 메모리). 주소가 없으면 `cloudformation/deploy_wizard_role.yaml`을 직접 다운로드해 콘솔에서 스택 생성(수동 업로드) → 역할 ARN을 `PATCH /aws/{a_id}/role-arn`에 붙여넣으면 `sts:AssumeRole`로 검증(`verified`/`invalid`).

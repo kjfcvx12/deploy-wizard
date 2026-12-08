@@ -794,7 +794,8 @@ async def test_session_end_service_delete_failure_leaves_database_alone(client, 
         report=await Deploy_Service.services_deploy_session_end(db)
 
     assert len(report["failed"]) == 1 and report["databases"] == []
-    assert aws.calls == [] and (await get_row(d_id)).state == "available"
+    # 지우기 전에 작업 보안그룹을 읽은 것뿐 - 서비스가 남았으니 허용 규칙도 거두지 않는다
+    assert names_of(aws) == ["describe_express_gateway_service"] and (await get_row(d_id)).state == "available"
 
 
 # ---------- 고친 것 2차 ----------
@@ -1321,3 +1322,119 @@ async def test_stop_database_retry_accepts_failed_row_only_when_instance_is_avai
     await stop_db(d_id)
 
     assert (await get_row(d_id)).state == "snapshotted"
+
+
+# ---------- 서비스를 지울 때 DB 접속 허용 규칙 회수 ----------
+# 규칙이 남으면 AWS 가 작업 보안그룹을 지우지 못해 서비스 정리가 끝나지 않는다 (2026-12-08 실제 확인)
+
+TASK_RULE={"GroupId": "sg-old", "IpPermissions": [{"IpProtocol": "tcp", "FromPort": 5432, "ToPort": 5432,
+                                                   "UserIdGroupPairs": [{"GroupId": "sg-task"}]}]}
+
+
+async def log_messages(d_id:int, level:str|None=None) -> list[str]:
+    return [log.message for log in await get_logs(d_id) if level is None or log.level == level]
+
+
+@pytest.mark.asyncio
+async def test_keep_delete_revokes_task_rule_after_service_delete(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id, delete_policy="keep")
+
+    await delete_and_wait(d_id)
+
+    order=names_of(aws)
+    assert order.index("describe_express_gateway_service") < order.index("delete_express_gateway_service") < order.index("revoke_security_group_ingress")
+    assert calls_of(aws, "revoke_security_group_ingress") == [TASK_RULE]
+    assert "delete_db_instance" not in order
+    messages=await log_messages(d_id)
+    assert any("DB는 그대로" in m for m in messages)
+    assert not any("DB 삭제를 마쳤어요" in m for m in messages)
+
+
+# 스냅샷이 실패하면 DB 와 보안그룹이 남는다 - 그때도 규칙은 이미 거둬져 있어야 한다
+@pytest.mark.asyncio
+async def test_stop_revokes_task_rule_even_when_snapshot_fails(client, monkeypatch):
+    aws=Life_Aws(fail={"create_db_snapshot": client_error("AccessDenied")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    await client.post(f"/api/deploys/{d_id}/stop")
+    await drain()
+
+    assert calls_of(aws, "revoke_security_group_ingress") == [TASK_RULE]
+    assert (await get_row(d_id)).state == "available"
+
+
+@pytest.mark.asyncio
+async def test_session_end_revokes_task_rule(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    async with AsyncSessionLocal() as db:
+        await Deploy_Service.services_deploy_session_end(db)
+
+    order=names_of(aws)
+    assert calls_of(aws, "revoke_security_group_ingress") == [TASK_RULE]
+    assert order.index("delete_express_gateway_service") < order.index("revoke_security_group_ingress")
+
+
+# 옛 템플릿(권한 없음)이어도 멈춤은 끝나고, 무엇을 해야 하는지 로그에 남는다
+@pytest.mark.asyncio
+async def test_revoke_denied_warns_and_stop_still_succeeds(client, monkeypatch):
+    aws=Life_Aws(fail={"revoke_security_group_ingress": client_error("UnauthorizedOperation")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    response=await client.post(f"/api/deploys/{d_id}/stop")
+    await drain()
+
+    assert response.status_code == 200 and response.json()["status"] == "stopped"
+    assert any("스택 업데이트" in m for m in await log_messages(d_id, "warn"))
+
+
+@pytest.mark.asyncio
+async def test_revoke_missing_rule_is_not_a_warning(client, monkeypatch):
+    aws=Life_Aws(fail={"revoke_security_group_ingress": client_error("InvalidPermission.NotFound")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    await client.post(f"/api/deploys/{d_id}/stop")
+    await drain()
+
+    assert await log_messages(d_id, "warn") == []
+
+
+# 작업 보안그룹을 못 읽으면 거둘 대상을 모른다 - 서비스는 지우고 확인할 곳을 알린다
+@pytest.mark.asyncio
+async def test_unreadable_task_group_warns(client, monkeypatch):
+    aws=Life_Aws(fail={"describe_express_gateway_service": client_error("AccessDenied")})
+    wire(monkeypatch, aws)
+    d_id=await make(client, **RUNNING)
+    await make_db(d_id)
+
+    response=await client.post(f"/api/deploys/{d_id}/stop")
+    await drain()
+
+    assert response.status_code == 200
+    assert "delete_express_gateway_service" in names_of(aws)
+    assert calls_of(aws, "revoke_security_group_ingress") == []
+    assert any("보안그룹" in m for m in await log_messages(d_id, "warn"))
+
+
+@pytest.mark.asyncio
+async def test_stop_without_db_does_not_touch_security_groups(client, monkeypatch):
+    aws=Life_Aws()
+    wire(monkeypatch, aws)
+    d_id=await make(client, **{**RUNNING, "db_mode": "none"})
+
+    await client.post(f"/api/deploys/{d_id}/stop")
+
+    order=names_of(aws)
+    assert "describe_express_gateway_service" not in order and "revoke_security_group_ingress" not in order
