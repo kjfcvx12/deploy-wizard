@@ -707,3 +707,27 @@ async def test_advice_fullstack_cleans_copy_when_analysis_raises(client, monkeyp
     assert response.status_code == 500
     assert made == [True]
     assert not stack_dir(client).exists()
+
+
+# 루트 백엔드의 예시·컴포즈 파일이 적은 화면 빌드 변수는 백엔드 환경변수가 아니다. 백엔드 코드가 실제로 읽는 이름은 남는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("main, count", [
+    ("print(1)\n", 2),
+    ('import os\nos.getenv("VITE_API_URL")\n', 3),
+])
+async def test_advice_fullstack_drops_front_build_vars_from_envs(client, monkeypatch, main, count):
+    clone_files(monkeypatch, client, {
+        "requirements.txt": "fastapi\n",
+        "main.py": main,
+        ".env.example": "VITE_API_URL=\nPAYMENT_KEY=\n",
+        "docker-compose.yml": "services:\n  web:\n    environment:\n      - VITE_BACKEND_URL\n      - MAIL_KEY\n",
+        "frontend/package.json": FRONT_PACKAGE,
+        "frontend/src/api.js": "export const A=import.meta.env.VITE_API_URL;\nexport const B=import.meta.env.VITE_BACKEND_URL;\n",
+    })
+
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"]["available"] is True
+    assert sorted(body["fullstack"]["build_vars"]) == ["VITE_API_URL", "VITE_BACKEND_URL"]
+    assert env_count(body) == count
+    assert not any("VITE_BACKEND_URL" in line for line in body["unknowns"])

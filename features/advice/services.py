@@ -349,15 +349,19 @@ class Advice_Service:
         workspace=repo_path.parent / f"{repo_path.name}_stack"
 
         try:
+            front_vars=[]
             # 함께 배포할 수 있으면 백엔드가 주 앱 - 화면 폴더를 뺀 복사본을 읽는다
             if plan and plan.available and await asyncio.to_thread(
                     Advice_Service.services_advice_stack_copy, repo_path, plan, workspace, summary):
                 detect=plan.back
                 app_path=workspace / "back"
+                front_vars=plan.read.build_vars
             else:
                 app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
 
             envs=await Env_Service.services_env_analyze(app_path)
+            # 화면 빌드 변수가 루트의 예시·컴포즈 파일에만 있으면 뺀다 - 백엔드 코드가 읽는 이름은 남긴다
+            envs=[env for env in envs if env.source == "code" or env.name not in front_vars]
             signals=await asyncio.to_thread(Advice_Service.services_advice_signals, app_path, detect, envs)
             advice=Advice_Service.services_advice_build(signals, detect, envs, commit_sha)
 
