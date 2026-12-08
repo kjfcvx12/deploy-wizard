@@ -2,6 +2,7 @@ import asyncio
 import json
 import threading
 from datetime import datetime, timezone
+from pathlib import Path
 
 from fastapi import HTTPException
 
@@ -14,7 +15,7 @@ from shared.llm import LLM_Unavailable
 from features.deploys.crud import Deploy_Crud
 
 from features.repos.services import Repo_Service
-from features.repos.scheme import Repo_App
+from features.repos.scheme import Repo_App, Repo_Detect
 from features.dockerfiles.services import Dockerfile_Service
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.builds.services import Build_Service
@@ -26,6 +27,9 @@ from features.envvars.scheme import Env_Found
 from features.databases.services import Database_Service, Database_Pending
 from features.databases.scheme import Database_Unsupported
 from features.notifications.services import Notification_Service
+from features.stacks.services import Stack_Service
+from features.stacks.render import Stack_Render_Service, STACK_PORT, STACK_HEALTH_PATH
+from features.stacks.scheme import Stack_Plan
 
 # 배포 파이프라인 (M3)
 # 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> (DB 준비 ->) 배포
@@ -36,7 +40,7 @@ PROGRESS_STATUSES=['queued', 'cloning', 'analyzing', 'generating', 'building', '
 STEP_ORDER=['cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying']
 # 살아 있는 서비스가 있는 배포를 다시 돌릴 때, 파이프라인이 서비스 배포 전에 덮어쓰는 열 - 서비스가 실제로 쓰는 값을 deploys.live_snapshot 에 먼저 남겨 둔다 (DB 선택 취소가 되돌린다)
 LIVE_SNAPSHOT_FIELDS=('commit_sha', 'image_uri', 'repository_name', 'port', 'health_check_path', 'dockerfile', 'dockerfile_source', 'fix_count',
-                      'language', 'support_level', 'app_dir', 'error_step', 'error_msg', 'explain')
+                      'language', 'support_level', 'app_dir', 'front_dir', 'back_port', 'back_health_path', 'error_step', 'error_msg', 'explain')
 STEP_LABELS={'cloning': '클론', 'analyzing': '판별', 'generating': 'Dockerfile', 'building': '빌드', 'pushing': '푸시', 'provisioning_db': 'DB 준비', 'deploying': '배포'}
 
 
@@ -247,6 +251,112 @@ class Deploy_Pipeline:
         return 'deploying'
 
 
+    # Dockerfile 결과로 저장할 값 - 함께 배포는 밖에 여는 값이 고정이고, 백엔드의 값은 back_* 에 둔다 (M8)
+    @staticmethod
+    def pipeline_dockerfile_fields(result:Dockerfile_Result, fullstack:bool) -> dict:
+        fields={"dockerfile": result.dockerfile, "dockerfile_source": result.source}
+        if fullstack:
+            fields.update(port=STACK_PORT, health_check_path=STACK_HEALTH_PATH,
+                          back_port=result.port, back_health_path=result.health_check_path)
+        else:
+            fields.update(port=result.port, health_check_path=result.health_check_path)
+        return fields
+
+
+    # 함께 배포를 고른 배포는 못 하게 됐으면 멈춘다 - 조용히 백엔드만 올리지 않는다
+    @staticmethod
+    def pipeline_stack_require(plan:Stack_Plan|None) -> Stack_Plan:
+        if plan is None or not plan.available:
+            reason=plan.reason if plan else "앱을 하나만 찾았어요 - 화면 1개와 백엔드 1개가 있어야 해요"
+            raise ValueError(f"함께 배포를 할 수 없어요 - {reason}")
+        return plan
+
+
+    # 이미지를 만들 복사본 workspace/front·back 만들기 -> 백엔드 폴더. 바꾼 줄과 경고를 로그에 남긴다
+    @staticmethod
+    async def pipeline_stack_prepare(buffer:Deploy_Log_Buffer, repo_path:Path, plan:Stack_Plan, workspace:Path) -> Path:
+        try:
+            changed=await asyncio.to_thread(Stack_Service.services_stack_prepare, repo_path, plan, workspace)
+        except HTTPException as e:
+            raise ValueError(str(e.detail))
+
+        for line in changed:
+            buffer.buffer_add(f"빌드용 복사본에서 바꿨어요 :{line}")
+        for warning in Stack_Service.services_stack_summary(plan).warnings:
+            buffer.buffer_add(warning, 'warn')
+
+        return workspace / "back"
+
+
+    # 함께 배포를 고르지 않은 두 앱 레포 - 이유 한 줄만 더한다. 판정이 실패해도 배포는 지금처럼 간다
+    @staticmethod
+    async def pipeline_stack_note(buffer:Deploy_Log_Buffer, repo_path:Path, detect:Repo_Detect) -> None:
+        try:
+            plan=await asyncio.to_thread(Stack_Service.services_stack_plan, repo_path, detect)
+            if plan is None:
+                return
+            if plan.available:
+                buffer.buffer_add("화면 + API 를 함께 배포할 수 있는 레포예요 - 고르지 않아 하나만 배포합니다")
+            else:
+                buffer.buffer_add(f"함께 배포는 할 수 없어요 - {plan.reason}")
+        except Exception:
+            pass
+
+
+    # 환경변수 이름과 DB 힌트. 함께 배포(plan)는 분석 화면과 같게 - 예시 파일까지 넣은 복사본을 따로 만들어 읽고 지우며, 화면 빌드 변수는 뺀다
+    # 이미지를 만드는 복사본에는 .env* 를 넣지 않는다
+    @staticmethod
+    async def pipeline_read_app(app_path:Path, repo_path:Path, plan:Stack_Plan|None, scan_path:Path) -> tuple[list[Env_Found], list[str]]:
+        try:
+            if plan:
+                await asyncio.to_thread(Stack_Service.services_stack_prepare, repo_path, plan, scan_path)
+                await asyncio.to_thread(Stack_Service.services_stack_copy_examples, repo_path, plan, scan_path)
+                app_path=scan_path / "back"
+                await asyncio.to_thread(Repo_Service.services_repo_normalize, app_path)
+
+            found=await Env_Service.services_env_analyze(app_path)
+            if plan:
+                found=[env for env in found if env.source == "code" or env.name not in plan.read.build_vars]
+            hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
+
+            return found, hints
+
+        finally:
+            # 지우기 실패가 배포를 멈추지 않게 삼킨다
+            if plan:
+                try:
+                    await asyncio.to_thread(Repo_Service.services_repo_remove, scan_path)
+                except Exception:
+                    pass
+
+
+    # 화면 빌드 - 사용자 코드라 실패해도 자동으로 고치지 않는다. Docker 에 못 닿는 오류는 그대로 올린다
+    @staticmethod
+    async def pipeline_build_front(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, front_tag:str) -> None:
+        front_path=await asyncio.to_thread(Stack_Render_Service.services_stack_write_front, workspace, plan.read)
+        buffer.buffer_add("화면을 빌드합니다")
+
+        try:
+            await asyncio.to_thread(Build_Service.services_build_image, front_path, front_tag,
+                                    plan.front.support_level, buffer.buffer_add)
+        except Proc_Error as e:
+            if Build_Service.services_build_docker_unreachable(e.output):
+                raise
+            raise Proc_Error(f"화면 빌드에 실패했어요. {Stack_Service.services_stack_show(plan.front.app_dir)} 의 코드를 "
+                             "확인해 주세요 (자동으로 고치지 않아요)", e.output)
+
+
+    # 합치기 빌드 - 백엔드 이미지에 nginx 와 화면 파일을 더한다
+    @staticmethod
+    async def pipeline_build_final(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, result:Dockerfile_Result,
+                                   back_tag:str, front_tag:str, image_tag:str) -> None:
+        config=await asyncio.to_thread(Build_Service.services_build_image_config, back_tag)
+        final_path=await asyncio.to_thread(Stack_Render_Service.services_stack_write_final, workspace, plan.read,
+                                           result.port, result.health_check_path, back_tag, front_tag, config)
+        buffer.buffer_add("화면과 백엔드를 한 이미지로 합칩니다")
+        await asyncio.to_thread(Build_Service.services_build_image, final_path, image_tag, "official", buffer.buffer_add)
+
+
     # 단계들
     @staticmethod
     async def pipeline_steps(d_id:int, buffer:Deploy_Log_Buffer, start_step:str|None=None) -> None:
@@ -264,6 +374,10 @@ class Deploy_Pipeline:
         service_arn=deploy.service_arn
         slug=Repo_Service.services_repo_slug(repo_url)
         repo_path=settings.work_path / f"deploy_{d_id}"
+        # 화면 + API 함께 배포 (M8) - 이미지는 복사본에서 만든다. app_mode 가 비면 지금까지처럼 앱 하나
+        fullstack=deploy.app_mode == 'fullstack'
+        workspace=settings.work_path / f"stack_{d_id}"
+        plan=None
 
         resume=start_step or await Deploy_Pipeline.pipeline_resume_from(d_id, deploy)
 
@@ -319,26 +433,47 @@ class Deploy_Pipeline:
         if resume_index <= 1:
             await Deploy_Pipeline.pipeline_step(buffer, 'analyzing', "매니페스트로 언어를 판별합니다")
             detect=await asyncio.to_thread(Repo_Service.services_repo_detect, repo_path)
-            app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
+
+            # 함께 배포·'백엔드만'을 고른 배포는 백엔드가 주 앱이다
+            if deploy.app_mode in ('fullstack', 'single'):
+                plan=await asyncio.to_thread(Stack_Service.services_stack_plan, repo_path, detect)
+                if fullstack:
+                    plan=Deploy_Pipeline.pipeline_stack_require(plan)
+                if plan and plan.back:
+                    apps=[Repo_App(**detect.model_dump(exclude={"other_apps"})), *detect.other_apps]
+                    detect=Repo_Detect(**plan.back.model_dump(),
+                                       other_apps=[app for app in apps if app.app_dir != plan.back.app_dir])
+
+            if fullstack:
+                detect=detect.model_copy(update={"has_dockerfile": False})
+                app_path=await Deploy_Pipeline.pipeline_stack_prepare(buffer, repo_path, plan, workspace)
+            else:
+                app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
 
             level_label="정식 지원" if detect.support_level == "official" else "실험 지원"
             buffer.buffer_add(f"{detect.language} ({level_label}) · {detect.app_dir}/{detect.manifest}")
-            for other in detect.other_apps:
-                buffer.buffer_add(f"다른 앱도 발견했습니다 :{other.app_dir} ({other.language}) - 지금은 하나만 배포합니다", 'warn')
+            if fullstack:
+                buffer.buffer_add(f"화면 + API 를 함께 배포합니다 · 화면 {Stack_Service.services_stack_show(plan.front.app_dir)}")
+            else:
+                for other in detect.other_apps:
+                    buffer.buffer_add(f"다른 앱도 발견했습니다 :{other.app_dir} ({other.language}) - 지금은 하나만 배포합니다", 'warn')
+                if deploy.app_mode is None and detect.other_apps:
+                    await Deploy_Pipeline.pipeline_stack_note(buffer, repo_path, detect)
 
             for note in await asyncio.to_thread(Repo_Service.services_repo_normalize, app_path):
                 buffer.buffer_add(note, 'warn')
 
             await Deploy_Pipeline.pipeline_update(d_id, language=detect.language, support_level=detect.support_level,
-                                                  app_dir=detect.app_dir)
+                                                  app_dir=detect.app_dir,
+                                                  front_dir=plan.front.app_dir if fullstack else None)
 
             # 환경변수 이름 찾기 - 이름만 저장하고, 로그에도 개수만 남긴다
-            found=await Env_Service.services_env_analyze(app_path)
+            found, hints=await Deploy_Pipeline.pipeline_read_app(app_path, repo_path, plan if fullstack else None,
+                                                                 settings.work_path / f"stack_{d_id}_scan")
             await Deploy_Pipeline.pipeline_save_envs(d_id, found)
             buffer.buffer_add(f"환경변수 {len(found)}개를 찾았습니다 (필수 {sum(1 for f in found if f.required)}개)")
 
             # 데이터베이스가 필요한 앱인지 - 의존성 힌트와 환경변수 이름으로 감지만 한다 (만들지는 다음 단계에서 사용자가 고른 뒤)
-            hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
             async with AsyncSessionLocal() as db:
                 need=await Database_Service.services_database_prepare(db, d_id, found, hints)
             if isinstance(need, Database_Unsupported):
@@ -348,11 +483,21 @@ class Deploy_Pipeline:
         else:
             detect=Repo_App(language=deploy.language, support_level=deploy.support_level,
                             app_dir=deploy.app_dir or ".", manifest="")
-            # Dockerfile 을 만들려면 매니페스트·has_dockerfile 이 필요하다 - 저장하지 않는 값이라 클론해 둔 폴더에서 같은 앱을 다시 찾는다
-            if resume_index == 2:
+            # 함께 배포는 빌드할 일이 남았으면 판정과 복사본을 다시 만든다 (저장하지 않는 값이다)
+            if fullstack and resume_index <= 3:
                 redetect=await asyncio.to_thread(Repo_Service.services_repo_detect, repo_path)
-                detect=next((app for app in (redetect, *redetect.other_apps) if app.app_dir == detect.app_dir), detect)
-            app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
+                plan=Deploy_Pipeline.pipeline_stack_require(
+                    await asyncio.to_thread(Stack_Service.services_stack_plan, repo_path, redetect))
+                detect=plan.back.model_copy(update={"has_dockerfile": False})
+                app_path=await Deploy_Pipeline.pipeline_stack_prepare(buffer, repo_path, plan, workspace)
+                for note in await asyncio.to_thread(Repo_Service.services_repo_normalize, app_path):
+                    buffer.buffer_add(note, 'warn')
+            else:
+                # Dockerfile 을 만들려면 매니페스트·has_dockerfile 이 필요하다 - 저장하지 않는 값이라 클론해 둔 폴더에서 같은 앱을 다시 찾는다
+                if resume_index == 2:
+                    redetect=await asyncio.to_thread(Repo_Service.services_repo_detect, repo_path)
+                    detect=next((app for app in (redetect, *redetect.other_apps) if app.app_dir == detect.app_dir), detect)
+                app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
 
         # 3. Dockerfile 생성 (템플릿 + LLM)
         if resume_index <= 2:
@@ -364,15 +509,23 @@ class Deploy_Pipeline:
             if result.reason:
                 buffer.buffer_add(result.reason, 'warn' if result.source == 'template_rule' else 'info')
 
-            await Deploy_Pipeline.pipeline_update(d_id, dockerfile=result.dockerfile, dockerfile_source=result.source,
-                                                  port=result.port, health_check_path=result.health_check_path, fix_count=0)
+            await Deploy_Pipeline.pipeline_update(d_id, **Deploy_Pipeline.pipeline_dockerfile_fields(result, fullstack),
+                                                  fix_count=0)
         else:
-            result=Dockerfile_Result(dockerfile=deploy.dockerfile, port=deploy.port,
-                                     health_check_path=deploy.health_check_path or "/", source=deploy.dockerfile_source)
-            await asyncio.to_thread(Dockerfile_Service.services_dockerfile_write, app_path, result)
+            # 함께 배포의 Dockerfile 은 백엔드 것이다 - 포트·경로도 백엔드 값으로
+            port=deploy.back_port if fullstack else deploy.port
+            health_check_path=deploy.back_health_path if fullstack else deploy.health_check_path
+            result=Dockerfile_Result(dockerfile=deploy.dockerfile, port=port,
+                                     health_check_path=health_check_path or "/", source=deploy.dockerfile_source)
+            # 함께 배포는 빌드를 건너뛰면 복사본이 없다
+            if not (fullstack and resume_index > 3):
+                await asyncio.to_thread(Dockerfile_Service.services_dockerfile_write, app_path, result)
 
         # 4. 빌드 - 실패하면 Dockerfile만 자가수정 (정식 2회, 실험 1회)
         image_tag=f"deploy-wizard-{d_id}:{commit_sha[:7]}"
+        # 함께 배포는 화면 -> 백엔드 -> 합치기 세 번 빌드한다. 올리는 것은 합친 image_tag 하나
+        front_tag=f"deploy-wizard-{d_id}-front:{commit_sha[:7]}"
+        back_tag=f"deploy-wizard-{d_id}-back:{commit_sha[:7]}"
         fix_limit=settings.fix_limit_official if detect.support_level == "official" else settings.fix_limit_experimental
         fix_count=deploy.fix_count if resume_index == 3 else 0
 
@@ -384,9 +537,12 @@ class Deploy_Pipeline:
                 has_db_app=await Database_Service.services_database_state(db, d_id) is not None
             ca_instruction=Database_Service.services_database_ca_instruction() if has_db_app and deploy.db_mode != 'none' else None
 
+            if fullstack:
+                await Deploy_Pipeline.pipeline_build_front(buffer, workspace, plan, front_tag)
+
             while True:
                 try:
-                    await asyncio.to_thread(Build_Service.services_build_image, app_path, image_tag,
+                    await asyncio.to_thread(Build_Service.services_build_image, app_path, back_tag if fullstack else image_tag,
                                             detect.support_level, buffer.buffer_add, extra_instruction=ca_instruction)
                     break
 
@@ -409,9 +565,11 @@ class Deploy_Pipeline:
                     fix_count+=1
                     buffer.buffer_add(f"빌드 실패 -> Dockerfile 자가수정 {fix_count}/{fix_limit} :{result.reason}", 'warn')
                     await asyncio.to_thread(Dockerfile_Service.services_dockerfile_write, app_path, result)
-                    await Deploy_Pipeline.pipeline_update(d_id, dockerfile=result.dockerfile, dockerfile_source=result.source,
-                                                          port=result.port, health_check_path=result.health_check_path,
+                    await Deploy_Pipeline.pipeline_update(d_id, **Deploy_Pipeline.pipeline_dockerfile_fields(result, fullstack),
                                                           fix_count=fix_count)
+
+            if fullstack:
+                await Deploy_Pipeline.pipeline_build_final(buffer, workspace, plan, result, back_tag, front_tag, image_tag)
         else:
             buffer.buffer_add(f"이미 빌드된 이미지를 그대로 씁니다 :{image_tag}")
 
@@ -464,6 +622,12 @@ class Deploy_Pipeline:
             missing=await Env_Service.services_env_pending_names(db, d_id)
             environment=await Env_Service.services_env_runtime_dict(db, d_id)
 
+        # 합친 이미지의 백엔드 포트는 이미지의 ENV PORT 다 - 다른 값이 들어가면 nginx 가 백엔드에 닿지 못한다
+        if fullstack and ("PORT" in environment or "PORT" in missing):
+            environment=Stack_Service.services_stack_environment(environment)
+            missing=[name for name in missing if name != "PORT"]
+            buffer.buffer_add("PORT 환경변수는 컨테이너에 넣지 않아요 (함께 배포는 백엔드 포트가 이미지에 정해져 있어요)", 'warn')
+
         # DB 가 채우는 변수는 값이 비어 있어도 묻지 않고, 사용자가 같은 이름에 넣은 값은 DB 값이 이긴다 (합치는 규칙은 자동 복구와 같다)
         db_names=set(db_environment) | set(db_secrets)
         missing=[name for name in missing if name not in db_names]
@@ -481,6 +645,9 @@ class Deploy_Pipeline:
         if missing:
             buffer.buffer_add(f"값이 비어 있는 필수 환경변수가 있습니다 (그대로 배포합니다) :{', '.join(missing)}", 'warn')
 
+        # 밖에 여는 포트·상태 확인 경로 - 함께 배포는 nginx 의 것, 앱 하나는 앱의 것
+        port, health_check_path=(STACK_PORT, STACK_HEALTH_PATH) if fullstack else (result.port, result.health_check_path)
+
         # 앱이 켜지자마자 죽으면 Express 오류 문구로는 원인을 알 수 없다 - 앱 컨테이너 로그 꼬리를 붙인다 (2026-12-06 장애 시험 D2·D4)
         try:
             if service_arn:
@@ -490,7 +657,7 @@ class Deploy_Pipeline:
                 # 서비스를 만드는 길에는 남겨 둔 값이 없다 (처음 만드는 서비스) - 갱신 길만 표시한다
                 await Deploy_Pipeline.pipeline_snapshot_unreliable(d_id)
                 await asyncio.to_thread(Express_Service.services_express_update, session, service_arn, image_uri,
-                                        result.port, result.health_check_path, environment=environment, secrets=secrets)
+                                        port, health_check_path, environment=environment, secrets=secrets)
                 async with AsyncSessionLocal() as db:
                     await Database_Service.services_database_allow_task_sg(db, session, deploy, service_arn, buffer.buffer_add)
             else:
@@ -499,7 +666,7 @@ class Deploy_Pipeline:
                 role_arns=await Deploy_Pipeline.pipeline_get_role_arns(deploy.aws_account_id)
                 since=datetime.now(timezone.utc)
                 created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
-                                                result.port, result.health_check_path, environment=environment,
+                                                port, health_check_path, environment=environment,
                                                 role_arns=role_arns, on_progress=buffer.buffer_add,
                                                 cpu=cpu, memory=memory, scaling=scaling, secrets=secrets, network=db_network)
                 service_arn=created.service_arn
@@ -535,7 +702,8 @@ class Deploy_Pipeline:
             except Exception as e:
                 buffer.buffer_add(f"이전 스냅샷 정리를 건너뜁니다 ({type(e).__name__})", 'warn')
 
-        await asyncio.to_thread(Build_Service.services_build_remove_local, [image_tag, image_uri])
+        stack_tags=[back_tag, front_tag] if fullstack else []
+        await asyncio.to_thread(Build_Service.services_build_remove_local, [image_tag, image_uri, *stack_tags])
 
 
     # 앱 로그 꼬리 붙이기 - 배포 로그에 남기고, 오류의 output 으로 해설·환경변수 이름 찾기에 넘긴다. 못 읽었으면 아무것도 하지 않는다

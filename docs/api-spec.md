@@ -155,7 +155,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   - `min_tasks`·`max_tasks`(정수)·`scale_metric`(`AVERAGE_CPU`|`AVERAGE_MEMORY`|`REQUEST_COUNT_PER_TARGET`)·`scale_target`(정수, CPU·메모리는 1~100, 요청 수는 1~100000): 자동 증설. 4개를 모두 보내거나 모두 생략한다. `1 ≤ min ≤ max ≤ MAX_TASKS_CAP`(기본 4). 위반하면 400 + 한국어 `detail`. 4개가 다 있을 때만 Express 서비스를 만들 때 `scalingTarget`으로 보낸다.
   - 이 값들은 서비스를 **처음 만들 때** 적용된다. 이미 떠 있는 서비스를 다시 배포(`redeploy`)할 때는 사양·증설을 바꾸지 않는다.
 - DB(RDS) 옵션(모두 선택, 아래 "DB(RDS)"): `db_mode`(`create`|`none`) - 미리 고르면 분석이 PostgreSQL 을 찾았을 때 묻지 않고 따른다 (`create` 면 만든다, `none` 이면 DB 없이 배포). 생략하면 찾았을 때 `needs_input` 으로 멈춰 묻는다. `db_delete_policy`(`snapshot`|`keep`|`drop`) - 나중에 삭제할 때 DB 를 어떻게 할지, 생략하면 `snapshot`. 값이 이 밖이면 422.
-- `app_mode`(M8, 선택, `single`|`fullstack`): 화면 + 백엔드 함께 배포를 고른 값. 분석(`/api/deploys/advice`)의 `fullstack.available` 이 참일 때 `fullstack` 을 고를 수 있고, 고르는 것은 `fullstack.rewrites` 의 주소를 빌드용 복사본에서 `/api` 로 바꾸는 데 동의하는 것이다. `single`·생략(`null`)은 앱 하나만 배포한다. 값이 이 밖이면 422. 지금은 값을 저장해 돌려주기까지이고, 파이프라인에는 아직 반영되지 않았다.
+- `app_mode`(M8, 선택, `single`|`fullstack`): 화면 + 백엔드 함께 배포를 고른 값. 분석(`/api/deploys/advice`)의 `fullstack.available` 이 참일 때 `fullstack` 을 고를 수 있고, 고르는 것은 `fullstack.rewrites` 의 주소를 빌드용 복사본에서 `/api` 로 바꾸는 데 동의하는 것이다. `single`·생략(`null`)은 앱 하나만 배포한다. 값이 이 밖이면 422. `fullstack` 은 컨테이너 하나(nginx + 백엔드)로 배포하며 `port`·`health_check_path` 는 늘 `18080`·`/__dw_health` 이고, `PORT` 환경변수는 컨테이너에 넣지 않는다. 레포가 바뀌어 함께 배포를 못 하게 되면 `analyzing` 에서 `failed` 로 멈춘다 (백엔드만 올리지 않는다). 화면 빌드 실패는 `building` 에서 멈추고 자동 수정하지 않는다. `single` 은 화면 1 + 백엔드 1 레포에서 백엔드를 고른다. 생략하면 지금까지처럼 규칙이 고른 앱 하나다.
 
 ### AWS 묶음 검사 (켬 모드, 보안 관문 Task 5)
 

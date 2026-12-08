@@ -204,6 +204,12 @@ class Stack_Service:
         return summary
 
 
+    # 합친 컨테이너에 넣을 환경변수 - PORT 는 넘기지 않는다 (파이프라인과 자동 복구가 같이 쓴다)
+    @staticmethod
+    def services_stack_environment(environment:dict[str, str]) -> dict[str, str]:
+        return {name: value for name, value in environment.items() if name != "PORT"}
+
+
     # 설치 설정에 인증값이 있는지 - 못 읽으면 있는 것으로 본다
     @staticmethod
     def services_stack_has_credential(path:Path) -> bool:
