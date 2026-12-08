@@ -1,4 +1,4 @@
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # 정식 지원 - 템플릿의 빈칸. LLM에게는 이것만 묻는다 (기획서 02장)
@@ -28,4 +28,11 @@ class Dockerfile_Result(BaseModel):
     # template_llm|template_rule|llm_raw|repo|llm_fix
     source: str
     reason: str = ""
+
+    # 헬스체크 경로는 / 로 시작해야 한다 - LLM·캐시의 빈 값이 AWS 로 가면 타깃 그룹이 계속 거절돼 배포가 시간 초과가 된다
+    @field_validator("health_check_path")
+    @classmethod
+    def scheme_health_check_path(cls, value:str) -> str:
+        value=value.strip()
+        return value if value.startswith("/") and " " not in value else "/"
     cached: bool = False
