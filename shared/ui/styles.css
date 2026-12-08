@@ -319,6 +319,16 @@ details.env-group > summary { font-size: 14px; }
 .advice-foot { margin: 10px 0 0; }
 .advice-error { margin: 0 0 16px; }
 
+/* 화면 + API 선택 - 긴 경로는 줄바꿈하고 자르지 않는다 */
+.fs-option { min-width: 0; }
+.fs-option p { margin: 0 0 4px; overflow-wrap: anywhere; }
+.fs-option .fs-list { margin-bottom: 8px; }
+.fs-list code { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fs-warnings { color: var(--warn); }
+.fs-option .db-policy-option { align-items: center; min-height: 40px; margin: 0; }
+.fs-option .db-policy-option input { margin-top: 0; }
+.fs-need { margin: 8px 0 0; color: var(--warn); font-size: 14px; overflow-wrap: anywhere; }
+
 @media (max-width: 640px) {
   .advice-actions { flex-direction: column; }
   .advice-actions button { width: 100%; }
