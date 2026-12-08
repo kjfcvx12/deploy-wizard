@@ -73,6 +73,7 @@ Running record of progress and experiments. Terse English, newest first. One ent
 | 2026-12-09 | M7 | Browser check of web DB screens; fixed 5 wording/button issues (web+app) | web 304 / app 1643 tests pass | [worklog](docs/worklog/2026-12-09.md) |
 | 2026-12-09 | M8 | M8 front+back design written (single URL, nginx + backend) | design approved; next: implementation plan | [worklog](docs/worklog/2026-12-09.md) |
 | 2026-12-09 | M8 | M8 implementation plan written (14 tasks, 0-13) | found: resume from `generating` crashes (PermissionError), fix is Task 0 | [worklog](docs/worklog/2026-12-09.md) |
+| 2026-12-09 | M8 | Code for front+back combined deploy (branch `feat/fullstack`, tasks 0-11): `features/stacks`, 3 image builds, 4 `deploys` columns, web/app/MCP choice; docs | pytest 2417 pass / 3 skip, web 310, build ok, app jest 1665, expo export ok. Local Docker check this pass STOPPED (low memory, 2 OK / 0 FAIL, incomplete; last full run at task 6: 49 / 0). **Real AWS not run**; final review + merge pending | [worklog](docs/worklog/2026-12-09.md) |
 
 ## Experiments
 

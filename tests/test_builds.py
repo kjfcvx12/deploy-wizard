@@ -182,3 +182,34 @@ def test_registry_has_image_cases():
 
     offline=Fake_Ecr_Images(error=EndpointConnectionError(endpoint_url="x"))
     assert Build_Service.services_build_registry_has_image(Fake_Session_Images(offline), "r", "abc") is True
+
+
+# 이미지 설정은 USER·ENTRYPOINT·CMD 만 묻는다 - 앞에 섞인 경고 줄은 건너뛴다
+def test_build_image_config_asks_only_run_settings(monkeypatch):
+    calls=[]
+
+    def fake_proc_run(args, **kw):
+        calls.append(args)
+        return 'WARNING: something\n{"User":"app","Entrypoint":null,"Cmd":["sh","-c","uvicorn main:app"]}'
+
+    monkeypatch.setattr(builds_module, "proc_run", fake_proc_run)
+
+    config=Build_Service.services_build_image_config("deploy-wizard-3-back:ab0179c")
+
+    assert config == {"User": "app", "Entrypoint": None, "Cmd": ["sh", "-c", "uvicorn main:app"]}
+    assert calls == [["docker", "image", "inspect", "--format",
+                      '{"User":{{json .Config.User}},"Entrypoint":{{json .Config.Entrypoint}},"Cmd":{{json .Config.Cmd}}}',
+                      "deploy-wizard-3-back:ab0179c"]]
+
+
+# 출력이 가려졌거나(시작 명령에 비밀값 모양) 설정이 없으면 망가진 명령으로 이어 가지 않는다
+@pytest.mark.parametrize("output", [
+    '{"User":"app","Entrypoint":null,"Cmd":["sh","-c","SECRET_KEY=**** node x.js"]}',
+    '{"User":"app","Entrypoint":null,"Cmd":["sh","-c","SECRET_KEY=****',
+    "",
+])
+def test_build_image_config_rejects_unusable_output(monkeypatch, output):
+    monkeypatch.setattr(builds_module, "proc_run", lambda args, **kw: output)
+
+    with pytest.raises(ValueError):
+        Build_Service.services_build_image_config("img:1")

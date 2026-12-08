@@ -1,8 +1,9 @@
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
+from sqlalchemy import create_engine, inspect, text
 
-from shared.database import Base, async_engine
+from shared.database import Base, async_engine, ensure_columns
 
 from features.deploys.pipeline import Deploy_Pipeline
 from features.deploys import pipeline as pipeline_module
@@ -731,3 +732,50 @@ async def test_session_end_clears_running_since_on_failed_row_with_service(clien
     async with AsyncSessionLocal() as db:
         deploy=await Deploy_Crud.crud_deploy_get_by_d_id(db, d_id)
         assert deploy.status == "failed" and deploy.service_arn is None and deploy.running_since is None
+
+
+# 함께 배포 선택 - 고른 값을 저장해 그대로 돌려주고, 안 고르면 null (front_dir 는 파이프라인이 채운다)
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_mode", ["fullstack", "single", None])
+async def test_deploy_create_stores_app_mode(client, app_mode):
+    body={"repo_url": "https://github.com/o/r"}
+    if app_mode:
+        body["app_mode"]=app_mode
+
+    response=await client.post("/api/deploys", json=body)
+
+    assert response.status_code == 201
+    assert response.json()["app_mode"] == app_mode
+    assert response.json()["front_dir"] is None
+
+    fetched=(await client.get(f"/api/deploys/{response.json()['d_id']}")).json()
+    assert fetched["app_mode"] == app_mode
+    assert fetched["front_dir"] is None
+
+
+@pytest.mark.asyncio
+async def test_deploy_create_rejects_unknown_app_mode(client):
+    response=await client.post("/api/deploys", json={"repo_url": "https://github.com/o/r", "app_mode": "both"})
+
+    assert response.status_code == 422
+    assert client.started == []
+
+
+# 옛 deploys 표에 함께 배포 열 네 개가 더해지고, 기존 행은 모두 null
+def test_deploy_ensure_columns_adds_stack_columns(tmp_path):
+    new_columns={"app_mode", "front_dir", "back_port", "back_health_path"}
+    engine=create_engine(f"sqlite:///{(tmp_path / 'old.db').as_posix()}")
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE deploys (d_id INTEGER PRIMARY KEY, repo_url VARCHAR(255) NOT NULL, status VARCHAR(20) NOT NULL)")
+        conn.exec_driver_sql("INSERT INTO deploys (repo_url, status) VALUES ('https://github.com/o/r', 'running')")
+
+        added=ensure_columns(conn)
+
+        assert {f"deploys.{name}" for name in new_columns} <= set(added)
+        assert new_columns <= {c["name"] for c in inspect(conn).get_columns("deploys")}
+        row=conn.execute(text("SELECT app_mode, front_dir, back_port, back_health_path FROM deploys")).one()
+        assert all(value is None for value in row)
+        assert ensure_columns(conn) == []
+
+    engine.dispose()

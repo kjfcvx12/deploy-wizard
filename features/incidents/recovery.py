@@ -18,6 +18,7 @@ from features.incidents.recovery_state import (Recovery_State, DETAIL_MAX, RESUM
 from features.express.services import Express_Service, Express_Error
 from features.envvars.services import Env_Service
 from features.databases.services import Database_Service
+from features.stacks.services import Stack_Service
 
 # 자동 복구 (D1) - CLAUDE.md Hard rule 3: 자동으로 하는 것은 재시작(같은 이미지로 갱신)과 직전 정상 이미지로 되돌리기 둘뿐이다.
 # 삭제·사양 변경·크기 조절은 하지 않는다. 쓰는 AWS API 는 update_express_gateway_service 하나 (docs/aws-notes.md "운영 복구")
@@ -204,8 +205,10 @@ class Recovery_Service:
 
             # 갱신은 primaryContainer 를 통째로 바꾸므로 DB 가 있는 배포는 DB 환경변수·비밀 참조도 같이 보낸다 (빠지면 앱이 DB 를 잃는다)
             db_environment, db_secrets=await Database_Service.services_database_runtime_values(db, deploy)
-            environment, _=Database_Service.services_database_merge_environment(
-                await Env_Service.services_env_runtime_dict(db, d_id), db_environment, db_secrets)
+            user_environment=await Env_Service.services_env_runtime_dict(db, d_id)
+            if deploy.app_mode == 'fullstack':
+                user_environment=Stack_Service.services_stack_environment(user_environment)
+            environment, _=Database_Service.services_database_merge_environment(user_environment, db_environment, db_secrets)
             update_extra={"secrets": db_secrets} if db_secrets else {}
             session=await Deploy_Service.services_deploy_session(db, deploy)
             await db.commit()

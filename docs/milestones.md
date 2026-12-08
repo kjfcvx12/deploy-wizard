@@ -14,12 +14,12 @@
 | M5 | 실패해도 죽지 않는다 | ✅ 완료 (2026-09-22 실제 테스트) | 망가뜨린 레포에서 원인이 한국어로 나온다 |
 | M6 | 사용자의 GitHub·AWS 권한 받기 | 🟨 **같은 계정 기준 실제 검증 완료**(2026-12-06: 위임 역할로 private 레포 빌드·배포·`running` HTTP 200, 템플릿 v5) · **다른(두 번째) AWS 계정은 미검증** | 내 계정이 아닌 곳에, private 레포로 배포 |
 | M7 | RDS 자동 생성 | ✅ 2026-12-08~09 실제 합격 (위임 역할, Node 앱이 설정 없이 `running`·SSL 접속) · `keep` 정리 수정(v7)도 실제 확인 | DB 쓰는 앱이 무설정으로 뜬다 |
-| M8 | 프론트+백 동시 배포 | ⬜ (`other_apps` 감지만) | 풀스택 레포가 통째로 뜬다 |
-| M9 | 운영 비서 | 🟨 **실제 AWS 확인**(2026-12-06: 불량 릴리스 감지·설명·앱 안 알림·자동 되돌리기→`resolved`, 응답 없음·프로세스 종료 시험 — `docs/fault-drills.md`) · SMTP·FCM·Expo **미검증** · 앱 화면 없음 | 죽였을 때 알림이 오고 복구된다 |
+| M8 | 프론트+백 동시 배포 | 🟨 코드 있음 · 실제 AWS 미확인 (2026-12-09, 아래 "M8") | 풀스택 레포가 통째로 뜬다 |
+| M9 | 운영 비서 | 🟨 **실제 AWS 확인**(2026-12-06: 불량 릴리스 감지·설명·앱 안 알림·자동 되돌리기→`resolved`, 응답 없음·프로세스 종료 시험 — `docs/fault-drills.md`) · SMTP·FCM·Expo **미검증** · 앱 화면(인시던트·알림·설정)은 있고 실제 기기 미확인 | 죽였을 때 알림이 오고 복구된다 |
 | M10 | 학습 모드 | ⬜ | |
 | M11 | 쇼케이스 갤러리 | ⬜ | |
 
-🟨 = 코드는 있으나 완료 기준을 실제로 통과하지 못함. AWS 자격증명은 2026-10-06부터 있다(`aws login`, IAM 사용자). **남은 것은 실제 배포 한 번** — M1~M4와 M6가 모두 거기에 걸려 있다.
+🟨 = 코드는 있으나 완료 기준을 실제로 통과하지 못함. AWS 자격증명은 2026-10-06부터 있다(`aws login`, IAM 사용자).
 
 ## 앱·웹 확장 1단계 백엔드 (2026-11-09)
 
@@ -57,7 +57,9 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 7. 에이전트가 실수로 만든 `C:\c` 폴더(시험용 가짜 DB 하나)를 소유자가 지운다 — 시스템 경로라 에이전트가 지우지 못했다.
 8. 웹·앱 로그인 화면은 아래 "로그인 화면"에서 만들었다 (`test`에 합친 뒤부터 쓸 수 있다). 켜기 전까지 웹 UI·앱·MCP 는 토큰 없이 동작한다. 켜는 순서는 루트 `README.md`의 "Google 로그인과 켜는 순서".
 
-## 로그인 화면 (2026-11-28, 브랜치 `feat/login-screens`, 아직 `test`에 합치지 않음)
+## 로그인 화면 (2026-11-28, 브랜치 `feat/login-screens`, `test`에 병합 `7ab5c33`)
+
+> **갱신 (`HISTORY.md` 2026-11-28, `worklog/2026-11-29.md`)**: Task 12 까지 끝나 `test`에 합쳤다. 같은 날 소유자 PC 에서 실제 `data/wizard.db` 를 이전하고 웹 Google 로그인을 했으며 `AUTH_ENABLED=true` 로 켰다 (코드 기본값은 `false` 그대로). 2026-11-29 첫 실제 GitHub 연결(P4, D7 쿠키 포함)도 확인했다 (G 항목 하나하나는 미관찰). 아래 본문과 위 "소유자가 할 일"의 해당 줄은 병합 전에 쓴 기록이다. 안드로이드 로그인·실제 기기는 여전히 미확인.
 
 계획 [`superpowers/plans/2026-11-17-login-screens.md`](./superpowers/plans/2026-11-17-login-screens.md) Task 1~11 코드·문서가 끝났고, 최종 확인·전체 브랜치 리뷰·`test` 병합(Task 12)이 남았다. 웹(`/login`·`/me`·개인 토큰·경로 보호·탭 간 동기화)과 앱(안드로이드 네이티브 Google 로그인, 앱 웹 번들 GIS, `expo-secure-store`, `/login`·`/me`·`/delete-account`)에 화면이 생겼고, 서버에는 공개 `GET /api/auth/config` 하나만 더했다. 화면 설명은 [`ui-spec.md`](./ui-spec.md) "5. 로그인·내 정보"와 "앱", 구조는 [`architecture.md`](./architecture.md) "클라이언트 토큰 흐름", 기록은 [`worklog/2026-11-28.md`](./worklog/2026-11-28.md). **`AUTH_ENABLED`는 켜지 않았고 기본 `false` 그대로다.** `.env`·`data/wizard.db`도 건드리지 않았다.
 
@@ -91,9 +93,17 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 - **M7 후속 (멀티 유저 배포 전 필수)**: 이름에 소유 구분을 넣거나 `d_id` 를 다시 쓰지 않게 한다 - 멀티 유저 모드에서 `DELETE /api/me` 가 DB 기록(`d_id`)을 지운 뒤 같은 번호가 다른 사람에게 다시 배정되면, AWS 에 남은 `dw-db-<d_id>`·스냅샷·비밀 이름과 겹친다 (현재는 `leftover_database_resources` 로 알리기만 한다).
 - **남은 것 (2026-12-09)**: ①②③ `keep` 삭제의 서비스 정리 멈춤·로그 문구·`snapshot` 확인 문구는 2026-12-09 수정(템플릿 v7), 같은 날 실제 확인(`keep` 삭제 → 규칙 회수 → 약 9분 뒤 서비스 `INACTIVE`, 로드밸런서도 사라짐). ④ 웹 DB 화면은 2026-12-09 브라우저로 확인(문구·버튼 문제 5건 수정). 앱 실제 기기·다크 모드는 미확인. ⑤ 새 계정 첫 RDS 의 서비스 연결 역할, `publish_template.py --yes`(새 사용자용 템플릿 공개).
 
+## M8 - 프론트+백 동시 배포 (2026-12-09 코드, 실제 AWS 미확인)
+
+설계 [`superpowers/specs/2026-12-09-fullstack-design.md`](./superpowers/specs/2026-12-09-fullstack-design.md), 계획 [`superpowers/plans/2026-12-09-fullstack.md`](./superpowers/plans/2026-12-09-fullstack.md), 브랜치 `feat/fullstack`. Task 0~11(`features/stacks`, 파이프라인의 세 번 빌드, 분석 응답·배포 생성의 `app_mode`, 웹·앱·MCP 선택)과 문서까지. 구조는 [`architecture.md`](./architecture.md) "화면 + 백엔드 함께 배포", 기록과 숫자는 [`worklog/2026-12-09.md`](./worklog/2026-12-09.md).
+
+- **확인한 것**: `pytest`·`npm run test:web`·`npm run build`·앱 `jest`·`expo export`(가짜 값). 내 PC Docker 로 합친 이미지를 띄우는 `scripts/stack_local_check.py`(요금 없음)는 Task 6 에서 OK 49 / FAIL 0, 문서 정리 때의 재실행은 PC 메모리 부족으로 중단돼 끝내지 못했다.
+- **하지 않은 것**: 실제 AWS 배포 (Express 가 합친 이미지를 `18080`·`/__dw_health` 로 받는지, 멈춤→다시 켜기→삭제), 실제 브라우저·실제 기기의 "화면 + API" 영역, 실제 LLM 으로 만든 백엔드 Dockerfile 과 합치기.
+- **남은 것 (Task 13, 소유자 승인 필요)**: GitHub 시험 레포(React(Vite) + FastAPI + PostgreSQL)를 만들고 요금이 나가는 실제 배포로 항목 저장 → [멈춤]·[다시 켜기] 뒤 유지 → 삭제.
+
 ## 다음에 할 일
 
-> **2026-12-06 갱신**: 아래 1~6번 중 실제 배포·멈춤·다시 켜기·삭제·private 레포는 2026-12-06 시험에서 모두 실제로 확인했다(`worklog/2026-12-06.md`, `fault-drills.md`). 남은 것: 예산 알림(1번), 두 번째 AWS 계정, R4·C1 시험, SMTP·FCM. 아래는 2026-10-07 기록이다.
+> **2026-12-06 갱신**: 아래 1~6번 중 실제 배포·멈춤·다시 켜기·삭제·private 레포는 2026-12-06 시험에서 모두 실제로 확인했다(`worklog/2026-12-06.md`, `fault-drills.md`). 남은 것: 두 번째 AWS 계정, SMTP·FCM. 예산 알림(1번)은 걸었고, C1 시험은 통과, R4 시험은 돌렸으나 재시작이 경보로 취소돼 `needs_action` 이었다(`fault-drills.md`). 아래는 2026-10-07 기록이다.
 
 지금 상태(2026-10-07): 연결 블록 `test` = AWS 계정(역할 위임 확인, 템플릿 버전 2) + GitHub(`kjfcvx12`, All repositories). 배포 기록은 아직 없다. 자세한 것은 [`worklog/2026-10-07.md`](./worklog/2026-10-07.md) "State at save point".
 
@@ -126,7 +136,7 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 - [ ] **실제 두 번째 AWS 계정**에서 같은 것 — 완료 기준의 "내 계정이 아닌 곳"은 이것이 있어야 닫힌다 (`docs/aws-notes.md`의 "M6에서 확인할 것" 체크리스트도 여기서 채운다)
 - [ ] 연결된 계정으로 실제 배포·삭제가 들어가는지 확인 (다른 계정일 때는 개발 계정에 아무것도 안 생겨야 함)
 - [x] (2026-10-06~07) **실제 GitHub App** `deploy-ai-wizard` 등록 → 화면에서 설치 → 콜백 저장 → private 테스트 레포를 앱 토큰으로 조회·클론
-- [ ] private 레포를 끝까지 배포
+- [x] (2026-12-06, 같은 계정의 위임 역할) private 레포를 끝까지 배포 — `running`, HTTP 200
 - [x] (2026-10-06~07, 실제 검증 중 발견해 수정) 연결된 계정에 개발 계정 ECS 역할을 넘기던 것, GitHub 토큰을 우리 `g_id`로 요청하던 것, 클론 뒤 토큰이 `.git/config`에 남던 것, 템플릿의 `ecr:DeleteRepository` 누락
 - [x] (2026-10-06) 요청으로 추가: 연결 블록(AWS+GitHub 한 묶음, [＋]), 안내 창 방식 연결, [연결 확인], 템플릿 버전·[스택 업데이트], [템플릿 파일 삭제], 배포 [멈춤]/[다시 켜기]
 - [x] (2026-12-07) `smee.io`로 로컬 웹훅 중계 → 실제 푸시로 웹훅 도달 확인 (GitHub `push` 전달 200 → 서버 수신 200 → 자동 재배포 → 새 커밋으로 `running`, HTTPS 200)

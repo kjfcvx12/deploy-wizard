@@ -82,6 +82,12 @@ class Deploy(Base):
     # 만들 때 고른 DB 삭제 방식 - DB 줄은 분석이 DB 를 감지할 때 생기므로 그때까지 여기에 둔다 (services_database_prepare 가 줄에 복사한다)
     db_delete_policy: Mapped[Optional[str]] = mapped_column(String(10))
     # snapshot|keep|drop
+    # M8 화면 + 백엔드 함께 배포 - app_mode 가 비면 안 고른 것 - 지금까지처럼 레포 판별 규칙의 첫 앱 하나라 화면일 수 있다 (single 은 백엔드를 고른다). front_dir 는 화면 폴더, back_port·back_health_path 는 합친 이미지 안 백엔드의 값 (port·health_check_path 는 밖에 여는 값). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    app_mode: Mapped[Optional[str]] = mapped_column(String(10))
+    # single|fullstack
+    front_dir: Mapped[Optional[str]] = mapped_column(String(255))
+    back_port: Mapped[Optional[int]] = mapped_column()
+    back_health_path: Mapped[Optional[str]] = mapped_column(String(255))
     # 떠 있는 서비스가 있는 배포를 파이프라인이 다시 돌리기 시작할 때 남기는, 서비스가 지금 실제로 쓰는 값 (JSON 문자열, features/deploys/pipeline.py 의 LIVE_SNAPSHOT_FIELDS).
     # 파이프라인은 단계마다 기록(commit_sha·image_uri·port 등)을 새 빌드 값으로 덮으므로 DB 선택을 취소할 때 이 값으로 되돌린다. running 에 닿거나 서비스를 내리면 비운다. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
     live_snapshot: Mapped[Optional[str]] = mapped_column(Text)

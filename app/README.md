@@ -46,8 +46,9 @@ src/api.js        서버 호출 (웹의 api.js 와 같은 의미)
 src/constants.js  상태·환경변수·분석 라벨 (웹 constants.js 와 같은 값)
 src/envGroups.js  환경변수 행 묶음 규칙
 src/databaseLogic.js  DB(RDS) 화면의 순수 로직 - 라벨·문구·요청 모양·카드 요약·비용 줄 (웹 `features/deploys/ui/databaseLogic.js` 와 같다)
+src/fullstackLogic.js  "화면 + API" 선택의 순수 로직 (웹 `features/stacks/ui/fullstackLogic.js` 와 같다)
 src/theme.js      색 토큰, 간격, useColors()
-src/components/   화면 조각 (StatusBadge, AdvicePanel, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, DatabaseCard, DatabaseQuestionCard, DeleteDbPanel, PolicyChoice, DbCostLines, ui)
+src/components/   화면 조각 (StatusBadge, AdvicePanel, FullstackOption, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, DatabaseCard, DatabaseQuestionCard, DeleteDbPanel, PolicyChoice, DbCostLines, ui)
 src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, FormModal, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
 src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
@@ -82,7 +83,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 
 없는 것: 인시던트 목록 화면(상세만 있다), 스토어 빌드(EAS), 운영 에이전트, 오프라인 저장, 생체 인식 잠금, GitHub·AWS 에서 앱으로 돌아오는 딥링크, 웹의 "PC에서 이어서 하기" 같은 링크. 앱 이름과 번들 ID(`app.json`)는 임시값이다.
 
-## 로그인 (2026-11-28, 로그인 화면 계획, 브랜치 `feat/login-screens` - 아직 `test`에 합치지 않음)
+## 로그인 (2026-11-28, 로그인 화면 계획, `test`에 합침)
 
 화면 규칙과 웹과 다른 점은 `docs/ui-spec.md`의 "앱" 로그인 절, 서버 쪽은 `docs/api-spec.md`의 "인증 공통"·"Auth". 여기서는 앱을 돌리는 사람이 알아야 할 것만 적는다.
 
@@ -156,6 +157,12 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 
 확인 못 한 것: 실제 기기·에뮬레이터·웹 번들에서의 배치(긴 호스트 줄바꿈, 패널이 열릴 때 맨 아래로 스크롤, 키보드가 이름 칸을 가리는지), 실제 서버와의 왕복. jest(`databaseLogic*.test.js`, `DatabaseParts.test.js`, `DeployDetailDatabase.test.js`, 계정·삭제 화면 시험)만 돌렸다.
 
+## 화면 + API (M8, 2026-12-09)
+
+웹 `docs/ui-spec.md` "화면 + API 영역" 을 앱으로 옮겼다. `/new` 의 분석 결과에서 "추천 이유" 아래, "예상 비용" 위에 있고 분석 응답 `fullstack` 이 `null` 이면 그리지 않는다. 바꿀 곳이 있으면 둘 중 하나를 고르기 전까지 `이 레포로 배포` 가 잠기고 버튼들 밑에 이유가 나온다 (버튼의 `accessibilityHint` 도 같은 글). 바꿀 곳이 없으면 "함께 배포"가 미리 골라져 있다. 고른 값은 `app_mode` 로 보내고, 주소·브랜치·연결이 바뀌거나 새 분석을 시작하면 비운다. 긴 경로는 줄바꿈하고 자르지 않는다.
+
+확인 못 한 것: 실제 기기·에뮬레이터·웹 번들에서의 배치, 실제 서버와의 왕복. jest(`fullstack.test.js`, `NewDeploy.test.js`)만 돌렸다.
+
 ## 웹과 겹치는 파일
 
 문구와 상수는 웹 파일을 보고 옮겨 적은 것이라, 한쪽을 바꾸면 반대쪽도 같이 바꿔야 한다 (앱은 `app/` 밖의 파일을 가져오지 않는다).
@@ -165,6 +172,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `src/api.js` | `features/deploys/ui/api.js`, `features/envvars/ui/api.js`, `features/advice/ui/api.js`, `features/pricing/ui/api.js` (`estimate` 만) |
 | `src/databaseLogic.js` | `features/deploys/ui/databaseLogic.js` (+ `features/pricing/ui/costLogic.js` 의 `formatUsd`) - `src/__tests__/databaseLogic.drift.test.js` 가 웹 파일을 읽어 같은 입력에 같은 출력인지 겨룬다 (앱 전용 `dbLeftoverNotice` 만 예외) |
 | `DatabaseCard`, `DatabaseQuestionCard`, `DeleteDbPanel`, `PolicyChoice`, `DbCostLines` | `DatabaseCard.jsx`, `DatabaseQuestionCard.jsx`, `DeleteDialog.jsx`, `DatabaseOption.jsx`(삭제 방식 고르기), `DbCostLines.jsx` (`features/deploys/ui/`) |
+| `src/fullstackLogic.js`, `components/FullstackOption` | `features/stacks/ui/fullstackLogic.js`, `FullstackOption.jsx` - `src/__tests__/fullstack.test.js` 가 웹 파일을 읽어 같은 동작인지 겨룬다 |
 | `src/constants.js` (상태 이름·진행 단계·`needs_input`·환경변수 종류·분석 라벨) | `features/deploys/ui/constants.js`, `features/envvars/ui/constants.js`, `features/advice/ui/constants.js` |
 | `app/index.js`, `app/new.js`, `app/deploys/[d_id].js` | `DeployListPage.jsx`, `DeployForm.jsx`, `DeployDetailPage.jsx` |
 | `StatusBadge`, `StepProgress`, `LogTerminal`, `IssueHistory` | 웹의 같은 이름 `.jsx` (`features/deploys/ui/`) |

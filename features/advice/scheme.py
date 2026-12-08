@@ -1,5 +1,7 @@
 from pydantic import BaseModel
 
+from features.stacks.scheme import Stack_Summary
+
 
 # 분석 요청 - 배포 만들기와 같은 본문
 class Advice_Request(BaseModel):
@@ -62,3 +64,5 @@ class Deploy_Advice(BaseModel):
     commit_sha: str | None = None
     # 감지한 DB 한 줄 (한국어) - PostgreSQL 이면 만들어 주겠다는 안내, 못 만드는 DB 면 이유, DB 를 안 쓰는 것으로 보이면 null
     database: str | None = None
+    # 화면 + 백엔드 함께 배포 판정 - 앱이 하나이거나 판정에 실패하면 null
+    fullstack: Stack_Summary | None = None

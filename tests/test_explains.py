@@ -180,3 +180,12 @@ async def test_explain_provisioning_db_empty_message_still_gets_rule(monkeypatch
     assert result.source == "rule"
     assert result.summary == "DB를 준비하지 못했습니다."
 
+
+
+# 함께 배포의 화면 빌드 실패는 npm 규칙보다 먼저 걸린다 (M8)
+def test_explain_rule_front_build_failure():
+    result=Explain_Service.services_explain_by_rule("화면 빌드에 실패했어요 … npm ERR!")
+
+    assert result.summary == "화면(프론트) 빌드가 실패했습니다."
+    # 함께 배포는 화면 빌드 실패 뒤 [다시 배포]가 새 커밋을 받는다
+    assert "[다시 배포]" in result.actions[-1] and "새 커밋" in result.actions[-1]

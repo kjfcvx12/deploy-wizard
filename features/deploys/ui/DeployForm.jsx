@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router-dom'
 import AccountPicker from '@features/accounts/ui/AccountPicker.jsx'
 import AdvicePanel from '@features/advice/ui/AdvicePanel.jsx'
 import { adviceApi } from '@features/advice/ui/api.js'
+import { fullstackCanDeploy, fullstackInitial, fullstackOptions } from '@features/stacks/ui/fullstackLogic.js'
 
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
@@ -36,6 +37,8 @@ export default function DeployForm() {
   // 비용 패널에서 고른 옵션 - valid 가 false 면 배포 버튼을 막고, options 는 배포 요청에 실을 값 (고른 것만)
   const [costState, setCostState] = useState(INITIAL_COST_STATE)
   const [dbChoice, setDbChoice] = useState(INITIAL_DB_CHOICE)
+  // "화면 + API" 선택 - 분석 결과마다 새로 정한다 (다른 레포의 선택이 실리지 않게)
+  const [appMode, setAppMode] = useState('')
   const analysisId = useRef(0)
   const inflight = useRef(false)
 
@@ -47,6 +50,7 @@ export default function DeployForm() {
     setAnalyzing(false)
     setCostState(INITIAL_COST_STATE)
     setDbChoice(INITIAL_DB_CHOICE)
+    setAppMode('')
     setError('')
   }
 
@@ -81,12 +85,13 @@ export default function DeployForm() {
     setAdvice(null)
     setCostState(INITIAL_COST_STATE)
     setDbChoice(INITIAL_DB_CHOICE)
+    setAppMode('')
     setAnalyzing(true)
     try {
       const data = await adviceApi.analyze({
         repo_url: repoUrl.trim(), branch, aws_account_id: awsAccountId, github_installation_id: githubInstallationId,
       })
-      if (id === analysisId.current) setAdvice(data)
+      if (id === analysisId.current) { setAdvice(data); setAppMode(fullstackInitial(data.fullstack)) }
     } catch (e) {
       if (id === analysisId.current) setError(e.message)
     } finally {
@@ -96,12 +101,13 @@ export default function DeployForm() {
 
   // 분석 결과를 본 뒤 배포 - 입력이 바뀌면 결과가 지워지므로 분석한 그대로의 입력으로 만든다
   const deploy = async () => {
-    if (busy || analyzing || !costState.valid) return
+    if (busy || analyzing || !costState.valid || !fullstackCanDeploy(advice?.fullstack, appMode)) return
     setError('')
     setBusy(true)
     try {
       const created = await deployApi.create(repoUrl.trim(), branch, awsAccountId, githubInstallationId, {
         ...costState.options, ...dbCreateOptions(dbAdviceCreatable(advice), dbChoice.mode, dbChoice.policy),
+        ...fullstackOptions(advice?.fullstack, appMode),
       })
       navigate(`/deploys/${created.d_id}`)
     } catch (e) {
@@ -153,7 +159,7 @@ export default function DeployForm() {
 
       {error && !advice && <div className="notice err">{error}</div>}
     </form>
-    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} dbChoice={dbChoice} onDbChange={setDbChoice} onDeploy={deploy} onReset={invalidate} />
+    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} dbChoice={dbChoice} onDbChange={setDbChoice} appMode={appMode} onAppModeChange={setAppMode} onDeploy={deploy} onReset={invalidate} />
     {advice && error && <div className="notice err advice-error">{error}</div>}
     </>
   )

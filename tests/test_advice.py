@@ -3,6 +3,7 @@ import json
 
 import pytest
 import pytest_asyncio
+from fastapi import HTTPException
 from httpx import AsyncClient, ASGITransport
 
 from shared.database import Base, async_engine
@@ -15,6 +16,7 @@ from features.advice import services as advice_module
 from features.envvars.scheme import Env_Found
 from features.envvars.services import Env_Service
 from features.repos.services import Repo_Service
+from features.stacks.services import Stack_Service
 
 
 # 레포 하나를 tmp_path 에 만든다 - 파일 이름과 내용 묶음
@@ -499,3 +501,233 @@ async def test_advice_with_cost_guards_missing_month_period(tmp_path, monkeypatc
 
     assert result.cost.monthly_min is None
     assert any("비용" in record.getMessage() for record in caplog.records)
+
+
+# ---- 화면 + 백엔드 함께 배포 판정 ----
+
+FRONT_PACKAGE=json.dumps({"scripts": {"build": "vite build", "dev": "vite"}, "devDependencies": {"vite": "5"}})
+TWO_APPS={
+    "backend/requirements.txt": "fastapi\n",
+    "backend/main.py": "print(1)\n",
+    "frontend/package.json": FRONT_PACKAGE,
+    "frontend/src/api.js": "export const API=import.meta.env.VITE_API_URL;\n",
+}
+
+
+# 클론 대신 이 파일들을 만든다
+def clone_files(monkeypatch, client, files):
+    def fake_clone(repo_url, branch, dest, on_line=None, token=None):
+        client.calls["dests"].append(dest)
+        dest.mkdir(parents=True)
+        make_repo(dest, files)
+        return "sha_one"
+
+    monkeypatch.setattr(Repo_Service, "services_repo_clone", staticmethod(fake_clone))
+
+
+# 환경변수 분석이 읽은 폴더 기록 - 읽는 순간에 있었는지도 남긴다
+def watch_env_paths(monkeypatch):
+    seen=[]
+    real=Env_Service.services_env_analyze
+
+    async def spy(app_path):
+        seen.append((app_path, app_path.is_dir()))
+        return await real(app_path)
+
+    monkeypatch.setattr(Env_Service, "services_env_analyze", staticmethod(spy))
+    return seen
+
+
+async def analyze(client):
+    return await client.post("/api/deploys/advice", json={"repo_url": "https://github.com/o/r"})
+
+
+# 분석이 클론 옆에 만드는 임시 복사본 폴더
+def stack_dir(client):
+    dest=client.calls["dests"][0]
+    return dest.parent / f"{dest.name}_stack"
+
+
+def env_count(body):
+    return next((need["count"] for need in body["needs"] if need["kind"] == "env_vars"), 0)
+
+
+@pytest.mark.asyncio
+async def test_advice_fullstack_two_apps(client, monkeypatch):
+    clone_files(monkeypatch, client, TWO_APPS)
+    seen=watch_env_paths(monkeypatch)
+
+    response=await analyze(client)
+
+    assert response.status_code == 200
+    body=response.json()
+    assert body["language"] == "python"
+    assert body["app_dir"] == "backend"
+    stack=body["fullstack"]
+    assert stack["available"] is True
+    assert (stack["back_dir"], stack["front_dir"], stack["framework"]) == ("backend", "frontend", "vite")
+    assert stack["build_vars"] == ["VITE_API_URL"]
+    assert seen == [(stack_dir(client) / "back", True)]
+    assert not stack_dir(client).exists()
+    assert not client.calls["dests"][0].exists()
+
+
+# 백엔드가 이름순으로 뒤여도 함께 배포의 주 앱은 백엔드다
+@pytest.mark.asyncio
+async def test_advice_fullstack_reads_the_backend_app(client, monkeypatch):
+    clone_files(monkeypatch, client, {
+        "a_front/package.json": FRONT_PACKAGE,
+        "a_front/src/api.js": 'fetch("http://localhost:3000/items");\n',
+        "z_node/package.json": json.dumps({"scripts": {"start": "node i.js"}, "dependencies": {"express": "4"}}),
+        "z_node/i.js": "console.log(1);\n",
+    })
+
+    body=(await analyze(client)).json()
+
+    assert (body["language"], body["app_dir"]) == ("node", "z_node")
+    assert body["fullstack"]["available"] is True
+    assert body["fullstack"]["rewrites"] == [{"path": "a_front/src/api.js", "line": 1, "before": "http://localhost:3000"}]
+
+
+@pytest.mark.asyncio
+async def test_advice_single_app_has_no_fullstack(client):
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"] is None
+    assert not stack_dir(client).exists()
+
+
+@pytest.mark.asyncio
+async def test_advice_fullstack_root_backend_ignores_front_env(client, monkeypatch):
+    clone_files(monkeypatch, client, {
+        "requirements.txt": "fastapi\n",
+        "main.py": 'import os\nos.getenv("PAYMENT_KEY")\n',
+        "frontend/package.json": FRONT_PACKAGE,
+        "frontend/src/api.js": "export const API=import.meta.env.VITE_API_URL;\n",
+    })
+
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"]["available"] is True
+    assert body["app_dir"] == "."
+    assert env_count(body) == 1
+    assert not any("VITE_API_URL" in line for line in body["unknowns"])
+
+
+# 빌드용 복사본은 .env.example 을 빼지만 분석은 거기 적힌 이름을 잃지 않는다
+@pytest.mark.asyncio
+async def test_advice_fullstack_keeps_env_example_names(client, monkeypatch):
+    clone_files(monkeypatch, client, {
+        **TWO_APPS,
+        "backend/.env.example": "PAYMENT_KEY=\n",
+        "backend/conf/.env.sample": "MAIL_KEY=\n",
+        "frontend/.env.example": "VITE_OTHER=\n",
+    })
+
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"]["available"] is True
+    assert env_count(body) == 2
+
+
+@pytest.mark.asyncio
+async def test_advice_fullstack_unavailable_keeps_single_result(client, monkeypatch):
+    clone_files(monkeypatch, client, {
+        "backend/requirements.txt": "fastapi\n",
+        "worker/requirements.txt": "flask\n",
+    })
+    seen=watch_env_paths(monkeypatch)
+
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"]["available"] is False
+    assert "백엔드 앱이 2개" in body["fullstack"]["reason"]
+    assert body["app_dir"] == "backend"
+    assert seen == [(client.calls["dests"][0] / "backend", True)]
+
+
+# 복사본을 못 만들어도 분석은 성공한다 - 함께 배포만 못 한다고 알린다. 409 가 아니면 내부 사유(서버 경로)를 내보내지 않는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("code, detail, reason", [
+    (409, "frontend/src/api.js:1 에서 바꿀 주소를 찾지 못했어요", "frontend/src/api.js:1 에서 바꿀 주소를 찾지 못했어요"),
+    (500, "빌드용 복사본 만들기 실패 :C:/secret/path", "빌드용 복사본을 만들지 못해 함께 배포할 수 없어요"),
+])
+async def test_advice_fullstack_copy_failure_keeps_analysis(client, monkeypatch, code, detail, reason):
+    clone_files(monkeypatch, client, TWO_APPS)
+    seen=watch_env_paths(monkeypatch)
+
+    def broken_prepare(repo_path, plan, workspace):
+        (workspace / "front").mkdir(parents=True)
+        raise HTTPException(status_code=code, detail=detail)
+
+    monkeypatch.setattr(Stack_Service, "services_stack_prepare", staticmethod(broken_prepare))
+
+    response=await analyze(client)
+
+    assert response.status_code == 200
+    body=response.json()
+    assert body["fullstack"]["available"] is False
+    assert body["fullstack"]["reason"] == reason
+    assert body["app_dir"] == "backend"
+    assert seen == [(client.calls["dests"][0] / "backend", True)]
+    assert not stack_dir(client).exists()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name", ["services_stack_plan", "services_stack_summary"])
+async def test_advice_fullstack_plan_failure_keeps_analysis(client, monkeypatch, name):
+    clone_files(monkeypatch, client, TWO_APPS)
+
+    def boom(*args):
+        raise RuntimeError("판정 중 터짐")
+
+    monkeypatch.setattr(Stack_Service, name, staticmethod(boom))
+
+    response=await analyze(client)
+
+    assert response.status_code == 200
+    assert response.json()["fullstack"] is None
+    assert response.json()["app_dir"] == "backend"
+    assert not stack_dir(client).exists()
+
+
+@pytest.mark.asyncio
+async def test_advice_fullstack_cleans_copy_when_analysis_raises(client, monkeypatch):
+    clone_files(monkeypatch, client, TWO_APPS)
+    made=[]
+
+    async def boom(app_path):
+        made.append(app_path.is_dir())
+        raise RuntimeError("분석 중 터짐")
+
+    monkeypatch.setattr(Env_Service, "services_env_analyze", staticmethod(boom))
+
+    response=await analyze(client)
+
+    assert response.status_code == 500
+    assert made == [True]
+    assert not stack_dir(client).exists()
+
+
+# 루트 백엔드의 예시·컴포즈 파일이 적은 화면 빌드 변수는 백엔드 환경변수가 아니다. 백엔드 코드가 실제로 읽는 이름은 남는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("main, count", [
+    ("print(1)\n", 2),
+    ('import os\nos.getenv("VITE_API_URL")\n', 3),
+])
+async def test_advice_fullstack_drops_front_build_vars_from_envs(client, monkeypatch, main, count):
+    clone_files(monkeypatch, client, {
+        "requirements.txt": "fastapi\n",
+        "main.py": main,
+        ".env.example": "VITE_API_URL=\nPAYMENT_KEY=\n",
+        "docker-compose.yml": "services:\n  web:\n    environment:\n      - VITE_BACKEND_URL\n      - MAIL_KEY\n",
+        "frontend/package.json": FRONT_PACKAGE,
+        "frontend/src/api.js": "export const A=import.meta.env.VITE_API_URL;\nexport const B=import.meta.env.VITE_BACKEND_URL;\n",
+    })
+
+    body=(await analyze(client)).json()
+
+    assert body["fullstack"]["available"] is True
+    assert sorted(body["fullstack"]["build_vars"]) == ["VITE_API_URL", "VITE_BACKEND_URL"]
+    assert env_count(body) == count
+    assert not any("VITE_BACKEND_URL" in line for line in body["unknowns"])

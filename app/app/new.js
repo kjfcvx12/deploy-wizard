@@ -10,6 +10,7 @@ import { REPO_INPUT_TOPIC } from '../src/helpTopics'
 import { readPickedBlock } from '../src/accounts/pickedBlock'
 import ConnectionPicker, { isUsableConnection, pickDefaultConnection } from '../src/components/ConnectionPicker'
 import NoConnectionHint from '../src/components/NoConnectionHint'
+import { fullstackCanDeploy, fullstackInitial, fullstackOptions } from '../src/fullstackLogic'
 import { radius, spacing, useColors } from '../src/theme'
 
 // 빨간 오류 안내 - 서버가 준 detail 을 그대로 보여 준다
@@ -84,6 +85,8 @@ export default function NewDeployScreen() {
   const [advice, setAdvice] = useState(null)
   // 분석한 그대로의 입력 - 배포는 이 값으로 만든다
   const [analyzed, setAnalyzed] = useState(null)
+  // "화면 + API" 선택 - 분석 결과마다 새로 정한다 (다른 레포의 선택이 실리지 않게)
+  const [appMode, setAppMode] = useState('')
   // 분석 요청 번호 - 입력이 바뀐 뒤 늦게 도착한 결과를 버리고, 같은 순간의 두 번째 누름을 막는다
   const analysisId = useRef(0)
   const analyzeInflight = useRef(false)
@@ -108,6 +111,7 @@ export default function NewDeployScreen() {
     setLoadingBranches(false)
     setAdvice(null)
     setAnalyzed(null)
+    setAppMode('')
     setAnalyzing(false)
     setError('')
   }
@@ -209,10 +213,11 @@ export default function NewDeployScreen() {
     pendingReveal.current = false
     setError('')
     setAdvice(null)
+    setAppMode('')
     setAnalyzing(true)
     try {
       const data = await adviceApi.analyze(inputs)
-      if (id === analysisId.current) { pendingReveal.current = true; setAdvice(data); setAnalyzed(inputs) }
+      if (id === analysisId.current) { pendingReveal.current = true; setAdvice(data); setAnalyzed(inputs); setAppMode(fullstackInitial(data.fullstack)) }
     } catch (e) {
       if (id === analysisId.current) setError(e.message)
     } finally {
@@ -222,12 +227,12 @@ export default function NewDeployScreen() {
 
   // 분석 결과를 본 뒤 배포 - 입력이 바뀌면 결과가 지워지므로 분석한 그대로의 입력으로 만든다
   const deploy = async () => {
-    if (locked || deployInflight.current || !analyzed) return
+    if (locked || deployInflight.current || !analyzed || !fullstackCanDeploy(advice?.fullstack, appMode)) return
     deployInflight.current = true
     setError('')
     setBusy(true)
     try {
-      const created = await deployApi.create(analyzed.repo_url, analyzed.branch, analyzed.aws_account_id, analyzed.github_installation_id)
+      const created = await deployApi.create(analyzed.repo_url, analyzed.branch, analyzed.aws_account_id, analyzed.github_installation_id, fullstackOptions(advice?.fullstack, appMode))
       router.replace(`/deploys/${created.d_id}`)
     } catch (e) {
       setError(e.message)
@@ -334,7 +339,7 @@ export default function NewDeployScreen() {
   
           {advice && (
             <View testID="advice-panel" onLayout={onPanelLayout}>
-              <AdvicePanel advice={advice} busy={locked} onDeploy={() => { deploy() }} onReset={invalidate} headingRef={headingRef} />
+              <AdvicePanel advice={advice} busy={locked} appMode={appMode} onAppModeChange={setAppMode} onDeploy={() => { deploy() }} onReset={invalidate} headingRef={headingRef} />
             </View>
           )}
           {!!error && !!advice && <ErrorNotice message={error} />}

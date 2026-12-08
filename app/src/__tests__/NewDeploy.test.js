@@ -175,7 +175,7 @@ describe('새 배포 화면', () => {
     await typeUrl('https://github.com/acme/api')
     await fireEvent.press(screen.getByText('분석'))
     await fireEvent.press(await screen.findByText('이 레포로 배포'))
-    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/api', null, null, null)
+    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/api', null, null, null, {})
     await waitFor(() => expect(mockReplace).toHaveBeenCalledWith('/deploys/7'))
   })
 
@@ -710,5 +710,113 @@ describe('새 배포 화면 - 돌아왔을 때 연결 목록 다시 받기 (최�
     expect(accountApi.getGithubRepositories).not.toHaveBeenCalled()
     expect(spy).not.toHaveBeenCalled()
     spy.mockRestore()
+  })
+})
+
+describe('새 배포 화면 - 화면 + API 선택 (M8)', () => {
+  const PICK = '화면 + API 에서 둘 중 하나를 골라야 배포할 수 있습니다.'
+  const WITH_REWRITE = '화면까지 함께 배포 (위 주소를 바꿔서 빌드)'
+  const summary = {
+    available: true, reason: null, back_dir: 'backend', back_language: 'python', front_dir: 'frontend', framework: 'vite',
+    rewrites: [{ path: 'frontend/src/api/api.jsx', line: 5, before: 'http://localhost:8081' }], build_vars: [], proxy: [], warnings: [],
+  }
+  const picking = { ...advice, fullstack: summary }
+  const ready = { ...advice, fullstack: { ...summary, rewrites: [] } }
+  const deployButton = () => screen.getByRole('button', { name: '이 레포로 배포' })
+  const radio = (name) => screen.getByRole('radio', { name })
+  const analyzeRepo = async (url = 'https://github.com/acme/api') => {
+    await typeUrl(url)
+    await fireEvent.press(screen.getByText('분석'))
+    await screen.findByText('분석 결과')
+  }
+
+  beforeEach(() => { deployApi.create.mockResolvedValue({ d_id: 7 }) })
+
+  test.each([['fullstack', WITH_REWRITE], ['single', '백엔드만 배포']])('바꿀 곳이 있으면 배포가 잠기고, 고르면 app_mode=%s 를 보낸다', async (mode, label) => {
+    adviceApi.analyze.mockResolvedValue(picking)
+    await render(<NewDeploy />)
+    await analyzeRepo()
+    expect(screen.getByText('frontend/src/api/api.jsx:5  http://localhost:8081 → /api')).toBeTruthy()
+    expect(screen.getByText(PICK)).toBeTruthy()
+    expect(deployButton()).toBeDisabled()
+    expect(deployButton().props.accessibilityHint).toBe(PICK)
+    await fireEvent.press(deployButton())
+    expect(deployApi.create).not.toHaveBeenCalled()
+    await fireEvent.press(radio(label))
+    expect(screen.queryByText(PICK)).toBeNull()
+    expect(deployButton()).toBeEnabled()
+    expect(deployButton().props.accessibilityHint).toBeUndefined()
+    await fireEvent.press(deployButton())
+    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/api', null, null, null, { app_mode: mode })
+  })
+
+  test('바꿀 곳이 없으면 바로 app_mode fullstack 으로 배포한다', async () => {
+    adviceApi.analyze.mockResolvedValue(ready)
+    await render(<NewDeploy />)
+    await analyzeRepo()
+    expect(screen.getByRole('radio', { name: '화면까지 함께 배포', checked: true })).toBeTruthy()
+    expect(screen.queryByText(PICK)).toBeNull()
+    await fireEvent.press(deployButton())
+    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/api', null, null, null, { app_mode: 'fullstack' })
+  })
+
+  test('fullstack 이 null 이면 영역이 없고 보내는 것이 지금과 같다', async () => {
+    adviceApi.analyze.mockResolvedValue({ ...advice, fullstack: null })
+    await render(<NewDeploy />)
+    await analyzeRepo()
+    expect(screen.queryByText('화면 + API')).toBeNull()
+    await fireEvent.press(deployButton())
+    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/api', null, null, null, {})
+  })
+
+  test('다시 분석하면 선택이 비워진다', async () => {
+    adviceApi.analyze.mockResolvedValue(picking)
+    await render(<NewDeploy />)
+    await analyzeRepo()
+    await fireEvent.press(radio(WITH_REWRITE))
+    await fireEvent.press(screen.getByText('분석'))
+    await screen.findByText('분석 결과')
+    expect(screen.getByRole('radio', { name: WITH_REWRITE, checked: false })).toBeTruthy()
+    expect(deployButton()).toBeDisabled()
+  })
+
+  test('다른 레포의 결과에는 이전 선택이 실리지 않는다 (미리 골라진 것도)', async () => {
+    adviceApi.analyze.mockResolvedValueOnce(ready).mockResolvedValueOnce(picking).mockResolvedValue(advice)
+    await render(<NewDeploy />)
+    await analyzeRepo()
+    await analyzeRepo('https://github.com/acme/other')
+    expect(deployButton()).toBeDisabled()
+    await fireEvent.press(radio('백엔드만 배포'))
+    await analyzeRepo('https://github.com/acme/third')
+    await fireEvent.press(deployButton())
+    expect(deployApi.create).toHaveBeenCalledWith('https://github.com/acme/third', null, null, null, {})
+  })
+
+  test('연결(계정)을 바꾸면 선택이 비워진다', async () => {
+    accountApi.getConnections.mockResolvedValue([block(1, '회사', 5, 3), block(2, '개인', 6, null)])
+    adviceApi.analyze.mockResolvedValue(picking)
+    await render(<NewDeploy />)
+    await screen.findByText('회사 — AWS 2222 · GitHub acme')
+    await analyzeRepo()
+    await fireEvent.press(radio(WITH_REWRITE))
+    await fireEvent.press(screen.getByText('개인 — AWS 2222 · GitHub 없음 (public만)'))
+    expect(screen.queryByText('화면 + API')).toBeNull()
+    await fireEvent.press(screen.getByText('분석'))
+    await screen.findByText('분석 결과')
+    expect(deployButton()).toBeDisabled()
+  })
+
+  test('입력을 고친 뒤 늦게 온 분석 응답은 선택도 남기지 않는다', async () => {
+    let resolve
+    adviceApi.analyze.mockReturnValueOnce(new Promise((r) => { resolve = r })).mockResolvedValue(picking)
+    await render(<NewDeploy />)
+    await typeUrl('https://github.com/acme/api')
+    await fireEvent.press(screen.getByText('분석'))
+    await typeUrl('https://github.com/acme/other')
+    await fireEvent.press(screen.getByText('분석'))
+    await screen.findByText('분석 결과')
+    await act(async () => { resolve(ready) })
+    expect(screen.getByRole('radio', { name: WITH_REWRITE, checked: false })).toBeTruthy()
+    expect(deployButton()).toBeDisabled()
   })
 })
