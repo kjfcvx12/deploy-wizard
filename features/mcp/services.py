@@ -1,5 +1,6 @@
 import asyncio
 import time
+import unicodedata
 from typing import Awaitable, Callable
 
 from features.mcp.client import Wizard_Client, Wizard_Error
@@ -36,6 +37,8 @@ APP_MODES=("single", "fullstack")
 STACK_LIST_MAX=20
 STACK_TEXT_FIELDS=("reason", "back_dir", "back_language", "front_dir", "framework")
 STACK_LIST_FIELDS=("rewrites", "build_vars", "proxy", "warnings")
+# 레포 글에서 빈칸으로 바꾸는 유니코드 분류 - 제어(Cc)·서식(Cf, 방향 뒤집기 포함)·줄·문단 나눔
+STACK_HIDDEN_CATEGORIES=("Cc", "Cf", "Zl", "Zp")
 FRAMEWORK_LABELS={"vite":"Vite", "cra":"CRA", "next":"Next.js"}
 ONE_APP_REASON="앱을 하나만 찾았어요 - 화면 1개와 백엔드 1개가 있어야 해요"
 DB_MODES=("create", "none")
@@ -305,12 +308,12 @@ class Mcp_Service:
             raise Wizard_Error("app_mode 는 fullstack(화면까지 함께 배포) 또는 single(앱 하나만 배포) 만 쓸 수 있습니다.")
         return {"app_mode":app_mode}
 
-    # 레포에서 온 글 하나 - 줄바꿈을 없애(미리보기에 가짜 줄을 못 만들게) 마스킹·자른다
+    # 레포에서 온 글 하나 - 제어·방향·줄바꿈 문자를 빈칸으로(확인 문구를 속이지 못하게) 바꾼 뒤 마스킹·자른다
     @staticmethod
     def services_mcp_stack_text(value:str|None) -> str|None:
         if value is None:
             return None
-        return guard_text_clip(" ".join(str(value).splitlines()))
+        return guard_text_clip("".join(" " if unicodedata.category(c) in STACK_HIDDEN_CATEGORIES else c for c in str(value)))
 
     # 분석 응답의 fullstack 을 정해진 항목만 남겨 줄인다 - 긴 목록은 잘라 <이름>_omitted 에 남은 개수를 둔다 (다시 통과해도 같다)
     @staticmethod

@@ -1,4 +1,5 @@
 import json
+import unicodedata
 
 import httpx
 import pytest
@@ -1861,3 +1862,26 @@ async def test_mcp_deploy_app_mode_goes_to_body_and_binds_token():
     assert "fullstack" in exc_info.value.message and "single" in exc_info.value.message
     bodies=[b for m, p, b in fake.requests if m == "POST" and p == "/api/deploys"]
     assert bodies == [{"repo_url":REPO, "app_mode":"fullstack"}, {"repo_url":REPO}]
+
+
+# 레포 파일 이름의 제어 문자·방향 뒤집기 문자는 사용자가 동의하는 확인 문구에 남지 않는다
+@pytest.mark.asyncio
+async def test_mcp_deploy_preview_strips_control_and_bidi_characters():
+    bad="\x1b[2K\b\x00\t\u202e\u2028\u2029"
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack(
+        back_dir=f"back{bad}end", rewrites=[{"path":f"frontend/src/{bad}api.js", "line":5, "before":f"http://localhost:8081{bad}"}],
+        build_vars=[f"VITE_{bad}URL"], proxy=[f"/au{bad}th"], warnings=[f"주{bad}의"],
+    )}
+    client=make_client(fake.handler)
+    try:
+        preview=await Mcp_Service.services_mcp_deploy(client, Confirm_Store(300), REPO, app_mode="fullstack")
+    finally:
+        await client.aclose()
+    summary=preview["summary"]
+    # 줄을 나누는 "\n" 은 우리가 넣은 것만 남는다
+    assert not [c for c in summary if c != "\n" and unicodedata.category(c) in ("Cc", "Cf", "Zl", "Zp")]
+    assert "\x1b" not in summary and "\u202e" not in summary
+    # ESC 뒤의 "[2K" 는 보통 글자라 남고, 숨은 문자만 빈칸이 된다
+    shown=" [2K" + " " * 6
+    assert f"frontend/src/{shown}api.js:5  http://localhost:8081{shown} → /api" in summary
