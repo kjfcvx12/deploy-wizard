@@ -10,6 +10,8 @@ from features.stacks.scheme import Stack_Plan, Stack_Summary
 # 화면 앱의 start 명령 - 개발 서버나 파일 서버만. vite 는 뒤에 옵션만 온다 (vite build && node ... 는 서버)
 FRONT_START_RE=re.compile(r"\s*(?:(?:react-scripts start|craco start|(?:npx )?serve|http-server)(?![^\s&;|])"
                           r"|vite(?: dev| preview)?(?=\s*(?:$|[&;|])|\s+-))")
+# start 앞의 cross-env 와 NAME=값 - 떼고 나서 위의 모양을 본다
+ENV_PREFIX_RE=re.compile(r"""\s*(?:(?:cross-env|[A-Za-z_]\w*=(?:"[^"]*"|'[^']*'|[^\s"'&;|]*))\s+)*""")
 NEXT_CONFIGS=("next.config.js", "next.config.mjs", "next.config.ts", "next.config.cjs")
 NEXT_EXPORT_RE=re.compile(r"""output\s*:\s*["']export["']""")
 BACK_LANGUAGES={"python", "node"}
@@ -48,7 +50,7 @@ class Stack_Service:
         scripts=Stack_Scan_Service.services_stack_scan_scripts(data)
         build=scripts.get("build")
         start=scripts.get("start")
-        if not build or (start and not FRONT_START_RE.match(start)):
+        if not build or (start and not FRONT_START_RE.match(start, ENV_PREFIX_RE.match(start).end())):
             return False
 
         deps=Stack_Service.services_stack_deps(data)

@@ -80,6 +80,23 @@ def test_stack_is_front_rejects_server_start(tmp_path, start):
     assert Stack_Service.services_stack_is_front(path) is False
 
 
+@pytest.mark.parametrize("start,expected", [
+    ("cross-env PORT=3001 react-scripts start", True),
+    ("PORT=3001 react-scripts start", True),
+    ("cross-env BROWSER=none PORT=3001 craco start", True),
+    ('NODE_OPTIONS="--max-old-space-size=4096 --no-warnings" vite --host', True),
+    ("PORT= vite", True),
+    ("cross-env NODE_ENV=production node server.js", False),
+    ("PORT=3001 node index.js", False),
+    ("cross-env-shell-x react-scripts start", False),
+])
+def test_stack_is_front_env_prefix(tmp_path, start, expected):
+    path=package_dir(tmp_path, {"scripts": {"build": "react-scripts build", "start": start},
+                                "dependencies": {"react-scripts": "5.0.1"}})
+
+    assert Stack_Service.services_stack_is_front(path) is expected
+
+
 def test_stack_is_front_next_export(tmp_path):
     by_script=package_dir(tmp_path / "a", {"scripts": {"build": "next build && next export"},
                                            "dependencies": {"next": "13"}})
