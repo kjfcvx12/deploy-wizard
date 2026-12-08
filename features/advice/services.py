@@ -18,8 +18,10 @@ from features.databases.services import Database_Service, DB_INSTANCE_CLASS
 from features.envvars.scheme import Env_Found
 from features.envvars.services import Env_Service
 from features.pricing.services import Pricing_Service
-from features.repos.scheme import Repo_App
+from features.repos.scheme import Repo_App, Repo_Detect
 from features.repos.services import Repo_Service, EXCLUDE_DIRS
+from features.stacks.scheme import Stack_Plan, Stack_Summary
+from features.stacks.services import Stack_Service
 from shared.masking import mask_text
 from shared.settings import settings
 
@@ -54,6 +56,7 @@ SOURCE_FILE_LIMIT=400
 SOURCE_SIZE_LIMIT=200_000
 
 ADVICE_CACHE_LIMIT=100
+STACK_COPY_FAILED="빌드용 복사본을 만들지 못해 함께 배포할 수 없어요"
 
 
 class Advice_Service:
@@ -312,21 +315,65 @@ class Advice_Service:
         return [item] + needs
 
 
+    # 함께 배포 판정과 요약 - 실패해도 분석은 계속한다 (로그만 남기고 없는 것으로)
+    @staticmethod
+    def services_advice_stack(repo_path:Path, detect:Repo_Detect) -> tuple[Stack_Plan|None, Stack_Summary|None]:
+        try:
+            plan=Stack_Service.services_stack_plan(repo_path, detect)
+            return plan, Stack_Service.services_stack_summary(plan)
+        except Exception as e:
+            logger.warning("함께 배포 판정 실패 : %s", mask_text(str(e))[:200])
+            return None, None
+
+
+    # 함께 배포의 백엔드를 읽을 복사본 workspace/back - 못 만들면 요약을 '못 함'으로 바꾸고 False. 409 가 아닌 사유에는 서버 경로가 섞일 수 있어 내보내지 않는다
+    @staticmethod
+    def services_advice_stack_copy(repo_path:Path, plan:Stack_Plan, workspace:Path, summary:Stack_Summary) -> bool:
+        try:
+            Stack_Service.services_stack_prepare(repo_path, plan, workspace)
+            Stack_Service.services_stack_copy_examples(repo_path, plan, workspace)
+            return True
+        except Exception as e:
+            logger.warning("함께 배포 복사본 실패 : %s", mask_text(str(e))[:200])
+            conflict=isinstance(e, HTTPException) and e.status_code == status.HTTP_409_CONFLICT
+            summary.available=False
+            summary.reason=mask_text(str(e.detail)) if conflict else STACK_COPY_FAILED
+            return False
+
+
     # 클론한 폴더 분석 - 언어 판별, 환경변수, 신호, 조립
     @staticmethod
     async def services_advice_inspect(repo_path:Path, commit_sha:str|None) -> Deploy_Advice:
         detect=await asyncio.to_thread(Repo_Service.services_repo_detect, repo_path)
-        app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
+        plan, summary=await asyncio.to_thread(Advice_Service.services_advice_stack, repo_path, detect)
+        workspace=repo_path.parent / f"{repo_path.name}_stack"
 
-        envs=await Env_Service.services_env_analyze(app_path)
-        signals=await asyncio.to_thread(Advice_Service.services_advice_signals, app_path, detect, envs)
-        advice=Advice_Service.services_advice_build(signals, detect, envs, commit_sha)
+        try:
+            # 함께 배포할 수 있으면 백엔드가 주 앱 - 화면 폴더를 뺀 복사본을 읽는다
+            if plan and plan.available and await asyncio.to_thread(
+                    Advice_Service.services_advice_stack_copy, repo_path, plan, workspace, summary):
+                detect=plan.back
+                app_path=workspace / "back"
+            else:
+                app_path=repo_path if detect.app_dir == "." else repo_path / detect.app_dir
 
-        hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
-        found=Database_Service.services_database_detect(envs, hints)
-        advice.database=Advice_Service.services_advice_database_line(found)
-        advice.needs=Advice_Service.services_advice_apply_database(advice.needs, found)
-        return advice
+            envs=await Env_Service.services_env_analyze(app_path)
+            signals=await asyncio.to_thread(Advice_Service.services_advice_signals, app_path, detect, envs)
+            advice=Advice_Service.services_advice_build(signals, detect, envs, commit_sha)
+
+            hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
+            found=Database_Service.services_database_detect(envs, hints)
+            advice.database=Advice_Service.services_advice_database_line(found)
+            advice.needs=Advice_Service.services_advice_apply_database(advice.needs, found)
+            advice.fullstack=summary
+            return advice
+
+        finally:
+            # 지우기 실패가 분석 결과를 덮지 않게 삼킨다
+            try:
+                await asyncio.to_thread(Repo_Service.services_repo_remove, workspace)
+            except Exception:
+                pass
 
 
     # 비용 채우기 - 캐시된 원본은 건드리지 않고 복사본에 매번 채운다 (가격은 바뀔 수 있어 캐시에 두지 않는다). 가격 표가 없으면 비용은 비운 채로

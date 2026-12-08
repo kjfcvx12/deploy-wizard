@@ -30,6 +30,9 @@ class Deploy_Create(Deploy_Base):
     db_mode: Literal['create', 'none'] | None = None
     db_delete_policy: Literal['snapshot', 'keep', 'drop'] | None = None
 
+    # 화면 + 백엔드 함께 배포 - fullstack 을 고르면 화면의 localhost 주소를 /api 로 바꾸는 데 동의한 것. 안 고르면 지금까지처럼 앱 하나
+    app_mode: Literal['single', 'fullstack'] | None = None
+
 
 class Deploy_In_DB(Deploy_Base):
     d_id: int
@@ -89,6 +92,10 @@ class Deploy_In_DB(Deploy_Base):
     db_mode: str | None = None
     db_delete_policy: str | None = None
     database: Database_Read | None = None
+
+    # 함께 배포 - 고른 값과 화면 폴더
+    app_mode: str | None = None
+    front_dir: str | None = None
 
     created_at: datetime
     updated_at: datetime

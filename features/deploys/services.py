@@ -322,7 +322,7 @@ class Deploy_Service:
                 cpu=deploy.cpu, memory=deploy.memory, min_tasks=deploy.min_tasks, max_tasks=deploy.max_tasks,
                 scale_metric=deploy.scale_metric, scale_target=deploy.scale_target,
                 planned_hours=None if deploy.planned_hours is None else float(deploy.planned_hours),
-                db_mode=deploy.db_mode, db_delete_policy=deploy.db_delete_policy), u_id,
+                db_mode=deploy.db_mode, db_delete_policy=deploy.db_delete_policy, app_mode=deploy.app_mode), u_id,
                 aws_binding=aws_binding)
 
             await db.commit()

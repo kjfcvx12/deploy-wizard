@@ -37,6 +37,8 @@ PACKAGE_RC_FILES={".npmrc", ".yarnrc", ".yarnrc.yml"}
 CREDENTIAL_MARKS=(b"_auth", b"_password", b"npmauthtoken", b"npmauthident")
 # 주소 안의 인증값 (https://이름:비밀@host)
 URL_USERINFO_RE=re.compile(rb"://[^/\s]+@")
+# 환경변수 예시 파일 - 빌드용 복사본에서는 빠지지만 분석은 여기서 이름을 찾는다
+ENV_EXAMPLE_FILES=(".env.example", ".env.sample", ".env.template")
 # 이 이름 규칙은 데이터 파일에만 적용한다 - CredentialsForm.module.css 같은 소스는 남긴다
 NAME_ONLY_PATTERNS=("credentials*", "secrets.*")
 DATA_EXTS={"", ".json", ".yml", ".yaml", ".toml", ".ini", ".txt", ".csv", ".xml", ".properties"}
@@ -242,6 +244,18 @@ class Stack_Service:
 
         Repo_Service.services_repo_remove(dest)
         shutil.copytree(source, dest, ignore=ignore)
+
+
+    # 분석용 백엔드 복사본에만 예시 파일을 다시 넣는다 - 복사본에 있는 폴더만 보고 링크는 따라가지 않는다. 이미지를 만들 복사본에는 쓰지 않는다
+    @staticmethod
+    def services_stack_copy_examples(repo_path:Path, plan:Stack_Plan, workspace:Path) -> None:
+        back_copy=workspace / "back"
+        for base, _, _ in os.walk(back_copy):
+            source=repo_path / plan.back.app_dir / Path(base).relative_to(back_copy)
+            for path in source.iterdir():
+                if (path.name.lower() in ENV_EXAMPLE_FILES and not Stack_Scan_Service.services_stack_scan_is_link(path)
+                        and path.is_file()):
+                    shutil.copyfile(path, Path(base) / path.name)
 
 
     # 화면 복사본의 한 줄에서 주소를 /api 로 - 나머지 바이트(CRLF·BOM 등)는 그대로 둔다

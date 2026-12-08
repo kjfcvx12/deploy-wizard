@@ -155,6 +155,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   - `min_tasks`·`max_tasks`(정수)·`scale_metric`(`AVERAGE_CPU`|`AVERAGE_MEMORY`|`REQUEST_COUNT_PER_TARGET`)·`scale_target`(정수, CPU·메모리는 1~100, 요청 수는 1~100000): 자동 증설. 4개를 모두 보내거나 모두 생략한다. `1 ≤ min ≤ max ≤ MAX_TASKS_CAP`(기본 4). 위반하면 400 + 한국어 `detail`. 4개가 다 있을 때만 Express 서비스를 만들 때 `scalingTarget`으로 보낸다.
   - 이 값들은 서비스를 **처음 만들 때** 적용된다. 이미 떠 있는 서비스를 다시 배포(`redeploy`)할 때는 사양·증설을 바꾸지 않는다.
 - DB(RDS) 옵션(모두 선택, 아래 "DB(RDS)"): `db_mode`(`create`|`none`) - 미리 고르면 분석이 PostgreSQL 을 찾았을 때 묻지 않고 따른다 (`create` 면 만든다, `none` 이면 DB 없이 배포). 생략하면 찾았을 때 `needs_input` 으로 멈춰 묻는다. `db_delete_policy`(`snapshot`|`keep`|`drop`) - 나중에 삭제할 때 DB 를 어떻게 할지, 생략하면 `snapshot`. 값이 이 밖이면 422.
+- `app_mode`(M8, 선택, `single`|`fullstack`): 화면 + 백엔드 함께 배포를 고른 값. 분석(`/api/deploys/advice`)의 `fullstack.available` 이 참일 때 `fullstack` 을 고를 수 있고, 고르는 것은 `fullstack.rewrites` 의 주소를 빌드용 복사본에서 `/api` 로 바꾸는 데 동의하는 것이다. `single`·생략(`null`)은 앱 하나만 배포한다. 값이 이 밖이면 422. 지금은 값을 저장해 돌려주기까지이고, 파이프라인에는 아직 반영되지 않았다.
 
 ### AWS 묶음 검사 (켬 모드, 보안 관문 Task 5)
 
@@ -225,6 +226,8 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   "db_mode": null,
   "db_delete_policy": null,
   "database": null,
+  "app_mode": null,
+  "front_dir": null,
   "created_at": "2026-09-21T06:10:00",
   "updated_at": "2026-09-21T06:11:02"
 }
@@ -237,6 +240,8 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 `cpu` `memory` `min_tasks` `max_tasks` `scale_metric` `scale_target` `planned_hours`: 만들 때 고른 사양·자동 증설·예정 사용 시간 (고르지 않았으면 모두 null = 기본 사양). `running_since`: `running`이 된 시각(UTC, 시간대 표시 없음). `running`이 될 때 비어 있으면 지금 시각으로 채우고(이때 `plan_notified_at`도 비운다), 멈춤·삭제·서비스 없는 실패 때 비운다. 살아 있는 서비스의 재배포·재시작·복구는 시간을 이어서 센다. 멈춤 후 다시 켜면 처음부터 다시 센다. `plan_notified_at`: 예정 사용 시간을 넘겼다는 알림을 보낸 시각 (아직 안 보냈으면 null, `running_since`를 새로 채울 때와 `planned_hours`를 바꿀 때 비운다). 모두 `deploys` 열이며 옛 DB는 서버 시작 때 `ensure_columns`가 더한다.
 
 `db_mode`(`create`|`none`|null=아직 안 물음)·`db_delete_policy`(`snapshot`|`keep`|`drop`|null): 사용자가 고른 값 (`deploys` 열, 옛 DB는 `ensure_columns` 가 더한다). `database`: `deploy_databases` 줄의 요약 - DB 가 필요하다고 찾은 배포에만 있고 아니면 null. 목록·상세 어디서나 같고, 목록은 한 번의 쿼리로 모아 읽는다 (아래 "DB(RDS)" `Database_Read`).
+
+`app_mode`(`single`|`fullstack`|null=안 고름, single 과 같다): 만들 때 고른 값. `front_dir`: 함께 배포의 화면 폴더(레포 기준), 파이프라인이 채우며 그 전과 앱 하나 배포는 null. 둘 다 `deploys` 열이고, 같이 더해지는 `back_port`·`back_health_path`(합친 이미지 안 백엔드의 값)는 응답에 싣지 않는다 (옛 DB는 `ensure_columns` 가 더한다).
 
 ### 값 목록
 
@@ -466,7 +471,15 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
   "support_level": "official",
   "app_dir": ".",
   "commit_sha": "089917e2486d0e09f188474cb23fe93eec652751",
-  "database": "PostgreSQL을 쓰는 앱으로 보여요. RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, 멈추면 스냅샷만 남아요)"
+  "database": "PostgreSQL을 쓰는 앱으로 보여요. RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, 멈추면 스냅샷만 남아요)",
+  "fullstack": {
+    "available": true, "reason": null,
+    "back_dir": "backend", "back_language": "python", "front_dir": "frontend", "framework": "vite",
+    "rewrites": [{ "path": "frontend/src/api/api.jsx", "line": 5, "before": "http://localhost:8081" }],
+    "build_vars": ["VITE_API_URL"],
+    "proxy": ["/auth"],
+    "warnings": ["함께 배포에서는 백엔드의 Dockerfile 을 쓰지 않아요"]
+  }
 }
 ```
 
@@ -476,6 +489,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | `confidence` | `high` `medium` `low`. 의존성 파일을 못 읽었거나 종류를 모르는 환경변수가 2개 이상이면 low, 1개이거나 실험 지원 언어면 medium, 나머지 high |
 | `needs[].kind` | `database` `cache` `worker` `env_vars` `disk_write` `static_site`. `supported: false`는 마법사가 아직 만들어 주지 못하는 것 (`message`로 이유). `env_vars`는 `count`가 있고 1개 이상일 때만 나온다 |
 | `database` | 감지한 DB 한 줄(한국어). PostgreSQL 이면 `RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, ...)` (금액 숫자는 아직 없다), 다른 DB 이거나 연결 정보를 못 찾으면 `DB를 자동으로 만들 수 없어요 - <이유>`, DB 를 안 쓰는 것으로 보이면 `null`. 규칙만 쓴다. (`needs[]` 의 `database` 항목은 이 감지에 맞춘다: PostgreSQL 이면 `supported: true` + `마법사가 PostgreSQL을 만들어 줍니다`, 다른 DB 면 `supported: false` + 같은 이유. 감지 없이 DB 라이브러리만 보이면 기존 `supported: false` 그대로) |
+| `fullstack` | 화면 + 백엔드 함께 배포 판정 (M8, 규칙만). 레포의 앱이 하나이거나 판정 자체가 실패하면 `null`. `available: false` 면 `reason` 에 한 줄 이유(파일·줄 포함)가 있고 나머지는 읽은 만큼만 채워진다. `back_dir`·`back_language`·`front_dir`·`framework`(`vite`|`cra`|`next`)는 레포 기준. `rewrites[]` = `/api` 로 바꿀 하드코딩 주소 `{path, line, before}`, `build_vars[]` = 빌드 때 `/api` 를 넣을 변수 이름, `proxy[]` = nginx 가 똑같이 전달할 개발 서버 중계 접두사, `warnings[]` = 안내. `available: true` 면 위의 `language`·`support_level`·`app_dir`·`needs`·`database` 는 **백엔드 앱**을 화면 폴더 빼고 읽은 값이다. 빌드용 복사본을 못 만들면 분석은 그대로 성공하고 `available: false` 가 된다 |
 | `cpu` `memory` | **항상 `null`.** Express Mode가 허용하는 CPU·메모리 조합을 실제 배포로 확인하기 전이다 (결정 D10) |
 | `cost` | AWS 공개 가격 파일에서 읽은 단가로 **기본 사양(0.25 vCPU / 0.5 GB)** 의 온디맨드 추정치를 응답 직전에 채운다. 분석 결과 캐시에는 넣지 않고 매 요청마다 다시 계산한다(가격이 바뀌어도 낡은 값이 나가지 않게). `monthly_min` = `monthly_max` = 한 달(730시간) 금액, `hourly_usd` = 시간당, `components[]` = `{name, hourly_usd, note}`(Fargate·ALB), `not_included[]` = 빠진 요금(LCU·데이터 전송·로그·ECR), `arm64_hourly_usd` = ARM64일 때 시간당(가격이 없으면 `null`), `spec_label`·`spec_is_default` = 어떤 사양으로 계산했는지. **가격을 못 얻으면** 숫자와 `basis_date`·`hourly_usd`·`arm64_hourly_usd`·`spec_label`·`spec_is_default`는 `null`, `components`·`not_included`는 `[]`이고 `note`만 채운다 |
 
