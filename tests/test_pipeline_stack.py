@@ -541,7 +541,9 @@ def break_front(monkeypatch, output:str="npm ERR! Missing script") -> list:
     ("fullstack", "building", "화면 빌드에 실패했어요. frontend/ 의 코드를 확인해 주세요", "cloning"),
     ("fullstack", "building", "명령 실패 (exit 1) :docker build", "building"),
     ("single", "analyzing", "x", "analyzing"),
+    ("single", "analyzing", "'백엔드만 배포'를 할 수 없어요 - x", "cloning"),
     (None, "analyzing", "x", "analyzing"),
+    (None, "analyzing", "'백엔드만 배포'를 할 수 없어요 - x", "analyzing"),
     ("single", "building", "화면 빌드에 실패했어요", "building"),
 ])
 async def test_pipeline_resume_from_fullstack(client, app_mode, error_step, error_msg, expected):
@@ -673,3 +675,142 @@ async def test_pipeline_fullstack_copy_error_hides_server_path(client, monkeypat
     assert (deploy.status, deploy.error_step, deploy.error_msg) == ("failed", "analyzing", "빌드용 복사본을 만들지 못했어요")
     assert not any("secret-dir" in log["message"] for log in await logs(client, d_id))
     assert "secret-dir" in caplog.text
+
+
+# 앱이 여럿인데 어느 것이 백엔드인지 모르는 레포 - 백엔드 둘, 앱 셋
+TWO_BACKS={
+    "api/requirements.txt": "fastapi\nuvicorn\n",
+    "api/main.py": "from fastapi import FastAPI\napp=FastAPI()\n",
+    "worker/requirements.txt": "fastapi\nuvicorn\n",
+    "worker/main.py": "from fastapi import FastAPI\napp=FastAPI()\n",
+}
+THREE_APPS={**FULL, "worker/requirements.txt": "fastapi\n", "worker/main.py": "app=1\n"}
+
+
+# '백엔드만'을 골랐는데 백엔드를 알 수 없으면 판별에서 멈춘다 - 화면일지도 모르는 첫 앱을 올리지 않는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("repo", [TWO_BACKS, THREE_APPS])
+async def test_pipeline_single_mode_without_backend_stops_at_analyzing(client, monkeypatch, repo):
+    seen=stub_world(monkeypatch, repo)
+    d_id=await create_deploy(client, app_mode="single")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_step) == ("failed", "analyzing")
+    assert deploy.error_msg.startswith("'백엔드만 배포'를 할 수 없어요 - 어느 앱이 백엔드인지 알 수 없어요")
+    assert seen["builds"] == [] and seen["creates"] == []
+
+    # 레포를 고치고 다시 배포하면 새 커밋을 받는다
+    seen.update(repo=FULL, sha=NEW_SHA)
+    assert (await client.post(f"/api/deploys/{d_id}/redeploy")).status_code < 300
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.commit_sha, deploy.app_dir) == ("running", NEW_SHA, "backend"), deploy.error_msg
+
+
+# 앱이 하나인 레포는 '백엔드만'이어도 그대로 배포한다
+@pytest.mark.asyncio
+async def test_pipeline_single_mode_one_app_repo(client, monkeypatch):
+    seen=stub_world(monkeypatch, BACK)
+    d_id=await create_deploy(client, app_mode="single")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.app_dir) == ("running", "backend"), deploy.error_msg
+    assert [folder for folder, _ in seen["builds"]] == ["backend"]
+
+
+# 백엔드가 루트인 '백엔드만'도 환경변수 이름은 분석 화면과 같다 - 화면 폴더의 이름은 넣지 않는다. 빌드는 원래 폴더에서
+@pytest.mark.asyncio
+async def test_pipeline_single_mode_env_names_match_analysis(client, monkeypatch, tmp_path):
+    seen=stub_world(monkeypatch, ROOT_BACK)
+    d_id=await create_deploy(client, app_mode="single", db_mode="none")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_msg, deploy.app_dir) == ("needs_input", None, ".")
+    names={env["name"] for env in (await client.get(f"/api/deploys/{d_id}/env")).json()}
+    assert names == {"APP_TITLE", "DATABASE_URL"}
+    write_files(tmp_path / "advice", ROOT_BACK)
+    advice=await Advice_Service.services_advice_inspect(tmp_path / "advice", SHA)
+    assert next(need.count for need in advice.needs if need.kind == "env_vars") == len(names)
+
+    assert [folder for folder, _ in seen["builds"]] == [f"deploy_{d_id}"]
+    assert not (pipeline_module.settings.work_path / f"stack_{d_id}_scan").exists()
+
+
+# 화면 폴더를 뺀 복사본을 못 만들어도 '백엔드만'은 분석 화면처럼 원래 폴더를 읽고 배포를 이어 간다
+@pytest.mark.asyncio
+async def test_pipeline_single_mode_env_copy_failure_reads_original(client, monkeypatch):
+    stub_world(monkeypatch, FULL)
+
+    def broken(*_a, **_kw):
+        raise OSError("/srv/secret-dir/x")
+
+    monkeypatch.setattr(pipeline_module.Stack_Service, "services_stack_prepare", staticmethod(broken))
+    d_id=await create_deploy(client, app_mode="single")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert deploy.status == "running", deploy.error_msg
+    assert not any("secret-dir" in log["message"] for log in await logs(client, d_id))
+
+
+# 설정 파일을 쓰다 난 오류는 서버 경로를 남기지 않는다 - 자세한 내용은 서버 로그에만
+@pytest.mark.asyncio
+@pytest.mark.parametrize("name, error", [
+    ("services_stack_write_front", OSError(28, "No space left on device", "/srv/secret-dir/x")),
+    ("services_stack_write_front", ValueError("'/srv/secret-dir/x' is not in the subpath")),
+    ("services_stack_write_final", PermissionError(13, "Permission denied", "/srv/secret-dir/x")),
+    ("services_stack_write_final", ValueError("/srv/secret-dir/x")),
+])
+async def test_pipeline_fullstack_write_error_hides_server_path(client, monkeypatch, caplog, name, error):
+    stub_world(monkeypatch, FULL)
+
+    def broken(*_a, **_kw):
+        raise error
+
+    monkeypatch.setattr(pipeline_module.Stack_Render_Service, name, staticmethod(broken))
+    d_id=await create_deploy(client, app_mode="fullstack")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_step, deploy.error_msg) == ("failed", "building", "빌드용 설정 파일을 만들지 못했어요")
+    assert not any("secret-dir" in log["message"] for log in await logs(client, d_id))
+    assert "secret-dir" in caplog.text
+
+
+# 렌더러가 직접 만든 이유(경로 없음)는 그대로 보인다
+@pytest.mark.asyncio
+async def test_pipeline_fullstack_render_reason_reaches_user(client, monkeypatch):
+    stub_world(monkeypatch, FULL)
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image_config",
+                        staticmethod(lambda image_tag: {"User": "", "Entrypoint": None, "Cmd": None}))
+    d_id=await create_deploy(client, app_mode="fullstack")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_step) == ("failed", "building")
+    assert deploy.error_msg == "백엔드 이미지에 시작 명령이 없어서 함께 배포할 수 없어요"
+
+
+# 함께 배포의 PORT 는 컨테이너에 넣지 않으니 값을 바꿔도 다시 배포할 것이 없다. 앱 하나 배포는 지금처럼 알린다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("app_mode, expected", [("fullstack", False), ("single", True), (None, True)])
+async def test_env_port_needs_redeploy(client, app_mode, expected):
+    d_id=await create_deploy(client, app_mode=app_mode)
+    await stub_progress(d_id, status="running", service_arn="arn:svc")
+
+    put=await client.put(f"/api/deploys/{d_id}/env/PORT", json={"value": "5000", "kind": "config"})
+    cleared=await client.delete(f"/api/deploys/{d_id}/env/PORT/value")
+    other=await client.put(f"/api/deploys/{d_id}/env/GREETING", json={"value": "hi", "kind": "config"})
+
+    assert (put.json()["needs_redeploy"], cleared.json()["needs_redeploy"]) == (expected, expected)
+    assert other.json()["needs_redeploy"] is True

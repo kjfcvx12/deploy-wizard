@@ -29,7 +29,7 @@ from features.databases.services import Database_Service, Database_Pending
 from features.databases.scheme import Database_Unsupported
 from features.notifications.services import Notification_Service
 from features.stacks.services import Stack_Service
-from features.stacks.render import Stack_Render_Service, STACK_PORT, STACK_HEALTH_PATH
+from features.stacks.render import Stack_Render_Service, Stack_Render_Error, STACK_PORT, STACK_HEALTH_PATH
 from features.stacks.scheme import Stack_Plan
 
 logger=logging.getLogger(__name__)
@@ -37,6 +37,9 @@ logger=logging.getLogger(__name__)
 # 함께 배포의 화면 빌드 실패 문구 머리 - 이어하기와 실패 처리가 이 머리로 알아본다 (explains 의 규칙도 같은 글)
 FRONT_BUILD_FAILED="화면 빌드에 실패했어요"
 STACK_COPY_FAILED="빌드용 복사본을 만들지 못했어요"
+STACK_WRITE_FAILED="빌드용 설정 파일을 만들지 못했어요"
+# '백엔드만'인데 백엔드를 알 수 없는 문구 머리 - 이어하기가 이 머리로 알아본다
+SINGLE_NO_BACK="'백엔드만 배포'를 할 수 없어요"
 
 # 배포 파이프라인 (M3)
 # 클론 -> 언어 판별(규칙) -> Dockerfile 생성(템플릿+LLM) -> 빌드 -> 푸시 -> (DB 준비 ->) 배포
@@ -238,6 +241,10 @@ class Deploy_Pipeline:
         if deploy.app_mode == 'fullstack' and (deploy.error_step == 'analyzing' or (
                 deploy.error_step == 'building' and (deploy.error_msg or '').startswith(FRONT_BUILD_FAILED))):
             return 'cloning'
+        # '백엔드만'이 백엔드를 못 찾아 멈춘 것도 레포를 고친 커밋이 필요하다
+        if (deploy.app_mode == 'single' and deploy.error_step == 'analyzing'
+                and (deploy.error_msg or '').startswith(SINGLE_NO_BACK)):
+            return 'cloning'
         if deploy.error_step == 'analyzing':
             return 'analyzing'
         if not (deploy.language and deploy.support_level):
@@ -281,6 +288,13 @@ class Deploy_Pipeline:
             reason=plan.reason if plan else "앱을 하나만 찾았어요 - 화면 1개와 백엔드 1개가 있어야 해요"
             raise ValueError(f"함께 배포를 할 수 없어요 - {reason}")
         return plan
+
+
+    # '백엔드만'은 앱이 여럿인데 백엔드를 알 수 없으면 멈춘다 - 화면일지도 모르는 첫 앱을 올리지 않는다. 앱이 하나면(plan 없음) 그대로
+    @staticmethod
+    def pipeline_single_require(plan:Stack_Plan|None) -> None:
+        if plan is not None and plan.back is None:
+            raise ValueError(f"{SINGLE_NO_BACK} - 어느 앱이 백엔드인지 알 수 없어요 ({plan.reason})")
 
 
     # 복사본 만들기 (examples 면 분석용 예시 파일까지) -> 바꾼 줄. 409 가 아닌 오류에는 서버 경로가 섞일 수 있어 서버 로그에만 남긴다
@@ -327,19 +341,25 @@ class Deploy_Pipeline:
             pass
 
 
-    # 환경변수 이름과 DB 힌트. 함께 배포(plan)는 분석 화면과 같게 - 예시 파일까지 넣은 복사본을 따로 만들어 읽고 지우며, 화면 빌드 변수는 뺀다
-    # 이미지를 만드는 복사본에는 .env* 를 넣지 않는다
+    # 환경변수 이름과 DB 힌트. 화면과 갈라지는 레포(plan)는 분석 화면과 같게 - 예시 파일까지 넣은 백엔드 복사본을 따로 만들어 읽고 지우며, 화면 빌드 변수는 뺀다
+    # 이미지를 만드는 복사본에는 .env* 를 넣지 않는다. required 가 아니면(백엔드만) 복사본을 못 만들 때 분석 화면처럼 원래 폴더를 읽는다
     @staticmethod
     async def pipeline_read_app(d_id:int, app_path:Path, repo_path:Path, plan:Stack_Plan|None,
-                                scan_path:Path) -> tuple[list[Env_Found], list[str]]:
+                                scan_path:Path, required:bool=True) -> tuple[list[Env_Found], list[str]]:
         try:
+            copied=False
             if plan:
-                await Deploy_Pipeline.pipeline_stack_copy(d_id, repo_path, plan, scan_path, examples=True)
-                app_path=scan_path / "back"
-                await asyncio.to_thread(Repo_Service.services_repo_normalize, app_path)
+                try:
+                    await Deploy_Pipeline.pipeline_stack_copy(d_id, repo_path, plan, scan_path, examples=True)
+                    await asyncio.to_thread(Repo_Service.services_repo_normalize, scan_path / "back")
+                    app_path=scan_path / "back"
+                    copied=True
+                except ValueError:
+                    if required:
+                        raise
 
             found=await Env_Service.services_env_analyze(app_path)
-            if plan:
+            if copied:
                 found=[env for env in found if env.source == "code" or env.name not in plan.read.build_vars]
             hints=await asyncio.to_thread(Database_Service.services_database_hints, app_path)
 
@@ -354,10 +374,25 @@ class Deploy_Pipeline:
                     pass
 
 
+    # 빌드 설정 파일 쓰기 - 렌더러가 만든 이유는 그대로 올리고, 그 밖의 오류에는 서버 경로가 섞일 수 있어 서버 로그에만 남긴다
+    @staticmethod
+    async def pipeline_stack_write(d_id:int, write, *args) -> Path:
+        try:
+            return await asyncio.to_thread(write, *args)
+
+        except Stack_Render_Error:
+            raise
+
+        except (OSError, ValueError) as e:
+            logger.warning("함께 배포 설정 파일 쓰기 실패 d_id=%s : %s", d_id, mask_text(str(e)))
+            raise ValueError(STACK_WRITE_FAILED)
+
+
     # 화면 빌드 - 사용자 코드라 실패해도 자동으로 고치지 않는다. Docker 에 못 닿는 오류는 그대로 올린다
     @staticmethod
     async def pipeline_build_front(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, front_tag:str) -> None:
-        front_path=await asyncio.to_thread(Stack_Render_Service.services_stack_write_front, workspace, plan.read)
+        front_path=await Deploy_Pipeline.pipeline_stack_write(buffer.d_id, Stack_Render_Service.services_stack_write_front,
+                                                              workspace, plan.read)
         buffer.buffer_add("화면을 빌드합니다")
 
         try:
@@ -375,8 +410,9 @@ class Deploy_Pipeline:
     async def pipeline_build_final(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, result:Dockerfile_Result,
                                    back_tag:str, front_tag:str, image_tag:str) -> None:
         config=await asyncio.to_thread(Build_Service.services_build_image_config, back_tag)
-        final_path=await asyncio.to_thread(Stack_Render_Service.services_stack_write_final, workspace, plan.read,
-                                           result.port, result.health_check_path, back_tag, front_tag, config)
+        final_path=await Deploy_Pipeline.pipeline_stack_write(buffer.d_id, Stack_Render_Service.services_stack_write_final,
+                                                              workspace, plan.read, result.port, result.health_check_path,
+                                                              back_tag, front_tag, config)
         buffer.buffer_add("화면과 백엔드를 한 이미지로 합칩니다")
         await asyncio.to_thread(Build_Service.services_build_image, final_path, image_tag, "official", buffer.buffer_add)
 
@@ -463,7 +499,9 @@ class Deploy_Pipeline:
                 plan=await asyncio.to_thread(Stack_Service.services_stack_plan, repo_path, detect)
                 if fullstack:
                     plan=Deploy_Pipeline.pipeline_stack_require(plan)
-                if plan and plan.back:
+                else:
+                    Deploy_Pipeline.pipeline_single_require(plan)
+                if plan:
                     apps=[Repo_App(**detect.model_dump(exclude={"other_apps"})), *detect.other_apps]
                     detect=Repo_Detect(**plan.back.model_dump(),
                                        other_apps=[app for app in apps if app.app_dir != plan.back.app_dir])
@@ -492,8 +530,10 @@ class Deploy_Pipeline:
                                                   front_dir=plan.front.app_dir if fullstack else None)
 
             # 환경변수 이름 찾기 - 이름만 저장하고, 로그에도 개수만 남긴다
-            found, hints=await Deploy_Pipeline.pipeline_read_app(d_id, app_path, repo_path, plan if fullstack else None,
-                                                                 settings.work_path / f"stack_{d_id}_scan")
+            # '백엔드만'도 함께 배포할 수 있는 레포면 분석 화면처럼 화면 폴더를 빼고 읽는다
+            found, hints=await Deploy_Pipeline.pipeline_read_app(d_id, app_path, repo_path,
+                                                                 plan if plan and plan.available else None,
+                                                                 settings.work_path / f"stack_{d_id}_scan", required=fullstack)
             await Deploy_Pipeline.pipeline_save_envs(d_id, found)
             buffer.buffer_add(f"환경변수 {len(found)}개를 찾았습니다 (필수 {sum(1 for f in found if f.required)}개)")
 

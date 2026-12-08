@@ -49,6 +49,11 @@ http {
 CRA_MAP='  map "$request_method:$http_accept" $dw_spa { default 0; "~^(GET|HEAD):.*text/html" 1; }\n'
 
 
+# 렌더러가 사용자에게 보일 이유 - 서버 경로를 담지 않는다. 파이프라인은 이것만 그대로 내보낸다
+class Stack_Render_Error(ValueError):
+    pass
+
+
 class Stack_Render_Service:
 
     # 범위 하나의 주 버전 - "N 이상"은 상한이 허락하면 기본 버전까지 올리고, 고정한 버전은 그대로. 숫자가 없으면 None
@@ -86,11 +91,11 @@ class Stack_Render_Service:
     def services_stack_front_dockerfile(front_path:Path, read:Stack_Front) -> str:
         for name in read.build_vars:
             if not VAR_NAME_RE.fullmatch(name):
-                raise ValueError(f"빌드 변수 이름이 올바르지 않아요 :{name!r}")
+                raise Stack_Render_Error(f"빌드 변수 이름이 올바르지 않아요 :{name!r}")
 
         out_dir=Stack_Scan_Service.services_stack_scan_out_dir(read.out_dir)
         if not out_dir:
-            raise ValueError(f"화면 빌드 결과 폴더가 올바르지 않아요 :{read.out_dir!r}")
+            raise Stack_Render_Error(f"화면 빌드 결과 폴더가 올바르지 않아요 :{read.out_dir!r}")
 
         tool, install=next(((tool, command) for name, tool, command in LOCK_FILES if (front_path / name).is_file()),
                            ("npm", "npm install --include=dev"))
@@ -126,7 +131,7 @@ class Stack_Render_Service:
         for rule in proxy:
             prefix=rule.prefix
             if not PREFIX_RE.fullmatch(prefix) or ".." in prefix or "//" in prefix:
-                raise ValueError(f"중계 접두사가 올바르지 않아요 :{prefix!r}")
+                raise Stack_Render_Error(f"중계 접두사가 올바르지 않아요 :{prefix!r}")
 
             # Vite 는 먼저 맞는 규칙을 쓰고 nginx 는 긴 접두사를 쓴다 - 개발 때 안 쓰이던 규칙은 넣지 않는다
             if any(prefix.startswith(earlier) for earlier in seen):
@@ -137,7 +142,7 @@ class Stack_Render_Service:
             if inject_api and rule.strip and prefix in ("/api", "/api/"):
                 continue
             if inject_api and prefix == "/api/":
-                raise ValueError("개발 서버 중계가 /api/ 를 그대로 넘겨서 /api 처리가 겹쳐요")
+                raise Stack_Render_Error("개발 서버 중계가 /api/ 를 그대로 넘겨서 /api 처리가 겹쳐요")
 
             kept.append(rule)
 
@@ -158,9 +163,9 @@ class Stack_Render_Service:
     @staticmethod
     def services_stack_nginx_conf(read:Stack_Front, back_port:int, back_health_path:str) -> str:
         if type(back_port) is not int or not 0 < back_port < 65536:
-            raise ValueError(f"백엔드 포트가 올바르지 않아요 :{back_port!r}")
+            raise Stack_Render_Error(f"백엔드 포트가 올바르지 않아요 :{back_port!r}")
         if back_port == STACK_PORT:
-            raise ValueError(f"백엔드가 {STACK_PORT} 포트를 써서 함께 배포할 수 없어요")
+            raise Stack_Render_Error(f"백엔드가 {STACK_PORT} 포트를 써서 함께 배포할 수 없어요")
 
         back=f"http://127.0.0.1:{back_port}"
         health=Stack_Render_Service.services_stack_health_path(back_health_path)
@@ -219,22 +224,22 @@ class Stack_Render_Service:
     def services_stack_final_dockerfile(back_tag:str, front_tag:str, config:dict) -> str:
         for tag in (back_tag, front_tag):
             if not IMAGE_RE.fullmatch(tag):
-                raise ValueError(f"이미지 이름이 올바르지 않아요 :{tag!r}")
+                raise Stack_Render_Error(f"이미지 이름이 올바르지 않아요 :{tag!r}")
 
         user=config.get("User") or ""
         if user and not USER_RE.fullmatch(user):
-            raise ValueError(f"백엔드 이미지의 사용자 이름이 올바르지 않아요 :{user!r}")
+            raise Stack_Render_Error(f"백엔드 이미지의 사용자 이름이 올바르지 않아요 :{user!r}")
 
         # 원래의 ENTRYPOINT + CMD 를 start.sh 의 인자로 넘긴다
         command=[]
         for key in ("Entrypoint", "Cmd"):
             part=config.get(key) or []
             if not isinstance(part, list) or not all(isinstance(item, str) for item in part):
-                raise ValueError("백엔드 이미지의 시작 명령을 읽을 수 없어요")
+                raise Stack_Render_Error("백엔드 이미지의 시작 명령을 읽을 수 없어요")
             command+=part
 
         if not command:
-            raise ValueError("백엔드 이미지에 시작 명령이 없어서 함께 배포할 수 없어요")
+            raise Stack_Render_Error("백엔드 이미지에 시작 명령이 없어서 함께 배포할 수 없어요")
 
         lines=["# deploy-wizard 생성 파일 - 화면 + API",
                f"FROM {back_tag}",

@@ -162,7 +162,7 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 - **세 번 빌드** (`building` 한 단계 안): ① 화면 `deploy-wizard-<d_id>-front` (실패하면 "화면 빌드에 실패했어요"로 멈추고 자동 수정하지 않는다) → ② 백엔드 `…-back` (지금의 Dockerfile 생성·자가수정 그대로, 레포의 Dockerfile 은 쓰지 않는다) → ③ 합치기 `deploy-wizard-<d_id>:<커밋>` (백엔드 이미지 + nginx + 화면 파일). ECR 에는 ③만 올린다.
 - **열 4개** (`deploys`): `app_mode`(`single`|`fullstack`), `front_dir`, `back_port`·`back_health_path`(합친 이미지 안 백엔드의 값. `port`·`health_check_path`는 밖에 여는 `18080`·`/__dw_health`).
 - **환경변수·DB**: 백엔드에만 들어간다. 화면 빌드에는 API 주소 변수에 `/api`만 넣는다. 사용자의 `PORT`는 컨테이너에 넣지 않는다 (자동 복구의 갱신도 같다).
-- **다시 배포**: 판정(`analyzing`)이나 화면 빌드에서 실패한 함께 배포는 클론부터 다시 해 고친 커밋을 받는다. 레포 모양이 바뀌어 함께 배포를 못 하게 되면 `analyzing`에서 실패한다 (조용히 백엔드만 올리지 않는다).
+- **다시 배포**: 판정(`analyzing`)이나 화면 빌드에서 실패한 함께 배포는 클론부터 다시 해 고친 커밋을 받는다. 레포 모양이 바뀌어 함께 배포를 못 하게 되면 `analyzing`에서 실패한다 (조용히 백엔드만 올리지 않는다). `single`도 앱이 여럿인데 어느 것이 백엔드인지 모르면 `analyzing`에서 실패하고, 그 실패는 클론부터 다시 한다.
 
 ## 운영 감시와 자동 복구 (D1)
 

@@ -202,12 +202,13 @@ class Env_Service:
     # 행 -> 응답 - 값은 복사하지 않고 있는지 없는지(has_value)만 담는다
     @staticmethod
     def services_env_to_read(row:Deploy_Env_Var, needs_redeploy:bool=False, app_mode:str|None=None) -> Env_Read:
-        # 함께 배포의 PORT 는 컨테이너에 넣지 않는다 - 필수로 보이면 화면의 [이어서 배포]가 눌리지 않는다
-        required=row.required and not (app_mode == 'fullstack' and row.name == 'PORT')
+        # 함께 배포의 PORT 는 컨테이너에 넣지 않는다 - 필수로 보이면 화면의 [이어서 배포]가 눌리지 않고, 값이 바뀌어도 다시 배포할 것이 없다
+        unused=app_mode == 'fullstack' and row.name == 'PORT'
+        required=row.required and not unused
         return Env_Read(d_e_id=row.d_e_id, d_id=row.d_id, name=row.name, required=required, has_default=row.has_default,
                         kind=row.kind, source=row.source, source_hint=row.source_hint, status=row.status,
                         has_value=row.plain_value is not None or row.secret_ref is not None,
-                        needs_redeploy=needs_redeploy)
+                        needs_redeploy=needs_redeploy and not unused)
 
 
     # 행의 값이 컨테이너에 들어가는지 - status=set 이고 일반 저장인 값 (runtime_dict 와 같은 기준)
