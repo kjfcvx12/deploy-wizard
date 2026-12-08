@@ -1,10 +1,15 @@
 import os
 import re
+import shutil
+import fnmatch
 from pathlib import Path, PurePosixPath
 
+from fastapi import HTTPException, status
+
 from features.repos.scheme import Repo_App, Repo_Detect
-from features.stacks.scan import Stack_Scan_Service
-from features.stacks.scheme import Stack_Plan, Stack_Summary
+from features.repos.services import Repo_Service, EXCLUDE_FILES
+from features.stacks.scan import Stack_Scan_Service, SCAN_EXTS
+from features.stacks.scheme import Stack_Plan, Stack_Rewrite, Stack_Summary
 
 
 # 화면 앱의 start 명령 - 개발 서버나 파일 서버만. vite 는 뒤에 옵션만 온다 (vite build 는 서버를 띄우지 않는다)
@@ -22,6 +27,13 @@ NEXT_CONFIGS=("next.config.js", "next.config.mjs", "next.config.ts", "next.confi
 NEXT_EXPORT_RE=re.compile(r"""output\s*:\s*["']export["']""")
 BACK_LANGUAGES={"python", "node"}
 DOCKERFILE_WARNING="함께 배포에서는 백엔드의 Dockerfile 을 쓰지 않아요"
+
+# 빌드용 복사본에서 빼는 것 - 이미지에 비밀값이 들어가지 않게. 레포의 .dockerignore 와 Dockerfile 은 쓰지 않는다
+COPY_SKIP_DIRS={".git", "node_modules", ".venv", "venv", "__pycache__"}
+COPY_SKIP_FILES=(*EXCLUDE_FILES, ".dockerignore", "Dockerfile", "Dockerfile.dw")
+# 이 이름 규칙은 소스 파일(secrets.py 등)이면 적용하지 않는다
+NAME_ONLY_PATTERNS=("credentials*", "secrets.*")
+SOURCE_EXTS=SCAN_EXTS | {".py", ".mts", ".cts"}
 
 
 class Stack_Service:
@@ -182,3 +194,101 @@ class Stack_Service:
             summary.warnings+=plan.read.warnings
 
         return summary
+
+
+    # 빌드용 복사본에서 뺄 것인지 - 심볼릭 링크는 따라가지도 복사하지도 않는다
+    @staticmethod
+    def services_stack_is_skipped(path:Path) -> bool:
+        if os.path.islink(path):
+            return True
+
+        name=path.name.lower()
+        if name in COPY_SKIP_DIRS or name == ".env" or name.startswith(".env."):
+            return True
+        if path.is_dir():
+            return False
+
+        is_source=os.path.splitext(name)[1] in SOURCE_EXTS
+        return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in COPY_SKIP_FILES
+                   if not (is_source and pattern in NAME_ONLY_PATTERNS))
+
+
+    # 앱 폴더 하나 복사 - 상대 앱 폴더는 뺀다
+    @staticmethod
+    def services_stack_copy(source:Path, dest:Path, other:Path) -> None:
+        def ignore(base:str, names:list[str]) -> list[str]:
+            return [name for name in names
+                    if Path(base) / name == other or Stack_Service.services_stack_is_skipped(Path(base) / name)]
+
+        Repo_Service.services_repo_remove(dest)
+        shutil.copytree(source, dest, ignore=ignore)
+
+
+    # 화면 복사본의 한 줄에서 주소를 /api 로 - 나머지 바이트(CRLF·BOM 등)는 그대로 둔다
+    @staticmethod
+    def services_stack_rewrite(front_copy:Path, rule:Stack_Rewrite, shown:str) -> None:
+        path=front_copy / rule.path
+        lines:list[bytes]=[]
+        count=0
+
+        # 복사본 밖을 가리키는 경로는 읽지도 않는다
+        if path.resolve().is_relative_to(front_copy.resolve()) and path.is_file():
+            lines=path.read_bytes().split(b"\n")
+
+        # :808 이 :8081 을 건드리지 않게 뒤에 숫자가 없는 곳만
+        if 0 < rule.line <= len(lines):
+            pattern=re.escape(rule.before.encode("utf-8")) + rb"(?!\d)"
+            lines[rule.line - 1], count=re.subn(pattern, b"/api", lines[rule.line - 1])
+
+        if not count:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail=f"{shown}:{rule.line} 에서 바꿀 주소 {rule.before} 를 찾지 못했어요")
+
+        path.write_bytes(b"\n".join(lines))
+
+
+    # 빌드용 복사본 workspace/front·back 만들기 - 주소는 화면 복사본에서만 바꾸고, 바꾼 줄을 돌려준다
+    @staticmethod
+    def services_stack_prepare(repo_path:Path, plan:Stack_Plan, workspace:Path) -> list[str]:
+        if not (plan.available and plan.back and plan.front and plan.read):
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                detail=plan.reason or "함께 배포할 수 없는 레포예요")
+
+        try:
+            front_copy=workspace / "front"
+            copies=[(front_copy, plan.front.app_dir, plan.back.app_dir),
+                    (workspace / "back", plan.back.app_dir, plan.front.app_dir)]
+
+            # 1. 지우기 전에 확인 - 원본 클론과 겹치는 곳은 건드리지 않는다
+            clone=repo_path.resolve()
+            for dest, app_dir, _ in copies:
+                if Stack_Service.services_stack_is_linked(repo_path, app_dir):
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                        detail=f"{Stack_Service.services_stack_show(app_dir)} 폴더가 "
+                                               "심볼릭 링크라 복사할 수 없어요")
+
+                target=dest.resolve()
+                if target.is_relative_to(clone) or clone.is_relative_to(target):
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT,
+                                        detail="빌드 폴더가 원본 레포와 겹쳐서 복사할 수 없어요")
+
+            # 2. 복사
+            for dest, app_dir, other_dir in copies:
+                Stack_Service.services_stack_copy(repo_path / app_dir, dest, repo_path / other_dir)
+
+            # 3. 주소 바꾸기
+            front_dir=Stack_Scan_Service.services_stack_scan_safe(plan.front.app_dir)
+            prefix="" if front_dir == "." else f"{front_dir}/"
+            changed=[]
+            for rule in plan.read.rewrites:
+                Stack_Service.services_stack_rewrite(front_copy, rule, prefix + rule.path)
+                changed.append(f"{prefix}{rule.path}:{rule.line}  {rule.before} → /api")
+
+            return changed
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"빌드용 복사본 만들기 실패 :{e}")
