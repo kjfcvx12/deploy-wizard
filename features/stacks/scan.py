@@ -615,9 +615,12 @@ class Stack_Scan_Service:
         return any(word in upper for word in API_WORDS) or "local" in kinds
 
 
-    # 화면 폴더를 읽어 API 호출 방식 정리 - 문제는 설정 > 너무 많음 > 포트 둘 > 못 찾음 순서로 하나만
+    # 화면 폴더를 읽어 API 호출 방식 정리 - 문제는 설정 > 중계 > 너무 많음 > 포트 둘 > /api 겹침 > 못 찾음 순서로 하나만
     @staticmethod
     def services_stack_scan_front(front_path:Path) -> Stack_Front:
+        # proxy 가 이 파일의 도우미를 쓰므로 순환 임포트를 피해 여기서 가져온다
+        from features.stacks.proxy import Stack_Proxy_Service
+
         # 1. package.json 과 빌드 설정
         data, package_problem=Stack_Scan_Service.services_stack_scan_package(front_path)
         framework=Stack_Scan_Service.services_stack_scan_framework(data)
@@ -651,8 +654,22 @@ class Stack_Scan_Service:
             if risky:
                 risky_places[f"{rel}:{line}"]=None
 
-        # 5. 경고
+        # 5. 개발 서버 중계 - /api 를 그대로 넘기면 우리가 넣는 /api 와 겹친다 (계획 5)
+        proxy, cra_proxy, proxy_problem=Stack_Proxy_Service.services_stack_proxy_read(front_path, framework)
+        passes_api=cra_proxy or any(not rule.strip and rule.prefix.startswith("/api") for rule in proxy)
+
+        # /api 를 넣어야 하는 곳 - 바꿀 주소와, 기본값이 localhost 인 API 주소 변수
+        api_places=[f"{r.path}:{r.line}" for r in rewrites.values()]
+        api_places+=[f"{rel}:{line}" for name, rel, line, _, kind in hits.defaults if kind == "local" and name in api_vars]
+
+        # 겹치는 중계만 있으면 변수에도 /api 를 넣지 않는다
+        held:list[str]=[]
+        if passes_api and not api_places:
+            held, build_vars=build_vars, []
+
+        # 6. 경고
         warnings=list(config.warnings)
+        warnings+=[f"{name}: 개발 서버 중계가 /api 를 그대로 넘겨서, /api 를 넣지 않고 비운 채로 빌드해요" for name in held]
         warnings+=[f"{where} 의 주소는 /api 로 바꾸면 동작이 달라질 수 있어요 (io( 나 new URL( 에 쓰는 주소예요)"
                    for where in risky_places]
         warnings+=[f"{name}: /api 를 넣는 API 주소 변수가 아니라서 비운 채로 빌드해요" for name in empty_vars]
@@ -666,8 +683,8 @@ class Stack_Scan_Service:
         if len(warnings) > MAX_WARNINGS:
             warnings=warnings[:MAX_WARNINGS] + [f"그 밖의 경고 {len(warnings) - MAX_WARNINGS}개는 생략했어요"]
 
-        # 6. 함께 배포를 막는 문제
-        problem=package_problem or config.problem
+        # 7. 함께 배포를 막는 문제
+        problem=package_problem or config.problem or proxy_problem
 
         if not problem and hits.overflow:
             problem="API 주소를 쓰는 곳이 너무 많아 다 살펴보지 못했어요"
@@ -676,8 +693,14 @@ class Stack_Scan_Service:
             places=", ".join(f"{port} ({where})" for port, where in list(ports.items())[:5])
             problem=f"박힌 주소의 포트가 둘 이상이라 어느 것이 API인지 알 수 없어요: {places}"
 
-        if not problem and not rewrites and not build_vars:
+        if not problem and passes_api and api_places:
+            source="package.json 의 proxy 가" if cra_proxy else "개발 서버 중계 설정이"
+            problem=(f"{source} /api 주소를 그대로 넘기는데 {api_places[0]} 에도 /api 를 넣어야 해서 "
+                     "/api 처리가 겹칩니다")
+
+        if not problem and not rewrites and not build_vars and not proxy and not cra_proxy:
             problem=NOTHING_FOUND
 
         return Stack_Front(framework=framework, out_dir=config.out_dir, rewrites=list(rewrites.values()),
-                           build_vars=build_vars, warnings=warnings, problem=problem)
+                           build_vars=build_vars, proxy=proxy, cra_proxy=cra_proxy, warnings=warnings,
+                           problem=problem)
