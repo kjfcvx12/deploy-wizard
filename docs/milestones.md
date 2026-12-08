@@ -78,6 +78,7 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 
 - **확인한 것**: `pytest` 1925 통과·2 건너뜀, `npm run test:web` 300 통과, `npm run build` 성공, 앱 `npx jest` 1640/1641(`MainLogout.test.js` 한 개가 전체 실행에서만 흔들리고 따로 돌리면 통과). 실제 AWS(R1, 개발 계정 `db.t4g.micro`): 작업 보안그룹을 읽어 DB 보안그룹이 허용하게 하는 방식(`read_service_sg`)이 된다, 스냅샷·삭제·같은 식별자로 복원(엔드포인트 호스트 동일, 보안그룹 id는 새로 생김), 최종 스냅샷이 태그를 물려받음, 태그 API 다섯 필터. 시간과 숫자는 [`aws-notes.md`](./aws-notes.md) "M7에서 확인할 것".
 - **완료 기준 "DB 쓰는 앱이 무설정으로 뜬다": 아직 충족하지 못했다.** 실제 DB 앱을 배포해 `running`·페이지에 DB 내용이 보이는 것을 한 번도 확인하지 않았다. R1에서 `primaryContainer.secrets`의 `valueFrom`(`<arn>:url::`) 형식은 API가 받았지만 작업이 시작하지 못했다 - 개발 실행 역할에 비밀 읽기 권한이 없어서(`GetSecretValue` AccessDenied).
+- **2026-12-08 시험 전에 발견·수정**: Node(`pg`) 앱은 RDS 의 SSL 강제 때문에 접속하지 못했을 것이다(로컬 재현). 인증서를 이미지에 넣고 확인 접속 설정을 넣는다 (브랜치 `feat/rds-ssl`, [`aws-notes.md`](./aws-notes.md) "M7 RDS SSL 접속").
 - **남은 것 (Task 13 2단계, 소유자 필요)**:
   1. `python scripts/setup_roles.py` - 개발 실행 역할이 `deploy-wizard/*` 비밀을 읽게 한다. 이것이 먼저다.
   2. 시험용 DB 앱 private GitHub 레포(생성은 소유자 승인 받음, 만든 뒤 지울지는 다시 묻기) 배포 → `running`·DB 내용 페이지 → [멈춤] → [다시 켜기](복원 시간 기록, 이전 멈춤 스냅샷 정리 확인) → 삭제 정책 3종 각각(`drop`은 마지막) → `session_end.py`·`cleanup.py`가 남은 것 없음을 보이는지.

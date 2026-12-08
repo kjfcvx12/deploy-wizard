@@ -13,7 +13,7 @@ from features.envvars import models as envvar_models  # noqa: F401
 from features.databases import models as database_models  # noqa: F401
 from features.databases.crud import Database_Crud
 from features.databases.scheme import Database_Need
-from features.databases.services import Database_Service
+from features.databases.services import Database_Service, DB_SSL_ENVIRONMENT
 from features.deploys.pipeline import Deploy_Pipeline
 from features.deploys import pipeline as pipeline_module
 from features.deploys.crud import Deploy_Crud
@@ -190,7 +190,7 @@ async def test_pipeline_runs_provisioning_db_between_pushing_and_deploying(clien
     sent=calls["create"][0]
     assert sent["secrets"] == {"DATABASE_URL": f"{SECRET_ARN}:url::"}
     assert sent["network"] == {"securityGroups": ["sg-1"]}
-    assert sent["environment"] == {"DB_HOST": "h.example"}
+    assert sent["environment"]["DB_HOST"] == "h.example" and sent["environment"]["PGSSLMODE"] == "verify-full"
     body=await get_status(client, d_id)
     assert body["status"] == "running" and body["endpoint"] == "https://x.example"
 
@@ -229,7 +229,7 @@ async def test_pipeline_db_values_replace_user_env_of_same_name_and_merge_the_re
     assert any(l.level == "info" and l.message == "DATABASE_URL은 DB 값으로 채웁니다 (입력한 값은 쓰지 않아요)" for l in logs)
     assert not any("postgres://manual" in l.message for l in logs)
     sent=calls["create"][0]
-    assert sent["environment"] == {"LOG_LEVEL": "info", "DB_HOST": "h.example"}
+    assert sent["environment"] == {**DB_SSL_ENVIRONMENT, "LOG_LEVEL": "info", "DB_HOST": "h.example"}
     assert sent["secrets"] == {"DATABASE_URL": f"{SECRET_ARN}:url::"}
     assert (await get_status(client, d_id))["status"] == "running"
 
@@ -494,3 +494,24 @@ async def test_v5_account_with_detected_db_fails_instead_of_asking(client, monke
     assert body["status"] == "failed" and body["error_step"] == "provisioning_db" and body["error_msg"] == OUTDATED_MESSAGE
     assert asked == [77] and calls["order"] == ["push"]
     assert not any(l.message.startswith("DB를 만들까요?") for l in await get_logs(d_id))
+
+
+# DB 를 쓰는 앱의 이미지에는 인증서를 넣고, 만들지 않기를 골랐거나 DB 가 없으면 넣지 않는다
+@pytest.mark.asyncio
+@pytest.mark.parametrize("found, hints, db_mode, wants_cert", [
+    (DB_FOUND, ["psycopg"], None, True),
+    (DB_FOUND, ["psycopg"], "none", False),
+    ([], [], None, False),
+])
+async def test_pipeline_build_adds_db_cert_only_for_db_apps(client, monkeypatch, found, hints, db_mode, wants_cert):
+    d_id=await make_deploy(client)
+    stub_boundaries(monkeypatch, found, hints)
+    if db_mode:
+        await set_deploy(d_id, db_mode=db_mode)
+    built=[]
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image",
+                        staticmethod(lambda *a, **kw: built.append(kw.get("extra_instruction"))))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    assert built == [Database_Service.services_database_ca_instruction() if wants_cert else None]

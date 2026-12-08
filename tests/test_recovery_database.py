@@ -6,6 +6,7 @@ from shared.database import AsyncSessionLocal
 from features.databases import models as database_models  # noqa: F401 - Base.metadata 가 deploy_databases 를 알게 한다
 from features.databases.crud import Database_Crud
 from features.databases.scheme import Database_Need
+from features.databases.services import DB_SSL_ENVIRONMENT
 from features.deploys.crud import Deploy_Crud
 from features.envvars.scheme import Env_Found, Env_Update
 from features.envvars.services import Env_Service
@@ -54,7 +55,7 @@ async def test_recovery_restart_resends_db_secrets_and_environment_url_style(db,
     await Recovery_Service.services_recovery_start(db, i_id, **fakes.kwargs())
 
     assert (await fresh_incident(i_id)).status == 'resolved'
-    assert fakes.updates[0][2] == CUR_IMAGE and fakes.updates[0][5] == {"LOG_LEVEL": "info"}
+    assert fakes.updates[0][2] == CUR_IMAGE and fakes.updates[0][5] == {**DB_SSL_ENVIRONMENT, "LOG_LEVEL": "info"}
     assert fakes.update_secrets == [{"DATABASE_URL": f"{SECRET_ARN}:url::"}]
 
 
@@ -69,7 +70,7 @@ async def test_recovery_restart_resends_db_parts_environment_and_password_refere
 
     await Recovery_Service.services_recovery_start(db, i_id, **fakes.kwargs())
 
-    assert fakes.updates[0][5] == {"DB_HOST": "db.example.rds.amazonaws.com", "DB_USER": "appuser", "DB_NAME": "appdb"}
+    assert fakes.updates[0][5] == {**DB_SSL_ENVIRONMENT, "DB_HOST": "db.example.rds.amazonaws.com", "DB_USER": "appuser", "DB_NAME": "appdb"}
     assert fakes.update_secrets == [{"DB_PASSWORD": f"{SECRET_ARN}:password::"}]
 
 
