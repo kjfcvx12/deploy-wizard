@@ -114,6 +114,12 @@ class Stack_Scan_Service:
         return text.encode("utf-8", errors="replace").decode("utf-8")
 
 
+    # 심볼릭 링크나 Windows 정션인지 - 둘 다 따라가지 않는다
+    @staticmethod
+    def services_stack_scan_is_link(path:Path|str) -> bool:
+        return os.path.islink(path) or os.path.isjunction(path)
+
+
     # 주석 구간과 문자열 내용 구간 찾기 - ' " 는 줄 끝에서 풀리고, ':' 바로 뒤의 // 는 주석이 아니다
     @staticmethod
     def services_stack_scan_spans(text:str) -> tuple[list[tuple[int, int]], list[tuple[int, int]]]:
@@ -203,7 +209,7 @@ class Stack_Scan_Service:
     @staticmethod
     def services_stack_scan_read(path:Path) -> tuple[str|None, str|None]:
         try:
-            if os.path.islink(path) or not path.is_file():
+            if Stack_Scan_Service.services_stack_scan_is_link(path) or not path.is_file():
                 return None, "link"
             if path.stat().st_size > MAX_FILE_BYTES:
                 return None, "large"
@@ -565,7 +571,8 @@ class Stack_Scan_Service:
         for dir_path, dir_names, file_names in os.walk(front_path):
             # src 를 먼저 읽는다 - 파일 수 상한에 걸려도 앱 코드는 읽히게
             dir_names[:]=sorted((d for d in dir_names
-                                 if d not in SKIP_DIRS and not os.path.islink(os.path.join(dir_path, d))
+                                 if d not in SKIP_DIRS
+                                 and not Stack_Scan_Service.services_stack_scan_is_link(os.path.join(dir_path, d))
                                  and Path(dir_path) / d not in skip_dirs),
                                 key=lambda d: (d != "src", d))
 
@@ -576,7 +583,7 @@ class Stack_Scan_Service:
 
                 if ext not in SCAN_EXTS or any(fnmatch.fnmatch(lower, pattern) for pattern in SKIP_FILES):
                     continue
-                if os.path.islink(path):
+                if Stack_Scan_Service.services_stack_scan_is_link(path):
                     continue
 
                 if read_count >= MAX_FILES:

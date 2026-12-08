@@ -8,7 +8,7 @@ from fastapi import HTTPException, status
 
 from features.repos.scheme import Repo_App, Repo_Detect
 from features.repos.services import Repo_Service, EXCLUDE_FILES
-from features.stacks.scan import Stack_Scan_Service, SCAN_EXTS
+from features.stacks.scan import Stack_Scan_Service
 from features.stacks.scheme import Stack_Plan, Stack_Rewrite, Stack_Summary
 
 
@@ -30,13 +30,16 @@ DOCKERFILE_WARNING="함께 배포에서는 백엔드의 Dockerfile 을 쓰지 �
 
 # 빌드용 복사본에서 빼는 것 - 이미지에 비밀값이 들어가지 않게. 레포의 .dockerignore 와 Dockerfile 은 쓰지 않는다
 COPY_SKIP_DIRS={".git", "node_modules", ".venv", "venv", "__pycache__"}
-COPY_SKIP_FILES=(*EXCLUDE_FILES, ".netrc", ".pypirc", ".envrc", "*.env", ".dockerignore", "Dockerfile", "Dockerfile.dw")
+COPY_SKIP_FILES=(*EXCLUDE_FILES, ".netrc", ".pypirc", ".envrc", "*.env", ".git-credentials", "id_ecdsa*", "id_dsa*",
+                 "*.ppk", ".dockerignore", "Dockerfile", "Dockerfile.dw")
 # 패키지 설치 설정 - 설치에 필요할 수 있어 인증값이 없을 때만 복사한다. _auth 는 _authToken 도 잡는다
 PACKAGE_RC_FILES={".npmrc", ".yarnrc", ".yarnrc.yml"}
 CREDENTIAL_MARKS=(b"_auth", b"_password", b"npmauthtoken", b"npmauthident")
-# 이 이름 규칙은 소스 파일(secrets.py 등)이면 적용하지 않는다
+# 주소 안의 인증값 (https://이름:비밀@host)
+URL_USERINFO_RE=re.compile(rb"://[^/\s]+@")
+# 이 이름 규칙은 데이터 파일에만 적용한다 - CredentialsForm.module.css 같은 소스는 남긴다
 NAME_ONLY_PATTERNS=("credentials*", "secrets.*")
-SOURCE_EXTS=SCAN_EXTS | {".py", ".mts", ".cts"}
+DATA_EXTS={"", ".json", ".yml", ".yaml", ".toml", ".ini", ".txt", ".csv", ".xml", ".properties"}
 
 
 class Stack_Service:
@@ -64,7 +67,7 @@ class Stack_Service:
     # 빌드하면 파일만 나오는 화면 앱인지 - start 가 있는 CRA 도 화면이다
     @staticmethod
     def services_stack_is_front(app_path:Path) -> bool:
-        if os.path.islink(app_path):
+        if Stack_Scan_Service.services_stack_scan_is_link(app_path):
             return False
 
         data, _=Stack_Scan_Service.services_stack_scan_package(app_path)
@@ -103,7 +106,7 @@ class Stack_Service:
         path=repo_path
         for part in PurePosixPath(app_dir).parts:
             path=path / part
-            if os.path.islink(path):
+            if Stack_Scan_Service.services_stack_scan_is_link(path):
                 return True
         return False
 
@@ -208,26 +211,26 @@ class Stack_Service:
         except OSError:
             return True
 
-        return any(mark in content for mark in CREDENTIAL_MARKS)
+        return any(mark in content for mark in CREDENTIAL_MARKS) or bool(URL_USERINFO_RE.search(content))
 
 
     # 빌드용 복사본에서 뺄 것인지 - 심볼릭 링크는 따라가지도 복사하지도 않는다
     @staticmethod
     def services_stack_is_skipped(path:Path) -> bool:
-        if os.path.islink(path):
+        if Stack_Scan_Service.services_stack_scan_is_link(path):
             return True
 
         name=path.name.lower()
-        if name in COPY_SKIP_DIRS or name == ".env" or name.startswith(".env."):
+        if name in COPY_SKIP_DIRS or name == ".env" or name.startswith((".env.", ".env-", ".env_")):
             return True
         if path.is_dir():
             return False
         if name in PACKAGE_RC_FILES:
             return Stack_Service.services_stack_has_credential(path)
 
-        is_source=os.path.splitext(name)[1] in SOURCE_EXTS
+        is_data=os.path.splitext(name)[1] in DATA_EXTS
         return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in COPY_SKIP_FILES
-                   if not (is_source and pattern in NAME_ONLY_PATTERNS))
+                   if is_data or pattern not in NAME_ONLY_PATTERNS)
 
 
     # 앱 폴더 하나 복사 - 상대 앱 폴더는 뺀다

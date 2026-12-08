@@ -4,6 +4,7 @@ import pytest
 from fastapi import HTTPException
 
 from features.repos.scheme import Repo_App
+from features.stacks.scan import Stack_Scan_Service
 from features.stacks.scheme import Stack_Front, Stack_Plan, Stack_Rewrite
 from features.stacks.services import Stack_Service
 
@@ -34,9 +35,12 @@ SKIPPED=[".git/config", "node_modules/x/index.js", ".venv/pyvenv.cfg", "venv/pyv
          "id_ed25519.pub", "a.pyc", ".dockerignore", "Dockerfile", "Dockerfile.dw", "deep/er/.env",
          "deep/node_modules/y.js", "deep/Server.PEM", ".env.d/token", "credentials.json", ".aws/credentials",
          "secrets.yaml", "config/secrets.json", ".netrc", ".pypirc", ".envrc", "prod.env", "config/App.ENV",
-         "deep/.netrc"]
+         "deep/.netrc", "secrets.yml", "secrets.toml", "credentials.ini", "credentials.txt", "credentials.csv",
+         "secrets.xml", "secrets.properties", ".git-credentials", "id_ecdsa", "id_dsa.pub", "key.ppk",
+         ".env-local", ".env_production", ".env-dir/token"]
 KEPT=["main.py", "secrets.py", "build/helper.py", "dist/keep.js", "src/credentials.ts", "src/dockerfile/make.py",
-      ".npmrc", "env.example"]
+      ".npmrc", "env.example", "src/Credentials.css", "src/CredentialsForm.module.css", "src/CredentialsIcon.svg",
+      "src/secrets.scss", "templates/credentials.j2"]
 
 
 def test_stack_prepare_excludes_secrets_and_keeps_source(tmp_path):
@@ -259,6 +263,8 @@ def test_stack_prepare_needs_an_available_plan(tmp_path):
     'npmAuthToken: "abc"',
     'npmRegistries:\n  "//r.example.com":\n    npmAuthIdent: "a:b"',
     "_authToken=abc".encode("utf-16"),
+    "registry=https://user:pass@registry.example.com/",
+    'npmRegistryServer: "https://token@r.example.com"',
 ])
 def test_stack_prepare_leaves_out_package_rc_with_credential(tmp_path, name, content):
     repo=tmp_path / "repo"
@@ -274,6 +280,8 @@ def test_stack_prepare_leaves_out_package_rc_with_credential(tmp_path, name, con
     (".npmrc", "legacy-peer-deps=true\nalways-auth=true\n"),
     (".yarnrc", 'registry "https://registry.npmjs.org/"\n'),
     (".yarnrc.yml", "nodeLinker: node-modules\n"),
+    # @ 가 경로나 범위 이름에 있는 것은 인증값이 아니다
+    (".npmrc", "@scope:registry=https://npm.pkg.github.com\nregistry=https://r.example.com/@scope/\n"),
 ])
 def test_stack_prepare_keeps_package_rc_without_credential(tmp_path, name, content):
     repo=tmp_path / "repo"
@@ -282,3 +290,51 @@ def test_stack_prepare_keeps_package_rc_without_credential(tmp_path, name, conte
     Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
 
     assert (tmp_path / "work" / "front" / name).read_bytes() == content.encode("utf-8")
+
+
+def test_stack_prepare_skips_junctions(tmp_path, monkeypatch):
+    repo=tmp_path / "repo"
+    for app_dir in ("backend", "frontend"):
+        make_files(repo / app_dir, {"ok.py": "x", "junction/inner.py": "secret"})
+
+    monkeypatch.setattr(os.path, "isjunction", lambda path: os.path.basename(path) == "junction")
+
+    Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
+
+    assert sorted(snapshot(tmp_path / "work")) == ["back/ok.py", "front/ok.py"]
+
+
+# 진짜 정션 - Windows 는 권한 없이 만들 수 있다
+def make_junction(target, link):
+    winapi=pytest.importorskip("_winapi")
+    winapi.CreateJunction(str(target), str(link))
+
+
+def test_stack_prepare_does_not_follow_real_junctions(tmp_path):
+    repo=tmp_path / "repo"
+    make_files(tmp_path / "outside", {"token.js": 'a="http://localhost:9999"'})
+    make_files(repo / "backend", {"main.py": "x"})
+    make_files(repo / "frontend", {"ok.js": "x"})
+    make_junction(tmp_path / "outside", repo / "frontend" / "linked")
+
+    Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
+
+    assert sorted(snapshot(tmp_path / "work")) == ["back/main.py", "front/ok.js"]
+    assert not (tmp_path / "work" / "front" / "linked").exists()
+    # 주소 찾기도 정션 안을 읽지 않는다
+    assert Stack_Scan_Service.services_stack_scan_files(repo / "frontend", set()).addresses == []
+
+
+def test_stack_prepare_rejects_junction_app_dir(tmp_path):
+    repo=tmp_path / "repo"
+    make_files(tmp_path / "outside", {"a.js": "x"})
+    make_files(repo / "backend", {"main.py": "x"})
+    make_junction(tmp_path / "outside", repo / "frontend")
+
+    with pytest.raises(HTTPException) as error:
+        Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
+
+    assert "심볼릭 링크" in error.value.detail
+    assert Stack_Service.services_stack_is_front(repo / "frontend") is False
+    assert Stack_Scan_Service.services_stack_scan_read(repo / "frontend") == (None, "link")
+    assert not (tmp_path / "work" / "front").exists()
