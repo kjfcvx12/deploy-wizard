@@ -306,3 +306,17 @@ def test_stack_plan_sveltekit_is_not_yet_combinable(tmp_path):
     assert plan.reason == plan.read.problem
     assert (plan.read.framework, plan.read.out_dir) == ("vite", "dist")
     assert (plan.back.app_dir, plan.front.app_dir) == ("backend", "frontend")
+
+
+def test_stack_plan_root_front_does_not_scan_the_back_folder(tmp_path):
+    # 포트가 다른 주소와 빌드 변수가 백엔드에 있어도 화면 판정에 섞이지 않는다
+    server={**EXPRESS, "index.js": 'log("http://localhost:5000", process.env.VITE_SERVER_URL)',
+            "views/page.html": '<a href="http://localhost:5000">x</a>'}
+
+    plan=plan_of(tmp_path, {".": VITE, "server": server})
+
+    assert (plan.front.app_dir, plan.back.app_dir) == (".", "server")
+    assert plan.available is True
+    assert [rule.path for rule in plan.read.rewrites] == ["src/api.js"]
+    assert plan.read.build_vars == []
+    assert not [warning for warning in plan.read.warnings if "server" in warning or "VITE_" in warning]

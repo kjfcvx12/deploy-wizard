@@ -33,9 +33,10 @@ SKIPPED=[".git/config", "node_modules/x/index.js", ".venv/pyvenv.cfg", "venv/pyv
          ".env", ".env.production", "a.pem", "server.key", "c.p12", "c.pfx", "s.jks", "s.keystore", "id_rsa",
          "id_ed25519.pub", "a.pyc", ".dockerignore", "Dockerfile", "Dockerfile.dw", "deep/er/.env",
          "deep/node_modules/y.js", "deep/Server.PEM", ".env.d/token", "credentials.json", ".aws/credentials",
-         "secrets.yaml", "config/secrets.json"]
+         "secrets.yaml", "config/secrets.json", ".netrc", ".pypirc", ".envrc", "prod.env", "config/App.ENV",
+         "deep/.netrc"]
 KEPT=["main.py", "secrets.py", "build/helper.py", "dist/keep.js", "src/credentials.ts", "src/dockerfile/make.py",
-      ".npmrc"]
+      ".npmrc", "env.example"]
 
 
 def test_stack_prepare_excludes_secrets_and_keeps_source(tmp_path):
@@ -248,3 +249,36 @@ def test_stack_prepare_needs_an_available_plan(tmp_path):
                                              tmp_path / "work")
 
     assert not (tmp_path / "work").exists()
+
+
+@pytest.mark.parametrize("name", [".npmrc", ".yarnrc", ".yarnrc.yml", ".NPMRC"])
+@pytest.mark.parametrize("content", [
+    "//registry.npmjs.org/:_authToken=abc",
+    "_auth=YWJj",
+    "//registry.example.com/:_password=YWJj",
+    'npmAuthToken: "abc"',
+    'npmRegistries:\n  "//r.example.com":\n    npmAuthIdent: "a:b"',
+    "_authToken=abc".encode("utf-16"),
+])
+def test_stack_prepare_leaves_out_package_rc_with_credential(tmp_path, name, content):
+    repo=tmp_path / "repo"
+    make_files(repo, {f"backend/{name}": content, "backend/main.py": "x", f"frontend/{name}": content,
+                      "frontend/a.js": "x"})
+
+    Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
+
+    assert sorted(snapshot(tmp_path / "work")) == ["back/main.py", "front/a.js"]
+
+
+@pytest.mark.parametrize("name, content", [
+    (".npmrc", "legacy-peer-deps=true\nalways-auth=true\n"),
+    (".yarnrc", 'registry "https://registry.npmjs.org/"\n'),
+    (".yarnrc.yml", "nodeLinker: node-modules\n"),
+])
+def test_stack_prepare_keeps_package_rc_without_credential(tmp_path, name, content):
+    repo=tmp_path / "repo"
+    make_files(repo, {f"frontend/{name}": content, "backend/main.py": "x"})
+
+    Stack_Service.services_stack_prepare(repo, make_plan(), tmp_path / "work")
+
+    assert (tmp_path / "work" / "front" / name).read_bytes() == content.encode("utf-8")

@@ -30,7 +30,10 @@ DOCKERFILE_WARNING="함께 배포에서는 백엔드의 Dockerfile 을 쓰지 �
 
 # 빌드용 복사본에서 빼는 것 - 이미지에 비밀값이 들어가지 않게. 레포의 .dockerignore 와 Dockerfile 은 쓰지 않는다
 COPY_SKIP_DIRS={".git", "node_modules", ".venv", "venv", "__pycache__"}
-COPY_SKIP_FILES=(*EXCLUDE_FILES, ".dockerignore", "Dockerfile", "Dockerfile.dw")
+COPY_SKIP_FILES=(*EXCLUDE_FILES, ".netrc", ".pypirc", ".envrc", "*.env", ".dockerignore", "Dockerfile", "Dockerfile.dw")
+# 패키지 설치 설정 - 설치에 필요할 수 있어 인증값이 없을 때만 복사한다. _auth 는 _authToken 도 잡는다
+PACKAGE_RC_FILES={".npmrc", ".yarnrc", ".yarnrc.yml"}
+CREDENTIAL_MARKS=(b"_auth", b"_password", b"npmauthtoken", b"npmauthident")
 # 이 이름 규칙은 소스 파일(secrets.py 등)이면 적용하지 않는다
 NAME_ONLY_PATTERNS=("credentials*", "secrets.*")
 SOURCE_EXTS=SCAN_EXTS | {".py", ".mts", ".cts"}
@@ -159,8 +162,8 @@ class Stack_Service:
                               reason=f"백엔드({show(back.app_dir)})가 {back.language} 라 함께 배포할 수 없어요 - "
                                      "Python·Node.js 백엔드만 돼요")
 
-        # 3. 화면이 API를 부르는 방식
-        read=Stack_Scan_Service.services_stack_scan_front(repo_path / front.app_dir)
+        # 3. 화면이 API를 부르는 방식 - 화면 폴더 안에 있는 백엔드 폴더는 읽지 않는다
+        read=Stack_Scan_Service.services_stack_scan_front(repo_path / front.app_dir, (repo_path / back.app_dir,))
 
         return Stack_Plan(available=read.problem is None, reason=read.problem, back=back, front=front, read=read)
 
@@ -196,6 +199,18 @@ class Stack_Service:
         return summary
 
 
+    # 설치 설정에 인증값이 있는지 - 못 읽으면 있는 것으로 본다
+    @staticmethod
+    def services_stack_has_credential(path:Path) -> bool:
+        try:
+            # UTF-16 으로 저장한 파일도 보이게 0 바이트를 뺀다
+            content=path.read_bytes().replace(b"\x00", b"").lower()
+        except OSError:
+            return True
+
+        return any(mark in content for mark in CREDENTIAL_MARKS)
+
+
     # 빌드용 복사본에서 뺄 것인지 - 심볼릭 링크는 따라가지도 복사하지도 않는다
     @staticmethod
     def services_stack_is_skipped(path:Path) -> bool:
@@ -207,6 +222,8 @@ class Stack_Service:
             return True
         if path.is_dir():
             return False
+        if name in PACKAGE_RC_FILES:
+            return Stack_Service.services_stack_has_credential(path)
 
         is_source=os.path.splitext(name)[1] in SOURCE_EXTS
         return any(fnmatch.fnmatch(name, pattern.lower()) for pattern in COPY_SKIP_FILES

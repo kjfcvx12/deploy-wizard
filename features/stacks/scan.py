@@ -556,16 +556,17 @@ class Stack_Scan_Service:
                 hits.unchangeable.append((rel, number, m.start()))
 
 
-    # 화면 폴더 훑기
+    # 화면 폴더 훑기 - skip_dirs 는 화면 폴더 안에 있어도 읽지 않는다 (백엔드 폴더)
     @staticmethod
-    def services_stack_scan_files(front_path:Path, own_ports:set[int]) -> Stack_Hits:
+    def services_stack_scan_files(front_path:Path, own_ports:set[int], skip_dirs:tuple[Path, ...]=()) -> Stack_Hits:
         hits=Stack_Hits()
         read_count=0
 
         for dir_path, dir_names, file_names in os.walk(front_path):
             # src 를 먼저 읽는다 - 파일 수 상한에 걸려도 앱 코드는 읽히게
             dir_names[:]=sorted((d for d in dir_names
-                                 if d not in SKIP_DIRS and not os.path.islink(os.path.join(dir_path, d))),
+                                 if d not in SKIP_DIRS and not os.path.islink(os.path.join(dir_path, d))
+                                 and Path(dir_path) / d not in skip_dirs),
                                 key=lambda d: (d != "src", d))
 
             for file_name in sorted(file_names):
@@ -622,7 +623,7 @@ class Stack_Scan_Service:
 
     # 화면 폴더를 읽어 API 호출 방식 정리 - 문제는 설정 > 중계 > 너무 많음 > 포트 둘 > /api 겹침 > 못 찾음 순서로 하나만
     @staticmethod
-    def services_stack_scan_front(front_path:Path) -> Stack_Front:
+    def services_stack_scan_front(front_path:Path, skip_dirs:tuple[Path, ...]=()) -> Stack_Front:
         # proxy 가 이 파일의 도우미를 쓰므로 순환 임포트를 피해 여기서 가져온다
         from features.stacks.proxy import Stack_Proxy_Service
 
@@ -632,7 +633,7 @@ class Stack_Scan_Service:
         config=Stack_Scan_Service.services_stack_scan_config(front_path, framework, data)
 
         # 2. 코드
-        hits=Stack_Scan_Service.services_stack_scan_files(front_path, config.own_ports)
+        hits=Stack_Scan_Service.services_stack_scan_files(front_path, config.own_ports, skip_dirs)
 
         # 3. 변수 - 번들러가 넣어 주지 않는 이름은 /api 를 넣어도 소용없다
         kinds:dict[str, set[str]]={}
