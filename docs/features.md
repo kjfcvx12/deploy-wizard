@@ -8,7 +8,7 @@
 | `repos` | 주소 검증, 클론, `ls-remote`, 언어 판별(규칙), LLM에 보낼 요약, 제외 필터 | scheme · services | M3 |
 | `dockerfiles` | 템플릿, LLM 빈칸 채우기, 규칙 대체, 실험 경로, 자가수정, 캐시 | scheme · services · templates | M3 M5 |
 | `builds` | `docker build`, ECR 리포지토리·로그인·푸시 | services | M2 |
-| `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (코드 완료, 실제 합격 시험 남음) |
+| `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (2026-12-08 실제 합격) |
 | `express` | Express Mode 생성·갱신·조회·대기·삭제, 태그로 리소스 찾기 | scheme · services | M1 |
 | `explains` | 한국어 에러 해설 (규칙 → LLM) | scheme · services · ui | M5 |
 | `envvars` | 소스에서 환경변수 이름 찾기(스캐너), 종류 분류(규칙 → AI 선택), 값 입력·건너뛰기, 컨테이너에 넣을 값, 실행 중 에러에서 이름 찾기 | models · scheme · crud · scan · services · router · ui | 백엔드 + 화면 (실제 AWS 검증 전) |
@@ -91,7 +91,7 @@
 - **화면 (계획 B)**: `ui/api.js` · `ui/constants.js`(수준·확신도·필요한 것 라벨, 모르는 키는 원문 그대로) · `ui/AdvicePanel.jsx`(보여 주기만 하는 패널). 새 배포 폼(`deploys/ui/DeployForm.jsx`)이 [분석] -> 패널 -> [이 레포로 배포]의 두 단계를 조립한다 - `advice`가 `deploys`를 알지 않도록 배포 생성은 폼이 한다. 비용 영역은 `features/pricing/ui/CostPanel.jsx`가 그린다 (아래 `pricing` 화면). 예전의 "최소·최대" 비용 줄은 없어졌다. 수준을 고르는 UI는 `size_tier` 백엔드(D10)가 생길 때까지 미룬다. 자세한 모양은 [`ui-spec.md`](./ui-spec.md) "분석 결과 패널".
 - **화면 (`pricing/ui/`, 비용 확인 웹)**: `api.js`(`/api/pricing/*` 호출) · `constants.js`(만들어지는 리소스 문구, 요금 안내, 디바운스 300ms, 증설 기본값) · `costLogic.js`(순수 로직: 표시 형식, 입력 검증, 요청 본문, 추정 응답 -> 표시 글자, `estimateFromCost`, 남은 시간) · `latest.js`(요청 번호 가드) · `rejectText.js`(서버 거절 문구 한국어 보정) · `CostPanel.jsx`(표시). `advice/ui/AdvicePanel.jsx`가 `CostPanel`을 그리고, `deploys/ui/DeployForm.jsx`가 고른 옵션을 `deployApi.create`로 넘기며, `DeployDetailPage.jsx`·`DeploySettingsPage.jsx`가 `costLogic`을 가져다 쓴다 (화면 코드는 `pricing/ui`의 파일을 직접 가져온다 - "services 로만" 규칙은 파이썬 쪽 이야기다). 가격 숫자는 JS 에 적지 않는다. 모양은 [`ui-spec.md`](./ui-spec.md) "배포 전 비용 영역".
 
-### databases (M7, 코드 완료 - 실제 AWS 일부만 확인, 합격 시험 남음)
+### databases (M7, 2026-12-08 실제 합격 시험 통과)
 - **어디에 무엇이**: 감지·이름 규칙·만들기·대기·복원·삭제·정리 전부 `features/databases/services.py`(상태 기계 포함: `detected→creating→available→snapshotting→snapshotted→restoring→available`, `deleting→deleted`, `failed`). `models.py`는 `deploy_databases` 표, `scheme.py`는 공개 `Database_Read`(비밀 ARN·SG id 없음)와 내부 `Database_Record`, `crud.py`는 flush 만. 라우터는 없다 - 선택·삭제 정책 엔드포인트는 `deploys/router.py`([`api-spec.md`](./api-spec.md) "DB(RDS)").
 - **파이프라인**: 분석이 `DATABASE_URL` 꼴을 찾으면 규칙으로 PostgreSQL 여부를 판단하고(LLM 없음), 사용자가 [DB 만들기]/[취소]를 고를 때까지 `needs_input`으로 멈춘다(`deploys.db_mode`). `pushing` 뒤 `provisioning_db` 단계가 만들거나(복원) 기다리고, 서비스 생성 때 `environment`+`secrets`(`valueFrom`)·`networkConfiguration` 값을 넘긴다. 서비스가 만들어진 뒤 작업 보안그룹을 읽어 DB 보안그룹이 그 그룹만 허용하게 한다(`DB_NETWORK_STRATEGY='read_service_sg'`, 2026-12-07 실제 확인).
 - **SSL (2026-12-08, 소유자: 인증서까지 확인)**: RDS PostgreSQL 15 이상은 SSL 접속만 받는다(`rds.force_ssl` 기본 1). DB 가 감지된 배포(만들지 않기를 고른 것 제외)는 `Dockerfile.dw`(원본 + `ADD --chmod=644 <AWS global-bundle.pem> /deploy-wizard-rds-ca.pem`)로 빌드하고, DB 를 연결할 때 `PGSSLMODE`·`PGSSL`=`verify-full`, `PGSSLROOTCERT`·`NODE_EXTRA_CA_CERTS`=그 파일을 기본값으로 넣는다(사용자가 넣은 같은 이름이 이긴다). 로컬 SSL 전용 PostgreSQL 로 node-pg·postgres.js·psycopg·psycopg2·asyncpg 를 확인했다. Prisma 등 다른 클라이언트는 확인하지 않았다.

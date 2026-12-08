@@ -369,3 +369,12 @@ ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스�
 - 인증서 묶음: `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` (2026-12-08 빌드에서 받음, 인증서 114개).
 - Docker 주의: `ADD --chmod=644 <url>` 은 새로 만드는 상위 폴더에도 644 를 적용해 root 아닌 사용자가 읽지 못한다 - 최상위 폴더에 둔다.
 - 로컬(SSL 전용 `postgres:17`)로 확인: 설정 없이 node-pg·postgres.js 는 `no pg_hba.conf entry` 로 실패, 설정을 넣으면 다섯 클라이언트 모두 SSL 성공, 다른 CA 를 주면 모두 거부. **실제 RDS 로는 아직 확인 전.**
+
+## M7 합격 시험에서 확인한 것 (2026-12-08~09, 개발 계정·위임 역할 템플릿 v6)
+
+- `primaryContainer.secrets[].valueFrom` 의 `<secret_arn>:url::` 형식은 작업 시작에서 읽힌다.
+- 위임 역할로 `CreateDBSnapshot`·`DeleteDBInstance`(태그 조건)·복원·`DeleteDBSnapshot` 이 된다.
+- `create_express_gateway_service` 는 `healthCheckPath=""` 를 받아 주지만 뒤에서 `CreateTargetGroup` 이 계속 `ValidationException` 이라 작업이 하나도 안 뜬다(서비스 이벤트도 없음). 이렇게 깨진 서비스는 지운 뒤에도 `DRAINING` 에 몇 시간 머물렀다(빈 리스너 ARN 으로 `DescribeListeners` 반복) - 원인 연결은 추정.
+- 다른 보안그룹 규칙이 Express 작업 보안그룹을 참조하면 서비스 삭제가 `DependencyViolation` 으로 끝나지 않는다. 참조를 없애면 몇 분 안에 `INACTIVE`.
+- 정상 서비스는 삭제 뒤 약 4~8분에 `INACTIVE`.
+- 위임 인프라 역할에서 `ecs:UpdateService`·`DescribeServices`, `cloudwatch:DescribeAlarms`, `ec2:GetSecurityGroupsForVpc` 등의 AccessDenied 가 보이지만 배포는 된다 (영향 미조사).
