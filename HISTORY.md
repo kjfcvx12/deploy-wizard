@@ -139,3 +139,4 @@ Promote to official (write a template) at **4 successes out of 5 repos** for the
 | 2026-12-08 | RDS SSL: build adds AWS CA bundle (`Dockerfile.dw`), DB deploys get verify-full SSL env defaults | owner chose certificate verification; Node apps could not connect to RDS PG >= 15 (reproduced locally, real RDS not yet checked) |
 | 2026-12-09 | M7 real acceptance passed (delegated role): zero-config Node DB app, 3 delete policies, 2x stop/start with data, stop-snapshot prune | found+fixed: empty LLM health_check_path; open: `keep` delete leaves service draining |
 | 2026-12-09 | Fix: `keep` delete left service DRAINING - revoke DB SG rule after service delete (template v7) | 1981 tests pass; real-AWS check pending |
+| 2026-12-09 | Real AWS check of `keep` fix with template v7 (delegated role) | rule revoked, service INACTIVE, ALB gone; test DB deleted |
