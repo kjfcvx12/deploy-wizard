@@ -587,4 +587,28 @@ async def test_server_deploy_tool_accepts_app_mode(env, monkeypatch):
     assert result.is_error is False and result.structured_content["status"] == "done"
     assert "frontend/src/api.js:3  http://localhost:8000 → /api" in messages[0]
     assert "app_mode" in tool.description and "app_mode" in tool.input_schema["properties"]
+    assert "빼면 백엔드만" not in tool.description
     assert (await env.get("/api/deploys")).json()[0]["app_mode"] == "fullstack"
+
+
+# 함께 배포할 수 있는 레포에 app_mode 없이 부르면 확인 창도 없이 오류로 돌아오고 아무것도 만들지 않는다
+@pytest.mark.asyncio
+async def test_server_deploy_tool_requires_app_mode_for_stack_repo(env, monkeypatch):
+    async def fake_analyze(client, repo_url, branch=None, github_installation_id=None):
+        return {"tier": "small", "language": "python", "unknowns": [], "fullstack": {
+            "available": True, "back_dir": "backend", "back_language": "python", "front_dir": "frontend", "framework": "vite",
+        }}
+
+    monkeypatch.setattr(Mcp_Service, "services_mcp_analyze", staticmethod(fake_analyze))
+    messages=[]
+
+    async def reading_accept(context, params):
+        messages.append(params.message)
+        return ElicitResult(action="accept", content={"ok": True})
+
+    async with Client(env.srv, mode="legacy", elicitation_callback=reading_accept) as c:
+        result=await c.call_tool("deploy", {"repo_url": REPO})
+
+    text=result.content[0].text
+    assert result.is_error is True and "app_mode='single'" in text and "backend/" in text
+    assert messages == [] and (await env.get("/api/deploys")).json() == []

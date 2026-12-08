@@ -1681,7 +1681,9 @@ async def test_mcp_cost_lines_mark_unknown_database_price_and_partial_total():
 # ---------- 화면 + API 함께 배포 (M8) ----------
 
 REWRITE_LINE="frontend/src/api/api.jsx:5  http://localhost:8081 → /api"
-ASK_LINE="함께 배포하려면 사용자에게 물어 app_mode='fullstack'"
+ASK_LINE="app_mode='fullstack'(화면까지 함께 배포"
+# app_mode 를 빼면 백엔드가 배포된다는 말 - 화면이 올라갈 수도 있어 어디에도 쓰지 않는다
+OMIT_CLAIM="안 넘기면 백엔드만"
 
 
 # 분석 응답의 fullstack 한 벌 - 필요한 값만 바꿔 쓴다
@@ -1756,27 +1758,45 @@ async def test_mcp_analyze_without_fullstack_has_no_notice():
 
 
 @pytest.mark.asyncio
-async def test_mcp_deploy_preview_has_fullstack_lines_and_asks_for_app_mode():
+async def test_mcp_deploy_preview_has_fullstack_lines():
     fake=Fake_Wizard()
     fake.advice_extra={"fullstack":raw_fullstack()}
     client=make_client(fake.handler)
     store=Confirm_Store(300)
     try:
-        asked=await Mcp_Service.services_mcp_deploy(client, store, REPO)
         both=await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack")
         single=await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="single")
     finally:
         await client.aclose()
-    for preview in (asked, both):
-        summary=preview["summary"]
-        assert "백엔드 backend/ (python) · 화면 frontend/ (Vite)" in summary
-        assert "바꿀 곳 1곳" in summary and REWRITE_LINE in summary
-        assert "VITE_API_URL" in summary and "/auth" in summary and "VITE_KEY: 비운 채로 빌드해요" in summary
-        assert "보이지 않습니다" not in summary and preview["notice"] == UNTRUSTED_NOTICE
-    assert ASK_LINE in asked["summary"] and "백엔드만 배포합니다" in asked["summary"]
+    summary=both["summary"]
+    assert "백엔드 backend/ (python) · 화면 frontend/ (Vite)" in summary
+    assert "바꿀 곳 1곳" in summary and REWRITE_LINE in summary
+    assert "VITE_API_URL" in summary and "/auth" in summary and "VITE_KEY: 비운 채로 빌드해요" in summary
+    assert "보이지 않습니다" not in summary and both["notice"] == UNTRUSTED_NOTICE
     assert ASK_LINE not in both["summary"] and "화면까지 함께 배포합니다" in both["summary"]
     assert ASK_LINE not in single["summary"] and REWRITE_LINE not in single["summary"] and "백엔드만 배포합니다" in single["summary"]
     assert fake.count("POST", "/api/deploys") == 0
+
+
+# 함께 배포할 수 있는데 app_mode 가 없으면 토큰 없이 멈춘다 - 안 고르고 올리면 화면이 올라갈 수도 있다
+@pytest.mark.asyncio
+async def test_mcp_deploy_without_app_mode_asks_before_any_token():
+    fake=Fake_Wizard()
+    fake.advice_extra={"fullstack":raw_fullstack(warnings=["주\u202e의"])}
+    client=make_client(fake.handler)
+    store=Confirm_Store(300)
+    try:
+        with pytest.raises(Wizard_Error) as exc_info:
+            await Mcp_Service.services_mcp_deploy(client, store, REPO)
+    finally:
+        await client.aclose()
+    message=exc_info.value.message
+    assert ASK_LINE in message and "app_mode='single'(백엔드만 배포)" in message and "사용자" in message
+    # 사용자가 고를 수 있게 바꿀 곳 목록이 같이 간다 - 우리 안내는 데이터 표시보다 앞에
+    assert "백엔드 backend/ (python) · 화면 frontend/ (Vite)" in message and REWRITE_LINE in message
+    assert message.index(ASK_LINE) < message.index(UNTRUSTED_NOTICE) < message.index(REWRITE_LINE)
+    assert OMIT_CLAIM not in message and "\u202e" not in message
+    assert len(store.tokens) == 0 and fake.count("POST", "/api/deploys") == 0
 
 
 @pytest.mark.asyncio
@@ -1851,6 +1871,8 @@ async def test_mcp_deploy_app_mode_goes_to_body_and_binds_token():
                 await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode=other, confirm_token=preview["confirm_token"])
         assert fake.count("POST", "/api/deploys") == 0
         await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack", confirm_token=preview["confirm_token"])
+        # app_mode 없는 토큰은 함께 배포할 수 없는 레포에서만 나온다
+        fake.advice_extra={"fullstack":None}
         plain=await Mcp_Service.services_mcp_deploy(client, store, REPO)
         with pytest.raises(Wizard_Error):
             await Mcp_Service.services_mcp_deploy(client, store, REPO, app_mode="fullstack", confirm_token=plain["confirm_token"])

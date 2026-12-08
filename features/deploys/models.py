@@ -82,7 +82,7 @@ class Deploy(Base):
     # 만들 때 고른 DB 삭제 방식 - DB 줄은 분석이 DB 를 감지할 때 생기므로 그때까지 여기에 둔다 (services_database_prepare 가 줄에 복사한다)
     db_delete_policy: Mapped[Optional[str]] = mapped_column(String(10))
     # snapshot|keep|drop
-    # M8 화면 + 백엔드 함께 배포 - app_mode 가 비면 single (지금까지처럼 앱 하나). front_dir 는 화면 폴더, back_port·back_health_path 는 합친 이미지 안 백엔드의 값 (port·health_check_path 는 밖에 여는 값). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    # M8 화면 + 백엔드 함께 배포 - app_mode 가 비면 안 고른 것 - 지금까지처럼 레포 판별 규칙의 첫 앱 하나라 화면일 수 있다 (single 은 백엔드를 고른다). front_dir 는 화면 폴더, back_port·back_health_path 는 합친 이미지 안 백엔드의 값 (port·health_check_path 는 밖에 여는 값). shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
     app_mode: Mapped[Optional[str]] = mapped_column(String(10))
     # single|fullstack
     front_dir: Mapped[Optional[str]] = mapped_column(String(255))

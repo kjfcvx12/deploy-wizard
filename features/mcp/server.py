@@ -154,7 +154,7 @@ def build_server(client:Wizard_Client, store:Confirm_Store, max_live:int=3) -> M
             "자동 증설은 사용자가 고르는 AWS 설정이다: min_tasks·max_tasks·scale_metric(AVERAGE_CPU, AVERAGE_MEMORY, REQUEST_COUNT_PER_TARGET 중 하나)·scale_target 네 값을 모두 주거나 모두 빼며 max_tasks 는 4 이하다. "
             "앱이 PostgreSQL 을 쓰면 DB(RDS)를 만들 수 있고 DB 요금이 따로 나온다: db_mode 는 create(DB 만들기)·none(DB 없이 배포), 빼면 배포 중 사용자에게 묻는다. "
             "db_delete_policy 는 나중에 삭제할 때 DB 를 어떻게 할지 - snapshot(기본, 스냅샷 남기고 삭제)·keep(DB 남김, 요금 계속)·drop(스냅샷 없이 영구 삭제). "
-            "레포에 화면과 API 가 같이 있으면 app_mode 는 fullstack(한 주소로 함께 배포 - 미리보기의 '바꿀 곳'을 사용자에게 보여 주고 동의를 받는다)·single(백엔드만)이며, 빼면 백엔드만 배포한다."
+            "레포에 화면과 API 가 같이 있으면 app_mode 는 fullstack(한 주소로 함께 배포 - 미리보기의 '바꿀 곳'을 사용자에게 보여 주고 동의를 받는다)·single(백엔드만)이다. 함께 배포할 수 있는 레포에서 빼면 미리보기 없이 멈추니 사용자에게 물어 정한다. 그 밖의 레포에서 빼면 레포 판별 규칙이 고른 앱 하나를 배포한다(화면일 수 있다)."
         ),
         annotations=ADDITIVE,
     )

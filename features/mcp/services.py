@@ -33,6 +33,8 @@ SERVER_AWS_DENIED="연결 블록 없이 배포할 수 없습니다 (이 서버�
 TOKEN_ERROR="확인 토큰이 없거나 만료됐거나 이미 썼습니다. 미리보기부터 다시 하세요"
 CONFIRM_INSTRUCTION="사용자에게 이 내용을 보여 주고 명시적으로 승인을 받은 뒤에만 같은 도구를 confirm_token과 함께 다시 부르세요"
 APP_MODES=("single", "fullstack")
+APP_MODE_REQUIRED=("이 레포는 화면까지 함께 배포할 수 있어 app_mode 를 정해야 합니다. 아래 내용을 사용자에게 보여 주고 물은 뒤 "
+                   "app_mode='fullstack'(화면까지 함께 배포 - '바꿀 곳'에 동의) 또는 app_mode='single'(백엔드만 배포)을 넣어 deploy 를 다시 불러 주세요.")
 # "화면 + API" 목록 하나에서 보이는 최대 개수 - 넘는 것은 몇 개인지만 알린다
 STACK_LIST_MAX=20
 STACK_TEXT_FIELDS=("reason", "back_dir", "back_language", "front_dir", "framework")
@@ -366,14 +368,15 @@ class Mcp_Service:
 
         if app_mode == "fullstack":
             lines.append("화면까지 함께 배포합니다 (화면과 API 가 같은 주소)")
-        else:
-            lines.append("함께 배포하려면 사용자에게 물어 app_mode='fullstack' 을 함께 넘기세요. 안 넘기면 백엔드만 배포합니다")
         return lines
 
-    # fullstack 을 골랐는데 분석이 함께 배포할 수 없다고 하면 Wizard_Error
+    # 함께 배포할 수 있는데 app_mode 가 없거나(안 고르면 화면이 올라갈 수도 있다), fullstack 을 골랐는데 할 수 없으면 Wizard_Error
     @staticmethod
     def services_mcp_stack_check(advice:dict, app_mode:str|None) -> None:
         stack=advice.get("fullstack") or {}
+        if app_mode is None and stack.get("available") is True:
+            lines=Mcp_Service.services_mcp_stack_lines(advice, app_mode)
+            raise Wizard_Error("\n".join([APP_MODE_REQUIRED, UNTRUSTED_NOTICE, *lines]))
         if app_mode != "fullstack" or stack.get("available") is True:
             return
         reason=Mcp_Service.services_mcp_stack_text(stack.get("reason")) or ONE_APP_REASON
