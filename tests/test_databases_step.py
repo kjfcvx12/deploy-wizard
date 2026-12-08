@@ -346,7 +346,7 @@ def test_merge_environment_drops_user_values_the_db_fills():
     merged, dropped=Database_Service.services_database_merge_environment(
         {"LOG_LEVEL": "info", "DATABASE_URL": "postgres://manual", "DB_HOST": "old"}, {"DB_HOST": "new"}, {"DATABASE_URL": "arn:s:url::"})
 
-    assert merged == {"LOG_LEVEL": "info", "DB_HOST": "new"}
+    assert merged["LOG_LEVEL"] == "info" and merged["DB_HOST"] == "new" and "DATABASE_URL" not in merged
     assert sorted(dropped) == ["DATABASE_URL", "DB_HOST"]
     assert Database_Service.services_database_merge_environment({}, {}, {}) == (None, [])
     assert Database_Service.services_database_merge_environment({"A": "1"}, {}, {}) == ({"A": "1"}, [])

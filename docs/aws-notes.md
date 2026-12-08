@@ -362,3 +362,10 @@ ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스�
 - 미확인: 같은 이름의 스택이 이미 있을 때 퀵 생성 링크가 정확히 어떤 영어 문구를 내는지(시험 B), 다른 AWS 계정에서의 흐름(시험 C).
 
 - **ECR 이미지 확인 (2026-12-06 O4)**: 멈춘 배포를 다시 켜거나 배포 단계부터 이어갈 때, 올려 둔 이미지가 ECR 에서 사라졌으면(수명 주기 규칙·손으로 삭제) 서비스만 만들면 작업이 이미지를 못 받아 `SCALE_UP` 에서 시간 초과(1200초)까지 멈춘다. 그래서 먼저 `ecr.batch_get_image(repositoryName=str, imageIds=[{"imageTag": str}])` 로 확인한다(위임 역할에 `ecr:BatchGetImage` 가 이미 있어 템플릿 변경 없음): `images` 가 있으면 있음, `failures[].failureCode == "ImageNotFound"` 또는 `RepositoryNotFoundException` 이면 없음 → 레포부터 다시 만든다. 권한·네트워크 오류는 "알 수 없음"으로 보고 예전처럼 진행한다. `Build_Service.services_build_registry_has_image`.
+
+## M7 RDS SSL 접속 (2026-12-08)
+
+- RDS for PostgreSQL 15 이상은 `rds.force_ssl` 기본값이 1 이다 - SSL 없는 접속을 거부한다 ([AWS 문서](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html)). 우리는 `EngineVersion`·파라미터 그룹을 지정하지 않으므로 해당된다.
+- 인증서 묶음: `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` (2026-12-08 빌드에서 받음, 인증서 114개).
+- Docker 주의: `ADD --chmod=644 <url>` 은 새로 만드는 상위 폴더에도 644 를 적용해 root 아닌 사용자가 읽지 못한다 - 최상위 폴더에 둔다.
+- 로컬(SSL 전용 `postgres:17`)로 확인: 설정 없이 node-pg·postgres.js 는 `no pg_hba.conf entry` 로 실패, 설정을 넣으면 다섯 클라이언트 모두 SSL 성공, 다른 CA 를 주면 모두 거부. **실제 RDS 로는 아직 확인 전.**

@@ -94,6 +94,12 @@ OWN_SNAPSHOT_RE=re.compile(r'^dw-(?:stop|final)-(\d+)-')
 OWN_SECRET_RE=re.compile(r'^deploy-wizard/db-(\d+)$')
 # 서비스를 만든 직후엔 describe 의 activeConfigurations 가 비어 있을 수 있다 - 작업 보안그룹을 이만큼 다시 읽어 본다 (간격은 settings.deploy_poll_seconds)
 DB_TASK_SG_TRIES=6
+# RDS 는 SSL 접속만 받는다(PostgreSQL 15 이상의 기본) - AWS 인증서 묶음을 이미지에 넣고 서버 인증서까지 확인해 접속한다 (소유자 2026-12-08)
+DB_CA_URL="https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem"
+# 최상위 폴더에 둔다 - ADD --chmod=644 는 새로 만드는 폴더도 644 로 만들어 root 아닌 앱이 읽지 못한다
+DB_CA_PATH="/deploy-wizard-rds-ca.pem"
+# libpq·asyncpg 는 PGSSLMODE·PGSSLROOTCERT, node-pg 는 PGSSLMODE·NODE_EXTRA_CA_CERTS, postgres.js 는 PGSSL·NODE_EXTRA_CA_CERTS 를 읽는다
+DB_SSL_ENVIRONMENT={"PGSSLMODE": "verify-full", "PGSSLROOTCERT": DB_CA_PATH, "NODE_EXTRA_CA_CERTS": DB_CA_PATH, "PGSSL": "verify-full"}
 
 
 # snapshot_id·delete_requested·restore_requested·resumable - 실패 시점까지 AWS 에서 일어난 일 (멈춤: 스냅샷 id, DB 삭제를 요청했는지 / 복원: 복원을 요청했는지). 부른 쪽이 기록 상태를 정하는 데 쓴다
@@ -297,13 +303,22 @@ class Database_Service:
 
     # 사용자 환경변수와 DB 주입값 합치기 - DB 가 채우는 이름은 사용자가 넣은 값을 버리고 DB 값이 이긴다 (같은 이름을 environment 와 secrets 에 같이 보내면 안 된다)
     # (합친 environment 또는 None, 사용자 값을 버린 이름 목록)을 돌려준다
+    # DB 를 연결할 때는 SSL 설정을 기본값으로 더한다 - 이것은 접속 값이 아니라서 사용자가 넣은 값이 이긴다
     @staticmethod
     def services_database_merge_environment(user_env:dict[str, str], db_environment:dict[str, str],
                                             db_secrets:dict[str, str]) -> tuple[dict[str, str] | None, list[str]]:
         db_names=set(db_environment) | set(db_secrets)
         dropped=[name for name in user_env if name in db_names]
-        merged={**{k: v for k, v in user_env.items() if k not in db_names}, **db_environment}
+        defaults=DB_SSL_ENVIRONMENT if db_names else {}
+        defaults={k: v for k, v in defaults.items() if k not in db_names}
+        merged={**defaults, **{k: v for k, v in user_env.items() if k not in db_names}, **db_environment}
         return merged or None, dropped
+
+
+    # 이미지에 RDS 인증서 묶음을 넣는 Dockerfile 한 줄 - 빌드할 때 AWS 에서 받는다
+    @staticmethod
+    def services_database_ca_instruction() -> str:
+        return f"ADD --chmod=644 {DB_CA_URL} {DB_CA_PATH}"
 
 
     # provisioning_db 단계 본체 - (environment, secrets, network) 를 돌려준다. DB 가 필요 없으면 빈 값

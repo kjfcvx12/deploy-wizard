@@ -375,10 +375,15 @@ class Deploy_Pipeline:
         if resume_index <= 3:
             await Deploy_Pipeline.pipeline_step(buffer, 'building', "이미지를 빌드합니다 (linux/amd64)")
 
+            # DB 를 쓰는 앱이면 RDS 인증서를 이미지에 넣는다 - 만들지는 아직 안 골랐어도 넣는다 (묻는 것은 푸시 뒤다)
+            async with AsyncSessionLocal() as db:
+                has_db_app=await Database_Service.services_database_state(db, d_id) is not None
+            ca_instruction=Database_Service.services_database_ca_instruction() if has_db_app and deploy.db_mode != 'none' else None
+
             while True:
                 try:
                     await asyncio.to_thread(Build_Service.services_build_image, app_path, image_tag,
-                                            detect.support_level, buffer.buffer_add)
+                                            detect.support_level, buffer.buffer_add, extra_instruction=ca_instruction)
                     break
 
                 except Proc_Error as e:

@@ -25,14 +25,21 @@ class Build_Service:
     # docker 빌드 - 맥에서 만든 arm64 이미지는 Fargate에서 exec format error로 죽는다 (기획서 06장)
     @staticmethod
     def services_build_image(app_path:Path, image_tag:str, support_level:str,
-                             on_line:Callable[[str], None]|None=None) -> str:
+                             on_line:Callable[[str], None]|None=None, extra_instruction:str|None=None) -> str:
         timeout=settings.build_timeout_official
         if support_level == "experimental":
             # Java·Rust는 Node 기준 타임아웃이면 정상 빌드도 실패로 처리된다
             timeout=settings.build_timeout_experimental
 
+        # 덧붙일 줄이 있으면 복사본으로 빌드한다 - 원래 Dockerfile(레포의 것일 수 있다)은 고치지 않는다
+        file_args=[]
+        if extra_instruction:
+            original=(app_path / "Dockerfile").read_text(encoding="utf-8", errors="replace").rstrip("\n")
+            (app_path / "Dockerfile.dw").write_text(f"{original}\n{extra_instruction}\n", encoding="utf-8", newline="\n")
+            file_args=["-f", "Dockerfile.dw"]
+
         return proc_run(
-            ["docker", "build", "--platform", "linux/amd64", "--progress", "plain", "-t", image_tag, "."],
+            ["docker", "build", "--platform", "linux/amd64", "--progress", "plain", *file_args, "-t", image_tag, "."],
             cwd=str(app_path),
             timeout=timeout,
             on_line=on_line,
