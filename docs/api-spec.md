@@ -241,7 +241,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 
 `db_mode`(`create`|`none`|null=아직 안 물음)·`db_delete_policy`(`snapshot`|`keep`|`drop`|null): 사용자가 고른 값 (`deploys` 열, 옛 DB는 `ensure_columns` 가 더한다). `database`: `deploy_databases` 줄의 요약 - DB 가 필요하다고 찾은 배포에만 있고 아니면 null. 목록·상세 어디서나 같고, 목록은 한 번의 쿼리로 모아 읽는다 (아래 "DB(RDS)" `Database_Read`).
 
-`app_mode`(`single`|`fullstack`|null=안 고름, single 과 같다): 만들 때 고른 값. `front_dir`: 함께 배포의 화면 폴더(레포 기준), 파이프라인이 채우며 그 전과 앱 하나 배포는 null. 둘 다 `deploys` 열이고, 같이 더해지는 `back_port`·`back_health_path`(합친 이미지 안 백엔드의 값)는 응답에 싣지 않는다 (옛 DB는 `ensure_columns` 가 더한다).
+`app_mode`(`single`|`fullstack`|null=안 고름): 만들 때 고른 값. null 도 앱 하나를 배포하지만 `single` 과 달리 백엔드를 고르지 않고 레포 판별 규칙의 첫 앱을 쓴다. `front_dir`: 함께 배포의 화면 폴더(레포 기준), 파이프라인이 채우며 그 전과 앱 하나 배포는 null. 둘 다 `deploys` 열이고, 같이 더해지는 `back_port`·`back_health_path`(합친 이미지 안 백엔드의 값)는 응답에 싣지 않는다 (옛 DB는 `ensure_columns` 가 더한다).
 
 ### 값 목록
 
@@ -489,7 +489,7 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 | `confidence` | `high` `medium` `low`. 의존성 파일을 못 읽었거나 종류를 모르는 환경변수가 2개 이상이면 low, 1개이거나 실험 지원 언어면 medium, 나머지 high |
 | `needs[].kind` | `database` `cache` `worker` `env_vars` `disk_write` `static_site`. `supported: false`는 마법사가 아직 만들어 주지 못하는 것 (`message`로 이유). `env_vars`는 `count`가 있고 1개 이상일 때만 나온다 |
 | `database` | 감지한 DB 한 줄(한국어). PostgreSQL 이면 `RDS PostgreSQL을 만들어요 (db.t4g.micro, 요금은 확인 화면에서 보여드려요, ...)` (금액 숫자는 아직 없다), 다른 DB 이거나 연결 정보를 못 찾으면 `DB를 자동으로 만들 수 없어요 - <이유>`, DB 를 안 쓰는 것으로 보이면 `null`. 규칙만 쓴다. (`needs[]` 의 `database` 항목은 이 감지에 맞춘다: PostgreSQL 이면 `supported: true` + `마법사가 PostgreSQL을 만들어 줍니다`, 다른 DB 면 `supported: false` + 같은 이유. 감지 없이 DB 라이브러리만 보이면 기존 `supported: false` 그대로) |
-| `fullstack` | 화면 + 백엔드 함께 배포 판정 (M8, 규칙만). 레포의 앱이 하나이거나 판정 자체가 실패하면 `null`. `available: false` 면 `reason` 에 한 줄 이유(파일·줄 포함)가 있고 나머지는 읽은 만큼만 채워진다. `back_dir`·`back_language`·`front_dir`·`framework`(`vite`|`cra`|`next`)는 레포 기준. `rewrites[]` = `/api` 로 바꿀 하드코딩 주소 `{path, line, before}`, `build_vars[]` = 빌드 때 `/api` 를 넣을 변수 이름, `proxy[]` = nginx 가 똑같이 전달할 개발 서버 중계 접두사, `warnings[]` = 안내. `available: true` 면 위의 `language`·`support_level`·`app_dir`·`needs`·`database` 는 **백엔드 앱**을 화면 폴더 빼고 읽은 값이다. 빌드용 복사본을 못 만들면 분석은 그대로 성공하고 `available: false` 가 된다 |
+| `fullstack` | 화면 + 백엔드 함께 배포 판정 (M8, 규칙만). 레포의 앱이 하나이거나 판정 자체가 실패하면 `null`. `available: false` 면 `reason` 에 한 줄 이유(파일·줄 포함)가 있고 나머지는 읽은 만큼만 채워진다. `back_dir`·`back_language`·`front_dir`·`framework`(`vite`|`cra`|`next`)는 레포 기준. `rewrites[]` = `/api` 로 바꿀 하드코딩 주소 `{path, line, before}`, `build_vars[]` = 빌드 때 `/api` 를 넣을 변수 이름, `proxy[]` = nginx 가 똑같이 전달할 개발 서버 중계 접두사 (CRA `proxy` 가 있으면 `"package.json 의 proxy"` 한 항목이 더 붙는다), `warnings[]` = 안내. `available: true` 면 위의 `language`·`support_level`·`app_dir`·`needs`·`database` 는 **백엔드 앱**을 화면 폴더 빼고 읽은 값이다. 빌드용 복사본을 못 만들면 분석은 그대로 성공하고 `available: false` 가 된다 |
 | `cpu` `memory` | **항상 `null`.** Express Mode가 허용하는 CPU·메모리 조합을 실제 배포로 확인하기 전이다 (결정 D10) |
 | `cost` | AWS 공개 가격 파일에서 읽은 단가로 **기본 사양(0.25 vCPU / 0.5 GB)** 의 온디맨드 추정치를 응답 직전에 채운다. 분석 결과 캐시에는 넣지 않고 매 요청마다 다시 계산한다(가격이 바뀌어도 낡은 값이 나가지 않게). `monthly_min` = `monthly_max` = 한 달(730시간) 금액, `hourly_usd` = 시간당, `components[]` = `{name, hourly_usd, note}`(Fargate·ALB), `not_included[]` = 빠진 요금(LCU·데이터 전송·로그·ECR), `arm64_hourly_usd` = ARM64일 때 시간당(가격이 없으면 `null`), `spec_label`·`spec_is_default` = 어떤 사양으로 계산했는지. **가격을 못 얻으면** 숫자와 `basis_date`·`hourly_usd`·`arm64_hourly_usd`·`spec_label`·`spec_is_default`는 `null`, `components`·`not_included`는 `[]`이고 `note`만 채운다 |
 

@@ -9,6 +9,7 @@
 | `dockerfiles` | 템플릿, LLM 빈칸 채우기, 규칙 대체, 실험 경로, 자가수정, 캐시 | scheme · services · templates | M3 M5 |
 | `builds` | `docker build`, ECR 리포지토리·로그인·푸시 | services | M2 |
 | `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (2026-12-08 실제 합격) |
+| `stacks` | 화면 + 백엔드 함께 배포 - 판정(규칙만), 화면 코드의 API 호출 방식·개발 서버 중계 읽기, 빌드용 복사본과 `localhost` → `/api` 바꾸기, 화면·합치기 Dockerfile 과 nginx 설정 | scheme · services · scan · proxy · render · templates · ui | M8 (코드 있음, 실제 AWS 미확인) |
 | `express` | Express Mode 생성·갱신·조회·대기·삭제, 태그로 리소스 찾기 | scheme · services | M1 |
 | `explains` | 한국어 에러 해설 (규칙 → LLM) | scheme · services · ui | M5 |
 | `envvars` | 소스에서 환경변수 이름 찾기(스캐너), 종류 분류(규칙 → AI 선택), 값 입력·건너뛰기, 컨테이너에 넣을 값, 실행 중 에러에서 이름 찾기 | models · scheme · crud · scan · services · router · ui | 백엔드 + 화면 (실제 AWS 검증 전) |
@@ -19,7 +20,7 @@
 | `health` | 떠 있는 배포를 1분마다 점검해 이력을 남기는 감시 루프, 이력 정리(7일) | models · scheme · crud · services | D1 (코드 완료, 실제 AWS 미검증) |
 | `incidents` | 연속 실패로 인시던트 열고 닫기, 규칙 표 원인 설명, 자동 복구(재시작·이전 정상 이미지로 되돌리기), 한도, 서버 재시작 때 정리, 조회 API | models · scheme · crud · services · recovery · router · ui | D1 (코드 완료, 실제 AWS 미검증), 화면은 계획 E |
 | `notifications` | 앱 안·메일·Expo 푸시 알림, 기기 등록, 알림 설정, 알림 조회 API | models · scheme · crud · services · compose · dispatch · inbox · router · ui | D1 (코드 완료, 실제 SMTP·Expo 미검증), 화면은 계획 E |
-| `auth` | Google 로그인(`id_token` 검증)·액세스/리프레시 토큰 회전·`current_user` 의존성(`AUTH_ENABLED`)·개인 토큰(MCP)·내 정보·계정 삭제(DB 기록만). 허용 플랫폼은 `LOGIN_PLATFORMS` 한 곳 | models · scheme · crud · google · services · router · ui (웹 로그인·내 정보·개인 토큰·경로 보호, 로그인 화면 계획) | 로그인 백엔드 + 웹·앱 로그인 화면 (코드 완료, 아직 `test`에 합치지 않음, 실제 Google 로그인 미확인, 기본 꺼짐). 공개 `GET /api/auth/config` 추가 |
+| `auth` | Google 로그인(`id_token` 검증)·액세스/리프레시 토큰 회전·`current_user` 의존성(`AUTH_ENABLED`)·개인 토큰(MCP)·내 정보·계정 삭제(DB 기록만). 허용 플랫폼은 `LOGIN_PLATFORMS` 한 곳 | models · scheme · crud · google · services · router · ui (웹 로그인·내 정보·개인 토큰·경로 보호, 로그인 화면 계획) | 로그인 백엔드 + 웹·앱 로그인 화면 (`test`에 병합, 웹 Google 로그인은 2026-11-28 소유자 PC 에서 확인, 안드로이드 미확인, 기본 꺼짐). 공개 `GET /api/auth/config` 추가 |
 | `mcp` | 로컬 MCP 서버 — Claude 에서 분석·배포·로그·멈춤·삭제 (REST 클라이언트, 확인 흐름, 살아 있는 배포 한도, 출력 마스킹) | client · guard · scheme · services · server | 로컬 MCP (코드 완료, 실제 Claude 연결·배포 검증 전) |
 
 ## 기능 사이의 흐름
@@ -35,6 +36,8 @@
 ```
 
 `pipeline.py`만 다른 기능을 안다. 나머지 기능은 서로를 모르므로, 하나를 갈아끼워도(예: 빌드를 CodeBuild로) 나머지는 그대로다.
+
+함께 배포(M8)를 고른 배포는 `pipeline.py`가 `stacks`를 더 부른다: 분석에서 판정·빌드용 복사본, 빌드에서 화면 → 백엔드 → 합치기 세 번. 파이프라인 밖에서는 `advice`(분석 화면의 `fullstack`)와 `incidents/recovery`(갱신 때 `PORT` 빼기)가 `stacks`의 services 를 부르고, `stacks`는 `repos`만 안다.
 
 운영 쪽(D1)은 파이프라인 밖에서 따로 흐른다 (서버 안 백그라운드 태스크):
 
@@ -53,7 +56,7 @@
 ### repos
 - 판별은 규칙만 쓴다 — 결정적이고 빠르고 공짜. 루트부터 2단계 아래까지 매니페스트를 찾는다.
 - 스크립트도 `main`도 없는 `package.json`은 앱으로 치지 않는다 (의존성 메모일 뿐).
-- `backend/`·`server/`·`api/` 폴더의 앱을 우선한다. 함께 찾은 다른 앱은 `other_apps`에 담아 둔다 → M8 재료.
+- `backend/`·`server/`·`api/` 폴더의 앱을 우선한다. 함께 찾은 다른 앱은 `other_apps`에 담아 둔다 → `stacks`의 함께 배포 판정(M8)이 쓴다.
 - UTF-16 `requirements.txt`(PowerShell `pip freeze >`)는 **클론한 사본에서만** UTF-8로 바꾼다.
 
 ### dockerfiles
@@ -62,6 +65,13 @@
 - 실험(그 외 언어): LLM 순수 생성. 화면에 "실험 지원" 표시, 자가수정 1회, 빌드 타임아웃 넉넉히.
 - 레포에 Dockerfile이 있으면 그대로 쓰고 **자가수정하지 않는다** (사용자 코드다). Docker 엔진에 연결할 수 없다는 빌드 오류도 Dockerfile 문제가 아니므로 자가수정하지 않고 바로 실패 처리한다 (`Build_Service.services_build_docker_unreachable`).
 - **승격 기준**: 같은 언어로 5개 레포 중 4개 이상 성공하면 템플릿을 만들어 정식으로 올린다.
+
+### stacks (M8, 코드 있음 - 실제 AWS 미확인)
+- **함께 배포 조건**: 앱이 정확히 둘이고, 정적 화면(Vite·CRA·Next 정적 export) 1 + 정식 지원 백엔드(Python·Node.js) 1. 아니면 이유 한 줄을 보이고 앱 하나만 배포한다.
+- **화면이 API 를 부르는 방식**: API 주소 빌드 변수에는 `/api`를 넣고, 박힌 `localhost`·`127.0.0.1` 주소는 빌드용 복사본에서만 바꾸고(사용자가 함께 배포를 고르면 동의), Vite `server.proxy`·CRA `proxy`는 nginx 가 똑같이 전달한다. 셋 다 없거나, 포트가 둘 이상이거나, 중계 설정을 못 읽으면 제안하지 않는다. 그 밖의 화면 빌드 변수는 비운 채로 빌드하고 이름을 경고로 알린다.
+- **세 번 빌드**: 화면 → 백엔드(`dockerfiles` 그대로) → 합치기. 구조·열 4개·다시 배포 규칙은 [`architecture.md`](./architecture.md) "화면 + 백엔드 함께 배포".
+- **하지 않는 것**: 서버에서 그리는 화면(Next SSR·Nuxt·SvelteKit), 앱 3개 이상, WebSocket 주소 자동 바꾸기(Upgrade 헤더도 전달하지 않는다), 백엔드가 자기 폴더 밖을 읽는 모노레포.
+- **내 PC 확인**: `python scripts/stack_local_check.py`(Docker 필요, 요금 없음, 만든 `dw-stackcheck-*` 는 스스로 지운다), 시험 앱은 `tests/fixtures/fullstack_app`·`fullstack_node_backend`.
 
 ### express
 - 파라미터는 전부 검증된 것만 쓴다 → [`aws-notes.md`](./aws-notes.md).
@@ -138,7 +148,6 @@
 
 | 기능 | 내용 | 마일스톤 |
 |------|------|----------|
-| `stacks` | 백엔드 → 주소 → 프론트 빌드 순서 배포 | M8 |
 | `monitors` | 로그 감시(규칙) → 이상 감지 → 해설 → 조치안 | M9 |
 | `lessons` | 학습 모드 — 미리 써 둔 고정 설명 텍스트 | M10 |
 | `gallery` | 쇼케이스, 신고, 임시 숨김 | M11 |
