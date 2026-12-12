@@ -1,5 +1,6 @@
 import { NETWORK_ERROR_TEXT } from '@shared/ui/api.js'
-import { DESCRIPTION_MAX, FEEDBACK_KINDS, FEEDBACK_MAX, KIND_LABEL, STATE_LABEL, TITLE_MAX } from './constants.js'
+import { isValidId } from '@shared/ui/isValidId.js'
+import { DESCRIPTION_MAX, FEEDBACK_KINDS, FEEDBACK_MAX, GALLERY_PATH, KIND_LABEL, PAGE_SIZE, REPORT_REASON_MAX, STATE_LABEL, TITLE_MAX } from './constants.js'
 
 const FALLBACK_ERROR = '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
 const RATE_LIMIT_FALLBACK = '요청이 너무 많습니다. 잠시 뒤에 다시 시도해 주세요'
@@ -52,3 +53,46 @@ export function errorText(error) {
   }
   return fromServer ? message : FALLBACK_ERROR
 }
+
+// 다음 쪽을 받을 기준(after) - 마지막 카드의 g_l_id, 카드가 없으면 null
+export function nextCursor(cards) {
+  const last = Array.isArray(cards) && cards.length > 0 ? cards[cards.length - 1] : null
+  return Number.isInteger(last?.g_l_id) ? last.g_l_id : null
+}
+
+// [더 보기]를 보일지 - 한 쪽을 꽉 채워 받았을 때만 (모자라거나 비면 끝)
+export const canLoadMore = (page) => Array.isArray(page) && page.length >= PAGE_SIZE
+
+// 받아 둔 카드 뒤에 새 쪽을 붙인다 - 이미 있는 g_l_id 는 건너뛴다
+export function mergeCards(existing, page) {
+  const base = Array.isArray(existing) ? existing : []
+  const seen = new Set(base.map((card) => card.g_l_id))
+  return [...base, ...(Array.isArray(page) ? page : []).filter((card) => !seen.has(card.g_l_id))]
+}
+
+// 의견 수 글 - 없으면 "의견 없음"
+export const feedbackCountText = (count) => (Number.isInteger(count) && count > 0 ? `의견 ${count}개` : '의견 없음')
+
+// 신고 사유 검사 - 비워도 되고(보내지 않음) 적었다면 200자까지
+export function validateReportReason(reason) {
+  if (trimmedLength(reason) > REPORT_REASON_MAX) return `사유는 ${REPORT_REASON_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 의견 [신고]를 보일지 - 로그인했고 내 글이 아니며 숨겨지지 않은 의견만 (서버가 다시 막는다)
+export const canReportFeedback = (item, signedIn) => signedIn === true && !!item && item.mine !== true && item.hidden !== true
+
+// 서비스 [이 서비스 신고]를 보일지 - 로그인했고 주인이 아닐 때만
+export const canReportListing = (detail, signedIn) => signedIn === true && !!detail && detail.is_owner !== true
+
+// 의견 [숨기기]를 보일지 - 주인에게, 아직 숨기지 않은 의견만
+export const canHideFeedback = (item, detail) => detail?.is_owner === true && !!item && item.hidden !== true
+
+// 의견 [답글]을 보일지 - 주인에게, 숨기지 않은 맨 위 의견만 (답글에 답글은 없다)
+export const canReplyFeedback = (item, detail, isTop) => detail?.is_owner === true && isTop === true && !!item && item.hidden !== true
+
+// 상태 배지 색 - 운영 중은 초록, 응답 없음은 빨강, 멈춤·모름은 회색
+export const stateBadgeClass = (state) => (state === 'running' ? 'ok' : state === 'unresponsive' ? 'err' : '')
+
+// 카드의 상세 화면 경로 - 번호가 이상하면 목록으로
+export const listingPath = (card) => (isValidId(String(card?.g_l_id)) ? `${GALLERY_PATH}/${card.g_l_id}` : GALLERY_PATH)

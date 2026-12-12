@@ -87,11 +87,11 @@ button.topbar-logout { padding: 4px 10px; font-size: 13px; }
 .spread { justify-content: space-between; }
 
 /* 입력 */
-input, select {
+input, select, textarea {
   font: inherit; color: var(--text); background: var(--surface);
   border: 1px solid var(--border); border-radius: 8px; padding: 9px 12px; min-width: 0;
 }
-input:focus, select:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
+input:focus, select:focus, textarea:focus { outline: 2px solid var(--accent); outline-offset: -1px; }
 .grow { flex: 1 1 280px; }
 
 button {
@@ -684,4 +684,43 @@ dialog p { overflow-wrap: anywhere; }
 @media (max-width: 640px) {
   .db-facts { grid-template-columns: minmax(0, 1fr); }
   .db-actions > button { flex: 1 1 100%; }
+}
+
+/* 갤러리 (M11) - 공개 목록·상세·의견. 긴 제목·작성자 이름·본문은 줄을 바꿔 다 보인다 */
+.gallery-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.gallery-card { position: relative; margin-bottom: 0; }
+.gallery-card:hover { background: var(--surface-2); }
+.gallery-title { margin: 0 0 6px; font-size: 16px; line-height: 1.4; }
+.gallery-stretch { color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
+.gallery-stretch::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
+.gallery-stretch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.gallery-desc { margin: 0 0 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
+.gallery-meta { gap: 6px 12px; }
+.gallery-meta .gallery-open, .gallery-actions .link-button { position: relative; z-index: 1; padding: 5px 14px; }
+.gallery-actions { margin-top: 12px; }
+.gallery-actions button { padding: 5px 14px; }
+.gallery-detail-title { line-height: 1.4; overflow-wrap: anywhere; }
+.gallery-empty { padding: 32px 0; text-align: center; }
+.gallery-error { display: grid; gap: 4px; justify-items: start; }
+.gallery-more { display: grid; gap: 8px; margin-top: 12px; justify-items: center; }
+.fb-list, .fb-replies { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.fb-replies { margin-top: 12px; padding-left: 16px; border-left: 2px solid var(--border); }
+.fb-item { min-width: 0; }
+.fb-item.hidden > .fb-body, .fb-item.hidden > .fb-head .fb-author { opacity: .55; }
+.fb-head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.fb-author { font-weight: 700; overflow-wrap: anywhere; }
+.fb-body { margin: 4px 0 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.fb-actions { margin-top: 6px; }
+.fb-actions button { padding: 4px 12px; font-size: 13px; }
+.fb-form { margin-top: 12px; }
+.fb-kinds { gap: 4px 16px; margin-bottom: 8px; }
+.fb-kind { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.fb-textarea { display: block; width: 100%; resize: vertical; line-height: 1.5; }
+.fb-count { margin: 4px 0 0; text-align: right; }
+.fb-count.over { color: var(--err); }
+@media (max-width: 640px) {
+  .gallery-meta .gallery-open, .gallery-actions .link-button { min-height: 40px; width: auto; }
+  .gallery-actions button, .fb-actions button { min-height: 40px; }
+  .fb-replies { padding-left: 10px; }
+  .fb-kind { min-height: 40px; }
 }

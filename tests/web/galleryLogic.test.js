@@ -4,6 +4,8 @@ import './useAlias.mjs'
 
 const {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
+  nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
+  canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath,
 } = await import('../../features/gallery/ui/logic.js')
 const { galleryApi } = await import('../../features/gallery/ui/api.js')
 const { NETWORK_ERROR_TEXT } = await import('../../shared/ui/api.js')
@@ -75,6 +77,86 @@ test('errorText: 429 mentions remaining seconds, network, server message, fallba
   assert.equal(errorText(Object.assign(new Error('공개된 서비스가 없습니다'), { status: 404 })), '공개된 서비스가 없습니다')
   assert.equal(errorText(Object.assign(new Error('요청 실패 (500)'), { status: 500 })), '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요')
   assert.equal(errorText(null), '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요')
+})
+
+test('nextCursor: last card g_l_id, null when empty', () => {
+  assert.equal(nextCursor([{ g_l_id: 9 }, { g_l_id: 5 }]), 5)
+  assert.equal(nextCursor([]), null)
+  assert.equal(nextCursor(null), null)
+  assert.equal(nextCursor([{ g_l_id: 'x' }]), null)
+})
+
+test('canLoadMore: only a full page (20) means more', () => {
+  assert.equal(canLoadMore(Array.from({ length: 20 }, (_, i) => ({ g_l_id: 100 - i }))), true)
+  assert.equal(canLoadMore(Array.from({ length: 19 }, (_, i) => ({ g_l_id: 100 - i }))), false)
+  assert.equal(canLoadMore([]), false)
+  assert.equal(canLoadMore(null), false)
+})
+
+test('mergeCards: appends new cards, skips duplicates, keeps order', () => {
+  const a = [{ g_l_id: 9 }, { g_l_id: 8 }]
+  const b = [{ g_l_id: 8 }, { g_l_id: 7 }]
+  assert.deepEqual(mergeCards(a, b).map((c) => c.g_l_id), [9, 8, 7])
+  assert.deepEqual(mergeCards(null, b).map((c) => c.g_l_id), [8, 7])
+  assert.deepEqual(mergeCards(a, null).map((c) => c.g_l_id), [9, 8])
+})
+
+test('feedbackCountText', () => {
+  assert.equal(feedbackCountText(0), '의견 없음')
+  assert.equal(feedbackCountText(3), '의견 3개')
+  assert.equal(feedbackCountText(undefined), '의견 없음')
+  assert.equal(feedbackCountText(-2), '의견 없음')
+})
+
+test('validateReportReason: blank ok, 200 ok, 201 too long', () => {
+  assert.equal(validateReportReason(''), null)
+  assert.equal(validateReportReason('   '), null)
+  assert.equal(validateReportReason(undefined), null)
+  assert.equal(validateReportReason('가'.repeat(200)), null)
+  assert.equal(validateReportReason('  ' + 'a'.repeat(200) + '  '), null)
+  assert.equal(validateReportReason('a'.repeat(201)), '사유는 200자까지 적을 수 있습니다')
+})
+
+test('canReportFeedback: signed in, not mine, not hidden', () => {
+  assert.equal(canReportFeedback({ mine: false, hidden: false }, true), true)
+  assert.equal(canReportFeedback({ mine: true, hidden: false }, true), false)
+  assert.equal(canReportFeedback({ mine: false, hidden: true }, true), false)
+  assert.equal(canReportFeedback({ mine: false, hidden: false }, false), false)
+  assert.equal(canReportFeedback(null, true), false)
+})
+
+test('canReportListing: signed in and not the owner', () => {
+  assert.equal(canReportListing({ is_owner: false }, true), true)
+  assert.equal(canReportListing({ is_owner: true }, true), false)
+  assert.equal(canReportListing({ is_owner: false }, false), false)
+  assert.equal(canReportListing(null, true), false)
+})
+
+test('canHideFeedback: owner only, visible items only', () => {
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: true }), true)
+  assert.equal(canHideFeedback({ hidden: true }, { is_owner: true }), false)
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: false }), false)
+  assert.equal(canHideFeedback({ hidden: false }, null), false)
+})
+
+test('canReplyFeedback: owner only, top-level visible items only', () => {
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, true), true)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, false), false)
+  assert.equal(canReplyFeedback({ hidden: true }, { is_owner: true }, true), false)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: false }, true), false)
+})
+
+test('stateBadgeClass: running ok, unresponsive err, rest neutral', () => {
+  assert.equal(stateBadgeClass('running'), 'ok')
+  assert.equal(stateBadgeClass('unresponsive'), 'err')
+  assert.equal(stateBadgeClass('stopped'), '')
+  assert.equal(stateBadgeClass('weird'), '')
+})
+
+test('listingPath: detail route for a valid id, gallery list otherwise', () => {
+  assert.equal(listingPath({ g_l_id: 12 }), '/gallery/12')
+  assert.equal(listingPath({ g_l_id: 'x/../y' }), '/gallery')
+  assert.equal(listingPath(null), '/gallery')
 })
 
 // fetch 를 흉내 내서 요청 모양을 본다
