@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 from features.accounts import models as account_models
 from features.auth import models as auth_models
 from features.databases import models as database_models
+from features.gallery import models as gallery_models
 from features.deploys import models as deploy_models
 from features.envvars import models as envvar_models
 from features.health import models as health_models
