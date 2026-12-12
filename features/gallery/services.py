@@ -15,6 +15,7 @@ from features.deploys.services import Deploy_Service
 
 from features.gallery.crud import Gallery_Crud
 from features.gallery.labels import gallery_label_build
+from features.gallery.limiter import GALLERY_PUBLIC_LIMITER
 from features.gallery.models import Gallery_Listing, Feedback
 from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Feedback_Create, Report_Create,
                                      GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
@@ -43,6 +44,12 @@ MESSAGE_FEEDBACK_NOT_FOUND="의견이 없습니다"
 MESSAGE_OWN_LISTING_REPORT="내 서비스는 신고할 수 없습니다"
 MESSAGE_HIDE_OWNER_ONLY="서비스 주인만 의견을 숨길 수 있습니다"
 MESSAGE_HIDDEN_DONE="의견을 숨겼습니다"
+MESSAGE_TOO_MANY_REQUESTS="요청이 너무 많습니다. {seconds}초 뒤에 다시 시도해 주세요"
+MESSAGE_ADMIN_USER_NOT_FOUND="그 번호의 사용자가 없습니다"
+MESSAGE_ADMIN_LISTING_NOT_FOUND="그 번호의 서비스(목록)가 없습니다"
+
+# 운영자 개요에서 신고 많은 순으로 보여 주는 개수
+GALLERY_ADMIN_TOP=10
 
 # 의견 쓰기 상한의 창 - 하루, 한 목록에서 1분에 3개
 GALLERY_DAILY_WINDOW=timedelta(days=1)
@@ -87,6 +94,29 @@ class Gallery_Service:
         return Gallery_Card(g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description, language=info["language"],
                             url=Gallery_Service.services_gallery_url(info, state), state=state,
                             published_at=db_listing.published_at, feedback_count=feedback_count)
+
+
+    # 요청한 쪽의 키 - 기본은 직접 연결 주소. TRUSTED_PROXY_HEADER 를 켠 때만 그 헤더의 첫 쉼표 앞 값 (헤더가 없거나 비면 직접 주소, 그것도 없으면 "unknown")
+    @staticmethod
+    def services_gallery_client_key(request:Request) -> str:
+        direct=request.client.host if request.client is not None and request.client.host else "unknown"
+        header=settings.trusted_proxy_header.strip()
+
+        if not header:
+            return direct
+
+        first=(request.headers.get(header) or "").split(",")[0].strip()
+        return first or direct
+
+
+    # 공개 GET 상한 검사 - 넘으면 429 와 Retry-After (공개 목록·상세 라우트의 의존성)
+    @staticmethod
+    def services_gallery_public_limit(request:Request) -> None:
+        wait=GALLERY_PUBLIC_LIMITER.limiter_allow(Gallery_Service.services_gallery_client_key(request))
+
+        if wait:
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=MESSAGE_TOO_MANY_REQUESTS.format(seconds=wait),
+                                headers={"Retry-After": str(wait)})
 
 
     # 선택 로그인 - Authorization 이 유효하면 u_id, 아니면 None. 예외를 던지지 않는다 (공개 라우트의 의존성)
@@ -508,3 +538,171 @@ class Gallery_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"의견 숨기기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 사용자 차단 (의견 쓰기·신고 금지). 이미 차단됐으면 바뀐 것 없음, 없는(탈퇴한) 사용자는 404
+    @staticmethod
+    async def services_gallery_admin_block(db:AsyncSession, u_id:int, reason:str | None) -> dict:
+        try:
+            if not await Auth_Service.services_auth_user_active(db, u_id):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_ADMIN_USER_NOT_FOUND)
+
+            if await Gallery_Crud.crud_block_get(db, u_id) is not None:
+                return {"changed": False, "message": f"이미 차단된 사용자입니다 (u_id={u_id})"}
+
+            await Gallery_Crud.crud_block_create(db, u_id, mask_text(reason)[:GALLERY_REASON_MAX] if reason else None)
+            await db.commit()
+            return {"changed": True, "message": f"차단했습니다 (u_id={u_id})"}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"차단 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 차단 풀기. 차단이 없었으면 바뀐 것 없음
+    @staticmethod
+    async def services_gallery_admin_unblock(db:AsyncSession, u_id:int) -> dict:
+        try:
+            if not await Gallery_Crud.crud_block_delete(db, u_id):
+                return {"changed": False, "message": f"차단된 사용자가 아닙니다 (u_id={u_id})"}
+
+            await db.commit()
+            return {"changed": True, "message": f"차단을 풀었습니다 (u_id={u_id})"}
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"차단 풀기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 숨긴 의견을 다시 보이게 (신고는 남긴다). 이미 보이면 바뀐 것 없음, 없는 의견은 404
+    @staticmethod
+    async def services_gallery_admin_unhide_feedback(db:AsyncSession, f_id:int) -> dict:
+        try:
+            db_feedback=await Gallery_Crud.crud_feedback_get(db, f_id)
+
+            if db_feedback is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_FEEDBACK_NOT_FOUND)
+
+            if db_feedback.status != 'hidden':
+                return {"changed": False, "message": f"이미 보이는 의견입니다 (f_id={f_id})"}
+
+            await Gallery_Crud.crud_feedback_set_status(db, db_feedback, 'visible')
+            await db.commit()
+            return {"changed": True, "message": f"의견을 다시 보이게 했습니다 (f_id={f_id})"}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"의견 숨김 풀기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 숨긴 목록을 다시 공개 (hidden_at 만 비우고 신고는 남긴다). 이미 공개면 바뀐 것 없음, 없으면 404
+    @staticmethod
+    async def services_gallery_admin_unhide_listing(db:AsyncSession, g_l_id:int) -> dict:
+        try:
+            db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+            if db_listing is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_ADMIN_LISTING_NOT_FOUND)
+
+            if db_listing.hidden_at is None:
+                return {"changed": False, "message": f"이미 공개 중인 서비스입니다 (g_l_id={g_l_id})"}
+
+            await Gallery_Crud.crud_listing_update(db, db_listing, {"hidden_at": None})
+            await db.commit()
+            return {"changed": True, "message": f"서비스를 다시 공개했습니다 (g_l_id={g_l_id})"}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"서비스 숨김 풀기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 목록을 숨긴다 (공개 목록·상세에서 빠지고 주인은 고칠 수 없다). 이미 숨겼으면 바뀐 것 없음, 없으면 404
+    @staticmethod
+    async def services_gallery_admin_hide_listing(db:AsyncSession, g_l_id:int) -> dict:
+        try:
+            db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+            if db_listing is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_ADMIN_LISTING_NOT_FOUND)
+
+            if db_listing.hidden_at is not None:
+                return {"changed": False, "message": f"이미 숨긴 서비스입니다 (g_l_id={g_l_id})"}
+
+            await Gallery_Crud.crud_listing_update(db, db_listing, {"hidden_at": Gallery_Service.services_gallery_now()})
+            await db.commit()
+            return {"changed": True, "message": f"서비스를 숨겼습니다 (g_l_id={g_l_id})"}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"서비스 숨기기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 운영자 - 바꾸기 전에 대상의 지금 상태를 한 줄로 (보기만 할 때 쓴다). kind 는 user|feedback|listing, 없는 대상은 404
+    @staticmethod
+    async def services_gallery_admin_preview(db:AsyncSession, kind:str, target_id:int) -> str:
+        if kind == "user":
+            if not await Auth_Service.services_auth_user_active(db, target_id):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_ADMIN_USER_NOT_FOUND)
+
+            blocked=await Gallery_Crud.crud_block_get(db, target_id) is not None
+            return f"사용자 u_id={target_id}: 지금 {'차단됨' if blocked else '차단 안 됨'}"
+
+        if kind == "feedback":
+            db_feedback=await Gallery_Crud.crud_feedback_get(db, target_id)
+
+            if db_feedback is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_FEEDBACK_NOT_FOUND)
+
+            return f"의견 f_id={target_id}: 지금 {'숨김' if db_feedback.status == 'hidden' else '보임'} (신고 {await Gallery_Crud.crud_feedback_report_count(db, target_id)}명)"
+
+        db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, target_id)
+
+        if db_listing is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_ADMIN_LISTING_NOT_FOUND)
+
+        return f"서비스 g_l_id={target_id} ({db_listing.title}): 지금 {'숨김' if db_listing.hidden_at is not None else '공개'} (신고 {await Gallery_Crud.crud_listing_report_count(db, target_id)}명)"
+
+
+    # 운영자 - 개요: 차단 목록, 숨긴 목록·의견, 신고 많은 순 상위 (읽기만)
+    @staticmethod
+    async def services_gallery_admin_overview(db:AsyncSession) -> dict:
+        try:
+            blocks=[{"u_id": block.u_id, "reason": block.reason, "created_at": block.created_at} for block in await Gallery_Crud.crud_block_list(db)]
+            hidden_listings=[{"g_l_id": listing.g_l_id, "title": listing.title, "hidden_at": listing.hidden_at} for listing in await Gallery_Crud.crud_listing_list_hidden(db)]
+            hidden_feedbacks=[{"f_id": feedback.f_id, "g_l_id": feedback.g_l_id, "body": feedback.body[:80]} for feedback in await Gallery_Crud.crud_feedback_list_hidden(db)]
+
+            top_listings=[]
+            for g_l_id, reports in await Gallery_Crud.crud_listing_report_top(db, GALLERY_ADMIN_TOP):
+                db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+                top_listings.append({"g_l_id": g_l_id, "title": db_listing.title if db_listing else None, "reports": reports,
+                                     "hidden": db_listing is not None and db_listing.hidden_at is not None})
+
+            top_feedbacks=[]
+            for f_id, reports in await Gallery_Crud.crud_feedback_report_top(db, GALLERY_ADMIN_TOP):
+                db_feedback=await Gallery_Crud.crud_feedback_get(db, f_id)
+                top_feedbacks.append({"f_id": f_id, "g_l_id": db_feedback.g_l_id if db_feedback else None, "body": db_feedback.body[:80] if db_feedback else None,
+                                      "reports": reports, "hidden": db_feedback is not None and db_feedback.status == 'hidden'})
+
+            return {"blocks": blocks, "hidden_listings": hidden_listings, "hidden_feedbacks": hidden_feedbacks,
+                    "top_listings": top_listings, "top_feedbacks": top_feedbacks}
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"갤러리 개요 조회 실패 :{mask_text(str(e))[:200]}")

@@ -14,14 +14,14 @@ from features.gallery.services import Gallery_Service
 router=APIRouter(prefix='/api',tags=['Gallery'])
 
 
-# GET 공개 목록 (로그인 없이, after 보다 오래된 20장)
-@router.get('/gallery', response_model=list[Gallery_Card])
+# GET 공개 목록 (로그인 없이, after 보다 오래된 20장, IP당 분당 60회)
+@router.get('/gallery', response_model=list[Gallery_Card], dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
 async def router_gallery_list(after:int|None=Query(None, ge=1), db:AsyncSession=Depends(get_db)):
     return await Gallery_Service.services_gallery_list(db, after)
 
 
-# GET 공개 상세 (로그인 없이, 로그인했다면 내 의견 표시)
-@router.get('/gallery/{g_l_id}', response_model=Gallery_Detail)
+# GET 공개 상세 (로그인 없이, 로그인했다면 내 의견 표시, 목록과 같은 상한)
+@router.get('/gallery/{g_l_id}', response_model=Gallery_Detail, dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
 async def router_gallery_detail(g_l_id:int, viewer_u_id:int|None=Depends(Gallery_Service.services_gallery_viewer), db:AsyncSession=Depends(get_db)):
     return await Gallery_Service.services_gallery_detail(db, g_l_id, viewer_u_id)
 

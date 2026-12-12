@@ -243,6 +243,43 @@ class Gallery_Crud:
         return (result.rowcount or 0) > 0
 
 
+    # 차단 줄 전부 - 오래된 것부터 (운영자 개요용)
+    @staticmethod
+    async def crud_block_list(db:AsyncSession) -> list[Gallery_Block]:
+        result=await db.execute(select(Gallery_Block).order_by(Gallery_Block.g_b_id.asc()))
+        return result.scalars().all()
+
+
+    # 숨긴 목록 전부 - 번호 순 (운영자 개요용)
+    @staticmethod
+    async def crud_listing_list_hidden(db:AsyncSession) -> list[Gallery_Listing]:
+        result=await db.execute(select(Gallery_Listing).where(Gallery_Listing.hidden_at.is_not(None)).order_by(Gallery_Listing.g_l_id.asc()))
+        return result.scalars().all()
+
+
+    # 숨긴 의견 전부 - 번호 순 (운영자 개요용)
+    @staticmethod
+    async def crud_feedback_list_hidden(db:AsyncSession) -> list[Feedback]:
+        result=await db.execute(select(Feedback).where(Feedback.status == 'hidden').order_by(Feedback.f_id.asc()))
+        return result.scalars().all()
+
+
+    # 신고가 많은 목록 상위 - [(g_l_id, 신고 수)] 많은 순, 같으면 번호 순
+    @staticmethod
+    async def crud_listing_report_top(db:AsyncSession, limit:int) -> list[tuple[int, int]]:
+        count=func.count(Listing_Report.l_r_id)
+        result=await db.execute(select(Listing_Report.g_l_id, count).group_by(Listing_Report.g_l_id).order_by(count.desc(), Listing_Report.g_l_id.asc()).limit(limit))
+        return [(g_l_id, reports) for g_l_id, reports in result.all()]
+
+
+    # 신고가 많은 의견 상위 - [(f_id, 신고 수)] 많은 순, 같으면 번호 순
+    @staticmethod
+    async def crud_feedback_report_top(db:AsyncSession, limit:int) -> list[tuple[int, int]]:
+        count=func.count(Feedback_Report.f_r_id)
+        result=await db.execute(select(Feedback_Report.f_id, count).group_by(Feedback_Report.f_id).order_by(count.desc(), Feedback_Report.f_id.asc()).limit(limit))
+        return [(f_id, reports) for f_id, reports in result.all()]
+
+
     # 사용자가 남긴 갤러리 기록 전부 지우기 (계정 삭제) - 그 사용자의 목록(하위 포함)·쓴 의견(거기 달린 답글 포함)·신고·차단. 지운 개수를 돌려준다
     @staticmethod
     async def crud_forget_user(db:AsyncSession, u_id:int) -> dict:
