@@ -77,6 +77,13 @@ class Gallery_Crud:
         return result.scalars().all()
 
 
+    # 목록의 (목록 번호, 배포 번호) 전부 - 숨김 포함, 번호 순 (죽은 목록 청소용)
+    @staticmethod
+    async def crud_listing_list_all_d_ids(db:AsyncSession) -> list[tuple[int, int]]:
+        result=await db.execute(select(Gallery_Listing.g_l_id, Gallery_Listing.d_id).order_by(Gallery_Listing.g_l_id.asc()))
+        return [(g_l_id, d_id) for g_l_id, d_id in result.all()]
+
+
     # 의견 한 줄 만들기
     @staticmethod
     async def crud_feedback_create(db:AsyncSession, data:dict) -> Feedback:

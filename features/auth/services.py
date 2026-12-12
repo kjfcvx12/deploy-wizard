@@ -526,6 +526,7 @@ class Auth_Service:
         from features.deploys.services import Deploy_Service
         from features.accounts.services import Aws_Account_Service
         from features.notifications.services import Notification_Service
+        from features.gallery.services import Gallery_Service
 
         try:
             # 0. 쓰기 잠금부터 잡는다 - SQLite 는 첫 쓰기에서야 트랜잭션이 열려, 그 전의 읽기만으로는 확인과 삭제 사이에 배포가 바뀔 수 있다 (다시 켜기 등)
@@ -547,6 +548,7 @@ class Auth_Service:
             deploys=await Deploy_Service.services_deploy_forget_user(db, u_id)
             accounts=await Aws_Account_Service.services_account_forget_user(db, u_id)
             notifications=await Notification_Service.services_notification_forget_user(db, u_id)
+            gallery=await Gallery_Service.services_gallery_forget_user(db, u_id)
 
             # 4. 방어 확인 - 그래도 살아 있는 배포가 남아 있으면 전부 되돌린다
             Auth_Service.services_auth_delete_live_check(await Deploy_Service.services_deploy_live_for_user(db, u_id))
@@ -562,7 +564,7 @@ class Auth_Service:
             await db.commit()
             message=MESSAGE_DELETE_DONE + (". " + MESSAGE_DELETE_ECR.format(names=", ".join(leftovers)) if leftovers else "")
             message+=(". " + MESSAGE_DELETE_DB.format(names=", ".join(leftover_databases))) if leftover_databases else ""
-            return {"message": message, "deleted": {"deploys": deploys, "accounts": accounts, "notifications": notifications},
+            return {"message": message, "deleted": {"deploys": deploys, "accounts": accounts, "notifications": notifications, "gallery": gallery},
                     "leftover_ecr_repositories": leftovers, "leftover_database_resources": leftover_databases}
 
         except HTTPException:

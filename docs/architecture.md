@@ -31,6 +31,7 @@
 │   ├── incidents/              ← models.py  scheme.py  crud.py  services.py  recovery.py  recovery_state.py  router.py  ui/  (D1 - 인시던트, 규칙 표 설명, 자동 복구; recovery_state 는 기록 반영 재시도·서버 재개. ui/ 는 계획 E)
 │   ├── notifications/          ← models.py  scheme.py  crud.py  services.py  compose.py  dispatch.py  inbox.py  router.py  ui/  (D1 - 앱 안·메일·푸시 알림, 기기, 설정. ui/ 는 계획 E)
 │   ├── auth/                   ← models.py  scheme.py  crud.py  google.py  services.py  router.py  ui/  (로그인 계획 - Google 로그인, 토큰, 현재 사용자 의존성, 개인 토큰, 계정 삭제, `GET /api/auth/config`. ui/ 는 로그인 화면 계획: 웹 로그인·내 정보·개인 토큰·경로 보호)
+│   ├── gallery/                ← models.py  scheme.py  crud.py  services.py  router.py  labels.py  limiter.py  (M11 - 공개 갤러리: 목록·의견·신고·차단 표, 공개 읽기)
 │   └── mcp/                    ← client.py  guard.py  scheme.py  services.py  server.py  __main__.py  (로컬 MCP 서버, DB·라우터 없음)
 │
 ├── shared/                     ← 모든 기능이 쓰는 것
@@ -163,6 +164,15 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 - **열 4개** (`deploys`): `app_mode`(`single`|`fullstack`), `front_dir`, `back_port`·`back_health_path`(합친 이미지 안 백엔드의 값. `port`·`health_check_path`는 밖에 여는 `18080`·`/__dw_health`).
 - **환경변수·DB**: 백엔드에만 들어간다. 화면 빌드에는 API 주소 변수에 `/api`만 넣는다. 사용자의 `PORT`는 컨테이너에 넣지 않는다 (자동 복구의 갱신도 같다).
 - **다시 배포**: 판정(`analyzing`)이나 화면 빌드에서 실패한 함께 배포는 클론부터 다시 해 고친 커밋을 받는다. 레포 모양이 바뀌어 함께 배포를 못 하게 되면 `analyzing`에서 실패한다 (조용히 백엔드만 올리지 않는다). `single`은 백엔드를 가려내지 못했고 올라갈 첫 앱이 정적 화면이면 `analyzing`에서 실패하고, 그 실패는 클론부터 다시 한다.
+
+## 공개 갤러리 (`features/gallery`, M11)
+
+설계는 [`superpowers/specs/2026-12-12-gallery-design.md`](./superpowers/specs/2026-12-12-gallery-design.md). 주인이 공개를 켠 배포를 누구나 보고 의견을 남기는 화면이다.
+
+- **표**: `gallery_listings`(배포당 한 줄, `hidden_at`), `feedbacks`(의견·답글 한 단계), `feedback_reports`·`listing_reports`(신고자당 한 번), `gallery_blocks`(운영자가 막은 사용자). 목록 줄이 지워지면 의견·신고도 함께 지운다 (`Gallery_Crud.crud_listing_delete`).
+- **공개 읽기 경로**: `GET /api/gallery`·`/api/gallery/{g_l_id}` 는 토큰 없이 열리고(`PUBLIC_PATHS`), 허용 목록 스키마(`Gallery_Card`·`Gallery_Detail`)로만 답한다. 카드 상태(running·stopped·unresponsive)와 주소는 읽을 때 배포의 상태·endpoint 로 정하고(`Deploy_Service.services_deploy_gallery_info`), 목록에 따로 저장하지 않는다. 공개 GET 상한은 `limiter.py`(클라이언트 키별, 메모리).
+- **정리 두 가지**: (1) `Gallery_Service.services_gallery_forget_user` - 계정 삭제 때 그 사용자의 목록(하위 포함)·쓴 의견·신고·차단을 지운다. flush 만 하고 커밋은 `Auth_Service.services_auth_account_delete` 의 한 트랜잭션이 한다(배포·계정·알림 정리와 함께 되돌려진다). (2) `Gallery_Service.services_gallery_sweep` - 배포가 없거나 `deleting|deleted` 인 목록을 하위 행과 함께 지운다. `main.py` 의 `lifespan()` 이 서버를 켤 때 한 번 부르고(`main_gallery_sweep`, 실패해도 경고만 남기고 시작은 막지 않는다), 멈춤·실패 배포의 목록은 두어 카드에 멈춤 배지로 보인다.
+- **의존 방향**: `gallery -> deploys` 는 services 만(`services_deploy_gallery_info`·`services_deploy_get_owned`), `gallery -> auth` 도 services 만(현재 사용자·차단 대상 확인). 반대로 `auth -> gallery` 는 **계정 삭제의 `services_gallery_forget_user` 한 곳뿐**이고 순환 임포트라 함수 안에서 지연 임포트한다. 배포 삭제 훅은 두지 않는다 - 죽은 목록은 읽을 때 걸러지고 서버 시작 때 치운다.
 
 ## 운영 감시와 자동 복구 (D1)
 

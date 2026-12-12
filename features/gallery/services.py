@@ -683,6 +683,33 @@ class Gallery_Service:
         return f"서비스 g_l_id={target_id} ({db_listing.title}): 지금 {'숨김' if db_listing.hidden_at is not None else '공개'} (신고 {await Gallery_Crud.crud_listing_report_count(db, target_id)}명)"
 
 
+    # 사용자의 갤러리 기록 지우기 (계정 삭제) - flush 만, 커밋은 호출 쪽. 지운 목록 수 + 의견 수를 돌려준다
+    @staticmethod
+    async def services_gallery_forget_user(db:AsyncSession, u_id:int) -> int:
+        removed=await Gallery_Crud.crud_forget_user(db, u_id)
+        return removed["listings"] + removed["feedbacks"]
+
+
+    # 죽은 목록 청소 - 배포가 없거나 deleting|deleted 인 목록을 하위 행과 함께 지운다 (멈춤·실패 배포의 목록은 둔다). 지운 목록 수를 돌려준다
+    @staticmethod
+    async def services_gallery_sweep(db:AsyncSession) -> int:
+        try:
+            rows=await Gallery_Crud.crud_listing_list_all_d_ids(db)
+            infos=await Deploy_Service.services_deploy_gallery_info(db, [d_id for _g_l_id, d_id in rows])
+            dead=[g_l_id for g_l_id, d_id in rows if infos.get(d_id) is None or infos[d_id]["status"] in GALLERY_DEAD_STATUSES]
+
+            for g_l_id in dead:
+                await Gallery_Crud.crud_listing_delete(db, g_l_id)
+
+            await db.commit()
+            return len(dead)
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"갤러리 청소 실패 :{mask_text(str(e))[:200]}")
+
+
     # 운영자 - 개요: 차단 목록, 숨긴 목록·의견, 신고 많은 순 상위 (읽기만)
     @staticmethod
     async def services_gallery_admin_overview(db:AsyncSession) -> dict:
