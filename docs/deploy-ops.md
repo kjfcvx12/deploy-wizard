@@ -44,7 +44,7 @@
 | `GOOGLE_CLIENT_ID_WEB/ANDROID` | 그대로. 단 콘솔의 승인된 JavaScript 원본에 `https://<도메인>` 추가 |
 | `GITHUB_APP_*` | 그대로. 앱 설정의 Redirect URI·Setup URL 을 `https://<도메인>/api/accounts/github/oauth-callback`·`…/callback` 으로 변경. `.pem` 은 `GITHUB_APP_PRIVATE_KEY_PATH` |
 | `APP_LINK_BASE` | 알림이 여는 앱 링크 (앱 스킴) |
-| `MAIL_*` | 메일 알림을 쓸 때 |
+| `MAIL_*` | 메일 알림을 쓸 때. 채운 뒤 `python scripts/check_mail.py --send` 로 시험 메일 1통 |
 | `AWS_TEMPLATE_URL` | (선택) 퀵 생성 링크용 템플릿 주소. `python scripts/publish_template.py --yes` 가 출력하는 `AWS_TEMPLATE_URL=` 줄을 그대로 넣는다. 비우면 예전 수동 안내(템플릿 다운로드 + 콘솔 업로드 + ARN 붙여넣기)만 쓴다. `TEMPLATE_VERSION` 을 올릴 때마다 다시 발행하고 값을 바꾼다 |
 
 ### 비밀값 보관
