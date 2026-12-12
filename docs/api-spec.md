@@ -13,7 +13,7 @@ Base URL: `http://localhost:8081` · 전부 JSON · 인증은 `AUTH_ENABLED`에 
 - **`AUTH_ENABLED=false` (기본)**: 지금처럼 토큰 없이 모든 API 가 동작한다(소유권 필터 없음). 웹·앱·MCP stdio 서버가 로그인 화면 전까지 그대로 쓴다. 보내온 `Authorization` 헤더는 무시한다 — 단 `/api/me`·`/api/auth/tokens*`는 꺼진 모드에서도 로그인 사용자가 있어야 한다.
 - **`AUTH_ENABLED=true`**: 아래 공개 경로를 뺀 모든 `/api/*`에 `Authorization: Bearer <토큰>`이 필요하다. 토큰은 액세스 JWT(`POST /api/auth/google`·`/refresh`가 준 것) 또는 개인 토큰(`dwp_…`, MCP 용). 사용자가 없거나 `active`가 아니면 401. 개인 토큰은 사용자의 이메일이 `AUTH_ALLOWED_EMAILS`에 아직 있어야 한다.
 - `SECRET_KEY`·`BLIND_INDEX_KEY`는 **어느 모드에서나** `.env`에 있어야 한다(암호화 열·블라인드 인덱스를 늘 쓴다). 없으면 서버가 시작하지 않는다(`서버를 시작하려면 .env 에 … 가 필요합니다` + 생성 명령). 켤 때는 `AUTH_JWT_KEY`도 있어야 한다(`로그인을 켜려면 .env 에 AUTH_JWT_KEY 가 필요합니다`).
-- **공개 경로** (`features/auth/services.py`의 `PUBLIC_PATHS`): `/api/health`, `/api/watches/webhook`(서명 검증), `/api/accounts/github/start`(서명된 5분 티켓)·`/api/accounts/github/callback`·`/api/accounts/github/oauth-callback`(서명된 `state` + nonce 쿠키로 보호, 아래 Accounts), `/api/accounts/aws/template`(사용자 정보 없는 정적 파일), `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/config`(로그인 설정, 비밀 없음). 그 밖의 경로는 `tests/test_auth_current_user.py`가 모든 라우트를 훑어 인증 의존성이 걸려 있는지 확인한다 — 새 라우트도 빠지면 시험이 실패한다.
+- **공개 경로** (`features/auth/services.py`의 `PUBLIC_PATHS`): `/api/health`, `/api/watches/webhook`(서명 검증), `/api/accounts/github/start`(서명된 5분 티켓)·`/api/accounts/github/callback`·`/api/accounts/github/oauth-callback`(서명된 `state` + nonce 쿠키로 보호, 아래 Accounts), `/api/accounts/aws/template`(사용자 정보 없는 정적 파일), `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/config`(로그인 설정, 비밀 없음), `/api/gallery`·`/api/gallery/{g_l_id}`(갤러리 공개 읽기, 아래 Gallery). 그 밖의 경로는 `tests/test_auth_current_user.py`가 모든 라우트를 훑어 인증 의존성이 걸려 있는지 확인한다 — 새 라우트도 빠지면 시험이 실패한다.
 - 401 응답에는 언제나 `WWW-Authenticate: Bearer` 헤더가 붙고 `detail`은 `로그인이 필요합니다`. 남의 자원은 403 이 아니라 **404**(존재를 숨긴다).
 
 ### 소유권 (로그인 계획 Task 5)
@@ -811,6 +811,50 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 - 메일: STARTTLS + 로그인, 제목 `[배포 마법사] {서비스 이름} {제목}`, 제한 시간 `MAIL_TIMEOUT_SECONDS`(10초). 답장 주소(`Reply-To`)는 `MAIL_REPLY_TO`(기본 `noreply@example.invalid`, 없는 주소 - 답장이 보낸 사람에게 오지 않는다, 빈 값이면 헤더 없음), `Auto-Submitted: auto-generated` 를 항상 붙인다.
 - 푸시: `EXPO_PUSH_URL` 로 기기마다 `{to, title, body, data:{link}}` 한 건씩 100건 묶음 POST (제한 시간 `EXPO_PUSH_TIMEOUT_SECONDS`, 10초). 본문은 120자 이하 한 줄이고 로그 원문은 넣지 않는다. 응답 표의 `details.error == "DeviceNotRegistered"` 인 기기는 지운다.
 - 느린 SMTP·Expo 가 흐름을 붙잡지 않는다 - 헬스 감시 경로의 복구 알림과 파이프라인·폴링·웹훅의 알림은 백그라운드 태스크로 보낸다. 어떤 채널이 실패해도 인시던트 처리·파이프라인·폴링은 멈추지 않는다.
+
+## Gallery (M11 - 공개 목록·상세, 주인의 공개 켜기·끄기. 의견·신고는 다음 작업)
+
+| Method | Endpoint | 인증 | 설명 | 성공 |
+|--------|----------|------|------|------|
+| GET | `/api/gallery?after=` | 없음 (공개) | 공개 카드 목록, 최신순 한 쪽 최대 20장. `after`=`g_l_id` 커서(1 이상, 아니면 422) - 그보다 작은 번호만. 끝이면 `[]` | 200 `Gallery_Card[]` |
+| GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
+| GET | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 내 공개 상태와 의견 수 (배포 상세용) | 200 `Gallery_Mine` |
+| PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}` | 200 `Gallery_Mine` |
+| DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |
+
+- **공개 두 경로는 `AUTH_ENABLED` 와 상관없이 토큰 없이 열린다** (`PUBLIC_PATHS`). `services_auth_current_user` 를 쓰지 않는다. 응답은 허용 목록 스키마(`Gallery_Card`·`Gallery_Detail`)뿐이라 레포 주소·오류·로그·계정/AWS 번호·이메일·Google 이름·`d_id`·`u_id` 는 나가지 않는다.
+- **주인 세 경로는 로그인(액세스 토큰)이 꼭 필요하다** - `AUTH_ENABLED=false` 에서도 마찬가지(토큰이 없으면 401 `로그인이 필요합니다`). 개인 토큰(MCP)으로는 403 `개인 토큰으로는 갤러리 공개 설정을 바꿀 수 없습니다. 로그인해서 바꿔 주세요`. 남의 배포·없는 배포·삭제된 배포는 404 `해당 id의 배포가 없습니다`.
+- 켜기(`PUT`): 처음 켤 때는 내 배포가 `running` 이고 `endpoint` 가 있어야 한다 - 아니면 409 `실행 중인 서비스만 공개할 수 있습니다. …`. 이미 켜져 있으면 제목·소개만 고치고(멈춘 뒤에도 가능) `g_l_id` 와 `published_at` 은 그대로다. 제목(1~60자)·소개(1~200자)는 앞뒤 공백을 떼고, 비었거나 넘으면 422(한국어). 저장 전에 `mask_text` 를 거친다(토큰 모양 문자열은 `****`). 끄면 줄이 지워져 다시 켜면 새 `g_l_id` 이고 의견은 이어지지 않는다. 안 켜진 배포를 끄면 404 `이 배포는 공개 중이 아닙니다`.
+- 카드 `state`(읽을 때 배포 상태로 판정 - 삭제 훅 없음): 배포가 `deleting`·`deleted` 면 목록에서 빠지고 상세는 404 `공개된 서비스가 없습니다`. `running` 이면서 `health_state=unhealthy` 면 `unresponsive`(응답 없음), 그 밖의 `running` 은 `running`, 그 밖(`stopped`·`failed`·`needs_input` 등)은 `stopped`(멈춤 배지).
+- `url`(열기 주소)은 사용자가 적은 값이 아니라 **배포의 `endpoint`** 만 쓴다(저장 형태가 https 면 그대로, 아니면 `https://` 를 붙인다). `state` 가 `running` 일 때만 채워지고 `stopped`·`unresponsive` 면 `null`.
+- 숨겨진 목록(`hidden_at`)은 목록·공개 상세에서 모두 빠지고(상세 404, 주인이 봐도 404), 주인의 `GET /api/deploys/{d_id}/gallery` 에만 `hidden: true` 로 보인다.
+- 목록은 숨김·죽은 배포를 거르고도 20장이 모자라면 다음 묶음을 더 읽어 채운다. 다음 쪽은 마지막 카드의 `g_l_id` 를 `after` 로 보낸다.
+- 의견: 오래된 것부터, 주인 답글(`parent_id`)은 부모의 `replies` 안에 묶인다. 작성자 이름은 `주인`, 나머지는 그 목록 안에서 처음 나온 순서대로 `사용자 1`, `사용자 2` … (이메일·이름은 쓰지 않는다). 숨긴 의견(과 숨긴 부모의 답글)은 방문자에게 아예 안 나가고, 작성자와 주인에게만 `hidden: true` 로 나간다. `feedback_count` 는 보이는(숨기지 않은) 의견과 답글 수다.
+
+### `Gallery_Card` (목록 한 장 - 키는 이것뿐)
+```json
+{ "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2 }
+```
+`state` 는 `running|stopped|unresponsive`. `language` 는 없을 수 있다(null).
+
+### `Gallery_Detail` = `Gallery_Card` + 의견
+```json
+{ "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "is_owner": false,
+  "feedbacks": [
+    { "f_id": 11, "kind": "suggestion", "body": "다크 모드가 있으면 좋겠어요", "author_label": "사용자 1", "created_at": "2026-12-12T09:30:00",
+      "hidden": false, "mine": false,
+      "replies": [ { "f_id": 12, "kind": "comment", "body": "고려해 볼게요", "author_label": "주인", "created_at": "2026-12-12T10:00:00",
+                     "hidden": false, "mine": false, "replies": [] } ] } ] }
+```
+`kind` 는 `comment|suggestion`.
+
+### `Gallery_Mine` (주인용)
+```json
+{ "is_public": true, "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "state": "running", "feedback_count": 2, "hidden": false }
+```
+공개 전에는 `{ "is_public": false, "g_l_id": null, "title": null, "description": null, "state": null, "feedback_count": 0, "hidden": false }`.
 
 ## 기타
 

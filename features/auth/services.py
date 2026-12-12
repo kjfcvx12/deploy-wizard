@@ -32,8 +32,10 @@ PAT_TOUCH_SECONDS=60
 
 # 인증 없이 열린 경로 (로그인 계획 Task 4). 여기에 없는 /api 경로는 모두 services_auth_current_user 를 거쳐야 한다 (tests/test_auth_current_user.py 가 지킨다)
 # 웹훅은 서명(GITHUB_WEBHOOK_SECRET), GitHub 설치 시작은 서명된 5분 티켓(D7), 콜백 둘은 서명된 state + nonce 쿠키(Task 6, 보안 관문 Task 3, D7), 템플릿은 사용자 정보 없는 정적 파일
+# 갤러리 공개 목록·상세(M11)는 로그인 없이 읽는다 - 응답은 허용 목록 스키마뿐이고, 로그인했다면 services_gallery_viewer 가 선택으로 읽는다
 PUBLIC_PATHS={"/api/health", "/api/watches/webhook", "/api/accounts/github/start", "/api/accounts/github/callback", "/api/accounts/github/oauth-callback", "/api/accounts/aws/template",
-              "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config"}
+              "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config",
+              "/api/gallery", "/api/gallery/{g_l_id}"}
 
 MESSAGE_EXPIRED="로그인이 만료되었습니다. 다시 로그인해 주세요"
 MESSAGE_LOGIN_REQUIRED="로그인이 필요합니다"

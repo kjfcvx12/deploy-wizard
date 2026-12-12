@@ -22,6 +22,7 @@
 | `notifications` | 앱 안·메일·Expo 푸시 알림, 기기 등록, 알림 설정, 알림 조회 API | models · scheme · crud · services · compose · dispatch · inbox · router · ui | D1 (코드 완료, 실제 SMTP·Expo 미검증), 화면은 계획 E |
 | `auth` | Google 로그인(`id_token` 검증)·액세스/리프레시 토큰 회전·`current_user` 의존성(`AUTH_ENABLED`)·개인 토큰(MCP)·내 정보·계정 삭제(DB 기록만). 허용 플랫폼은 `LOGIN_PLATFORMS` 한 곳 | models · scheme · crud · google · services · router · ui (웹 로그인·내 정보·개인 토큰·경로 보호, 로그인 화면 계획) | 로그인 백엔드 + 웹·앱 로그인 화면 (`test`에 병합, 웹 Google 로그인은 2026-11-28 소유자 PC 에서 확인, 안드로이드 미확인, 기본 꺼짐). 공개 `GET /api/auth/config` 추가 |
 | `mcp` | 로컬 MCP 서버 — Claude 에서 분석·배포·로그·멈춤·삭제 (REST 클라이언트, 확인 흐름, 살아 있는 배포 한도, 출력 마스킹) | client · guard · scheme · services · server | 로컬 MCP (코드 완료, 실제 Claude 연결·배포 검증 전) |
+| `gallery` | 쇼케이스 갤러리 - 배포 공개 켜기·끄기(주인, 제목·소개 마스킹), 공개 목록·상세(로그인 없이, 허용 목록 필드만, 배포 상태로 `running`·`stopped`·`unresponsive` 판정), 표시 이름(주인·사용자 N). 의견·신고·숨김·화면은 이어서 | models · scheme · crud · labels · services · router | M11 (진행 중: 표·공개 API 완료, 의견·신고·화면 남음) |
 
 ## 기능 사이의 흐름
 
@@ -150,4 +151,3 @@
 |------|------|----------|
 | `monitors` | 로그 감시(규칙) → 이상 감지 → 해설 → 조치안 | M9 |
 | `lessons` | 학습 모드 — 미리 써 둔 고정 설명 텍스트 | M10 |
-| `gallery` | 쇼케이스, 신고, 임시 숨김 | M11 |

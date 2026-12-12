@@ -28,6 +28,16 @@ class Deploy_Crud:
         return result.scalars().first()
 
 
+    # 여러 배포 d_id 로 한꺼번에 찾기 - 주인을 보지 않는다 (갤러리 공개 목록의 읽기 전용 조회)
+    @staticmethod
+    async def crud_deploy_get_by_d_ids(db:AsyncSession, d_ids:list[int]) -> list[Deploy]:
+        if not d_ids:
+            return []
+
+        result=await db.execute(select(Deploy).where(Deploy.d_id.in_(d_ids)))
+        return result.scalars().all()
+
+
     # 특정 상태들의 배포 찾기
     @staticmethod
     async def crud_deploy_get_by_status(db:AsyncSession, statuses:list[str]) -> list[Deploy]:
