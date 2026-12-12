@@ -76,6 +76,7 @@ Running record of progress and experiments. Terse English, newest first. One ent
 | 2026-12-09 | M8 | Code for front+back combined deploy (branch `feat/fullstack`, tasks 0-11): `features/stacks`, 3 image builds, 4 `deploys` columns, web/app/MCP choice; docs | pytest 2417 pass / 3 skip, web 310, build ok, app jest 1665, expo export ok. Local Docker check this pass STOPPED (low memory, 2 OK / 0 FAIL, incomplete; last full run at task 6: 49 / 0). **Real AWS not run**; final review + merge pending | [worklog](docs/worklog/2026-12-09.md) |
 | 2026-12-12 | M8 | Real AWS acceptance of front+back deploy (d_id 24, private repo `deploy-test-app-fullstack`, React Vite + FastAPI + PostgreSQL) | PASS: one URL serves UI + `/api`, item saved in RDS, kept after stop -> start (DB restored from snapshot), delete `drop` clean; no billable resource left | [worklog](docs/worklog/2026-12-12.md) |
 | 2026-12-12 | M9 | Alert mail: `MAIL_REPLY_TO` dead reply address, `scripts/check_mail.py`, real Gmail SMTP test mail sent | owner confirmed name shown, address visible (Gmail limit); incident mail + push still unverified | [worklog](docs/worklog/2026-12-12.md) |
+| 2026-12-12 | M9 | Real incident mail drill: bad release -> `bad_release` incident -> mail -> auto rollback -> `resolved` mail (d_id 25) | PASS, owner got all mails; rollback took ~21 min; push (FCM) still unverified | [worklog](docs/worklog/2026-12-12.md) |
 
 ## Experiments
 
