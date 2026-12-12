@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom'
 
 import ExplainCard from '@features/explains/ui/ExplainCard.jsx'
 import EnvVarsCard from '@features/envvars/ui/EnvVarsCard.jsx'
+import PublishCard from '@features/gallery/ui/PublishCard.jsx'
 import IncidentCard from '@features/incidents/ui/IncidentCard.jsx'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 import { isValidId } from '@shared/ui/isValidId.js'
@@ -11,7 +12,7 @@ import { describeDeployPlan } from '@features/pricing/ui/costLogic.js'
 import { pricingApi } from '@features/pricing/ui/api.js'
 
 import { deployApi } from './api.js'
-import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard } from './constants.js'
+import { DEPLOY_NOT_FOUND_TEXT, HEALTH_STATE_LABEL, isProgress, repoName, showsEnvCard, showsPublishCard } from './constants.js'
 import DatabaseCard from './DatabaseCard.jsx'
 import DatabaseQuestionCard from './DatabaseQuestionCard.jsx'
 import { dbHasResources, dbDeleteQuery, dbDeleteResult, dbNeedsQuestion, dbShowsStep } from './databaseLogic.js'
@@ -334,6 +335,8 @@ function DeployDetail({ d_id }) {
           onCleanup={() => dialog.current?.showModal()}
         />
       )}
+
+      {showsPublishCard(deploy.status) && <PublishCard key={deploy.d_id} deploy={deploy} />}
 
       {error && <div className="notice err" style={{ marginBottom: 16 }}>{error}</div>}
 

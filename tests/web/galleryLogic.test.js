@@ -6,6 +6,7 @@ const {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath,
+  publishCardState, unpublishConfirmText, publishFormChanged,
 } = await import('../../features/gallery/ui/logic.js')
 const { galleryApi } = await import('../../features/gallery/ui/api.js')
 const { NETWORK_ERROR_TEXT } = await import('../../shared/ui/api.js')
@@ -178,6 +179,75 @@ const withFetch = async (fn) => {
   }
   return calls
 }
+
+const MINE_OFF = { is_public: false, g_l_id: null, title: null, description: null, state: null, feedback_count: 0, hidden: false }
+const MINE_ON = { is_public: true, g_l_id: 3, title: '제목', description: '소개', state: 'running', feedback_count: 2, hidden: false }
+
+test('publishCardState: not signed in -> login, no calls wanted', () => {
+  for (const signedIn of [false, undefined, null, 'yes']) {
+    assert.deepEqual(publishCardState({ deployStatus: 'running', mine: null, signedIn }), {
+      mode: 'login', reason: '로그인하면 공개할 수 있습니다', canPublish: false, canEdit: false, canUnpublish: false,
+    })
+  }
+  assert.equal(publishCardState({ deployStatus: 'running', mine: MINE_ON, signedIn: false }).mode, 'login')
+  assert.equal(publishCardState().mode, 'login')
+})
+
+test('publishCardState: signed in without mine yet -> loading', () => {
+  assert.deepEqual(publishCardState({ deployStatus: 'running', mine: null, signedIn: true }), {
+    mode: 'loading', reason: '', canPublish: false, canEdit: false, canUnpublish: false,
+  })
+  assert.equal(publishCardState({ deployStatus: 'running', mine: undefined, signedIn: true }).mode, 'loading')
+})
+
+test('publishCardState: not published + not running -> cannot with one-line reason', () => {
+  for (const deployStatus of ['stopped', 'failed', 'needs_input', 'queued', 'deploying', undefined]) {
+    assert.deepEqual(publishCardState({ deployStatus, mine: MINE_OFF, signedIn: true }), {
+      mode: 'cannot', reason: '실행 중인 배포만 공개할 수 있습니다', canPublish: false, canEdit: false, canUnpublish: false,
+    })
+  }
+})
+
+test('publishCardState: not published + running -> form', () => {
+  assert.deepEqual(publishCardState({ deployStatus: 'running', mine: MINE_OFF, signedIn: true }), {
+    mode: 'form', reason: '', canPublish: true, canEdit: false, canUnpublish: false,
+  })
+})
+
+test('publishCardState: published keeps edit and unpublish whatever the deploy status', () => {
+  for (const deployStatus of ['running', 'stopped', 'failed', 'needs_input']) {
+    assert.deepEqual(publishCardState({ deployStatus, mine: MINE_ON, signedIn: true }), {
+      mode: 'published', reason: '', canPublish: false, canEdit: true, canUnpublish: true,
+    })
+  }
+})
+
+test('publishCardState: hidden by reports locks everything', () => {
+  for (const deployStatus of ['running', 'stopped']) {
+    assert.deepEqual(publishCardState({ deployStatus, mine: { ...MINE_ON, hidden: true }, signedIn: true }), {
+      mode: 'hidden', reason: '신고로 숨겨졌습니다. 공개 설정을 바꿀 수 없습니다', canPublish: false, canEdit: false, canUnpublish: false,
+    })
+  }
+})
+
+test('publishCardState: mine must be an object', () => {
+  assert.equal(publishCardState({ deployStatus: 'running', mine: 'x', signedIn: true }).mode, 'loading')
+})
+
+test('unpublishConfirmText: says feedback goes too, with the count when there is one', () => {
+  assert.equal(unpublishConfirmText(2), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견 2개와 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+  assert.equal(unpublishConfirmText(0), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+  for (const bad of [undefined, null, -1, 1.5, '3', NaN]) assert.equal(unpublishConfirmText(bad), unpublishConfirmText(0))
+})
+
+test('publishFormChanged: compares trimmed text with the published values', () => {
+  assert.equal(publishFormChanged(MINE_ON, { title: '제목', description: '소개' }), false)
+  assert.equal(publishFormChanged(MINE_ON, { title: '  제목 ', description: '소개\n' }), false)
+  assert.equal(publishFormChanged(MINE_ON, { title: '새 제목', description: '소개' }), true)
+  assert.equal(publishFormChanged(MINE_ON, { title: '제목', description: '다른 소개' }), true)
+  assert.equal(publishFormChanged(null, { title: 'a', description: 'b' }), true)
+  assert.equal(publishFormChanged(MINE_OFF, { title: '', description: '' }), false)
+})
 
 test('galleryApi: paths and bodies', async () => {
   const calls = await withFetch(async () => {

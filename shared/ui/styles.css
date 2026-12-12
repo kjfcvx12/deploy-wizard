@@ -718,7 +718,14 @@ dialog p { overflow-wrap: anywhere; }
 .fb-textarea { display: block; width: 100%; resize: vertical; line-height: 1.5; }
 .fb-count { margin: 4px 0 0; text-align: right; }
 .fb-count.over { color: var(--err); }
+.publish-card .notice { overflow-wrap: anywhere; }
+.publish-head { gap: 8px; margin-bottom: 8px; }
+.publish-title { margin: 8px 0 4px; font-weight: 700; overflow-wrap: anywhere; white-space: pre-wrap; }
+.publish-form label { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); }
+.publish-form input[type="text"] { display: block; width: 100%; margin-top: 4px; }
+.publish-form .fb-textarea { margin-top: 4px; }
 @media (max-width: 640px) {
+  .publish-card .gallery-actions button, .publish-card .gallery-actions .link-button, .publish-form button { min-height: 40px; }
   .gallery-meta .gallery-open, .gallery-actions .link-button { min-height: 40px; width: auto; }
   .gallery-actions button, .fb-actions button { min-height: 40px; }
   .fb-replies { padding-left: 10px; }
