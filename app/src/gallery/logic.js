@@ -1,0 +1,120 @@
+// 웹 features/gallery/ui/{logic,constants}.js 와 같은 의미 (앱은 app/ 밖을 가져오지 않는다) - 한쪽을 고치면 다른 쪽도 같이 고친다
+// 글자 수 상한은 서버(features/gallery/scheme.py)와 같다
+export const TITLE_MAX = 60
+export const DESCRIPTION_MAX = 200
+export const FEEDBACK_MAX = 500
+export const REPORT_REASON_MAX = 200
+export const PAGE_SIZE = 20
+export const GALLERY_PATH = '/gallery'
+
+export const FEEDBACK_KINDS = Object.freeze(['comment', 'suggestion'])
+export const KIND_LABEL = Object.freeze({ comment: '댓글', suggestion: '개선 제안' })
+export const STATE_LABEL = Object.freeze({ running: '운영 중', stopped: '멈춤', unresponsive: '응답 없음' })
+
+const NETWORK_ERROR_TEXT = '서버에 연결할 수 없습니다'
+const FALLBACK_ERROR = '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
+const RATE_LIMIT_FALLBACK = '요청이 너무 많습니다. 잠시 뒤에 다시 시도해 주세요'
+
+// 앞뒤 공백을 뗀 글자 수 (서버가 세는 방식과 같게 글자 단위)
+const trimmedLength = (value) => (typeof value === 'string' ? [...value.trim()].length : 0)
+
+// 주소의 번호가 서버가 받는 양의 정수(2147483647 이하)인지 본다 - 아니면 요청을 보내지 않는다
+export function isValidId(value) {
+  if (typeof value !== 'string' || !/^[1-9][0-9]{0,9}$/.test(value)) return false
+  return Number(value) <= 2147483647
+}
+
+// 카드 상태를 한국어 배지 글로 - 모르는 값은 "확인 중"
+export const stateLabel = (state) => STATE_LABEL[state] ?? '확인 중'
+
+// [열기]를 보일지 - 운영 중이고 https 주소가 있을 때만
+export function canOpen(card) {
+  return card?.state === 'running' && typeof card.url === 'string' && card.url.startsWith('https://')
+}
+
+// 의견 종류를 한국어로 - 모르는 값은 "의견"
+export const kindLabel = (kind) => KIND_LABEL[kind] ?? '의견'
+
+// 의견 쓰기 폼 검사 - 문제가 없으면 null, 있으면 한국어 안내
+export function validateFeedback({ kind, body } = {}) {
+  if (!FEEDBACK_KINDS.includes(kind)) return '종류를 골라 주세요'
+  const length = trimmedLength(body)
+  if (length < 1) return '내용을 적어 주세요'
+  if (length > FEEDBACK_MAX) return `내용은 ${FEEDBACK_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 공개 켜기 폼 검사 - 제목 1~60자, 소개 1~200자 (공백뿐인 글은 비었다고 본다)
+export function validatePublish({ title, description } = {}) {
+  const titleLength = trimmedLength(title)
+  if (titleLength < 1) return '제목을 적어 주세요'
+  if (titleLength > TITLE_MAX) return `제목은 ${TITLE_MAX}자까지 적을 수 있습니다`
+  const descriptionLength = trimmedLength(description)
+  if (descriptionLength < 1) return '소개를 적어 주세요'
+  if (descriptionLength > DESCRIPTION_MAX) return `소개는 ${DESCRIPTION_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 글쓰기·신고를 할 수 있는지 - 로그인한 사람만
+export const canWrite = ({ signedIn } = {}) => signedIn === true
+
+// 오류를 사용자 문구로 - 429 는 서버 문구의 남은 초를 살려 안내, 연결 실패는 공통 안내, 서버가 준 한국어 문구는 그대로
+export function errorText(error) {
+  if (error?.status === 0) return NETWORK_ERROR_TEXT
+  const message = typeof error?.message === 'string' ? error.message.trim() : ''
+  const fromServer = typeof error?.status === 'number' && message && !/^요청 실패 \(\d+\)$/.test(message)
+  if (error?.status === 429) {
+    const seconds = /(\d+)\s*초/.exec(message)
+    return seconds ? `요청이 너무 많습니다. ${seconds[1]}초 뒤에 다시 시도해 주세요` : RATE_LIMIT_FALLBACK
+  }
+  return fromServer ? message : FALLBACK_ERROR
+}
+
+// 다음 쪽을 받을 기준(after) - 마지막 카드의 g_l_id, 카드가 없으면 null
+export function nextCursor(cards) {
+  const last = Array.isArray(cards) && cards.length > 0 ? cards[cards.length - 1] : null
+  return Number.isInteger(last?.g_l_id) ? last.g_l_id : null
+}
+
+// [더 보기]를 보일지 - 한 쪽을 꽉 채워 받았을 때만 (모자라거나 비면 끝)
+export const canLoadMore = (page) => Array.isArray(page) && page.length >= PAGE_SIZE
+
+// 받아 둔 카드 뒤에 새 쪽을 붙인다 - 이미 있는 g_l_id 는 건너뛴다
+export function mergeCards(existing, page) {
+  const base = Array.isArray(existing) ? existing : []
+  const seen = new Set(base.map((card) => card.g_l_id))
+  return [...base, ...(Array.isArray(page) ? page : []).filter((card) => !seen.has(card.g_l_id))]
+}
+
+// 의견 수 글 - 없으면 "의견 없음"
+export const feedbackCountText = (count) => (Number.isInteger(count) && count > 0 ? `의견 ${count}개` : '의견 없음')
+
+// 신고 사유 검사 - 비워도 되고(보내지 않음) 적었다면 200자까지
+export function validateReportReason(reason) {
+  if (trimmedLength(reason) > REPORT_REASON_MAX) return `사유는 ${REPORT_REASON_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 의견 [신고]를 보일지 - 로그인했고 내 글이 아니며 숨겨지지 않은 의견만 (서버가 다시 막는다)
+export const canReportFeedback = (item, signedIn) => signedIn === true && !!item && item.mine !== true && item.hidden !== true
+
+// 서비스 [이 서비스 신고]를 보일지 - 로그인했고 주인이 아닐 때만
+export const canReportListing = (detail, signedIn) => signedIn === true && !!detail && detail.is_owner !== true
+
+// 의견 [숨기기]를 보일지 - 로그인한 주인에게, 아직 숨기지 않은 의견만 (로그아웃이면 주인 표시를 믿지 않는다)
+export const canHideFeedback = (item, detail, signedIn) => signedIn === true && detail?.is_owner === true && !!item && item.hidden !== true
+
+// 의견 [답글]을 보일지 - 로그인한 주인에게, 숨기지 않은 맨 위 의견만 (답글에 답글은 없다)
+export const canReplyFeedback = (item, detail, isTop, signedIn) => signedIn === true && detail?.is_owner === true && isTop === true && !!item && item.hidden !== true
+
+// 상태 배지 색 이름 - 운영 중은 ok, 응답 없음은 err, 멈춤·모름은 빈 글 (웹 CSS 클래스와 같은 값)
+export const stateBadgeClass = (state) => (state === 'running' ? 'ok' : state === 'unresponsive' ? 'err' : '')
+
+// 카드의 상세 화면 경로 - 번호가 이상하면 목록으로
+export const listingPath = (card) => (isValidId(String(card?.g_l_id)) ? `${GALLERY_PATH}/${card.g_l_id}` : GALLERY_PATH)
+
+// 신고가 접수됐다는 안내 - 같은 사람의 두 번째 신고는 세지 않는다
+export const reportedText = (counted) => (counted ? '신고했습니다. 여러 사람이 신고하면 자동으로 가려집니다.' : '이미 신고한 항목입니다.')
+
+// 글쓰기 자리에 [로그인]을 보일지 - 로그아웃 상태이고 서버가 로그인을 열었을 때만 (웹 authNavLinkView 와 같다)
+export const showLoginButton = ({ config, status } = {}) => status === 'signed_out' && config?.login_available === true

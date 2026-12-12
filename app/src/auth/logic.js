@@ -8,6 +8,8 @@ const LOGIN_FAILED_TEXT = '로그인하지 못했습니다. 잠시 뒤 다시 �
 const NETWORK_ERROR_TEXT = '서버에 연결할 수 없습니다'
 export const UNSUPPORTED_PLATFORM_TEXT = '이 기기에서는 아직 로그인을 지원하지 않습니다'
 const LOGIN_SEGMENT = 'login'
+// 로그인 없이 볼 수 있는 공개 화면의 첫 경로 이름 (갤러리 - 서버의 공개 읽기 경로와 짝)
+const PUBLIC_SEGMENT = 'gallery'
 // 처음 화면(목록)의 경로 이름 - 경로가 비어 있어도 이 이름으로 붙들 수 있다 (목록 화면에서 로그아웃하는 동안)
 export const MAIN_SEGMENT = 'index'
 const DISPLAY_NAME_FALLBACK = '내 정보'
@@ -63,7 +65,9 @@ export function authRoute({ config, configError, status, segments, holdSegment =
   if (configError) return 'error'
   if (!config || status === 'unknown') return 'loading'
   if (!config.auth_required) return 'allow'
-  return status === 'signed_in' ? 'allow' : 'to_login'
+  if (status === 'signed_in') return 'allow'
+  // 갤러리는 로그인이 필요한 서버에서도 방문자에게 열린다 (글쓰기·신고만 로그인이 필요하다)
+  return Array.isArray(segments) && segments[0] === PUBLIC_SEGMENT ? 'allow' : 'to_login'
 }
 
 // 알림 탭으로 화면을 옮겨도 되는지 - 지금 경로를 보여도 되고(allow), 정말 들어온 상태(로그인했거나 로그인이 필요 없는 서버)일 때만

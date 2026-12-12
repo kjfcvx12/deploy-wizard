@@ -1,0 +1,183 @@
+import {
+  stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
+  nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
+  canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText,
+} from '../gallery/logic'
+
+// 웹 tests/web/galleryLogic.test.js 와 같은 경우·같은 기대값 (앱 쪽 같은 의미의 함수)
+describe('갤러리 logic (웹 features/gallery/ui/logic.js 와 같은 의미)', () => {
+  test('stateLabel: 세 상태는 한국어, 모르는 값은 확인 중', () => {
+    expect(stateLabel('running')).toBe('운영 중')
+    expect(stateLabel('stopped')).toBe('멈춤')
+    expect(stateLabel('unresponsive')).toBe('응답 없음')
+    expect(stateLabel('weird')).toBe('확인 중')
+    expect(stateLabel(undefined)).toBe('확인 중')
+  })
+
+  test('canOpen: 운영 중 + https 주소만', () => {
+    expect(canOpen({ url: 'https://a.example.com', state: 'running' })).toBe(true)
+    expect(canOpen({ url: 'https://a.example.com', state: 'stopped' })).toBe(false)
+    expect(canOpen({ url: 'https://a.example.com', state: 'unresponsive' })).toBe(false)
+    expect(canOpen({ url: null, state: 'running' })).toBe(false)
+    expect(canOpen({ url: '', state: 'running' })).toBe(false)
+    expect(canOpen({ url: 'javascript:alert(1)', state: 'running' })).toBe(false)
+    expect(canOpen({ url: 'http://a.example.com', state: 'running' })).toBe(false)
+    expect(canOpen(null)).toBe(false)
+    expect(canOpen(undefined)).toBe(false)
+  })
+
+  test('kindLabel', () => {
+    expect(kindLabel('comment')).toBe('댓글')
+    expect(kindLabel('suggestion')).toBe('개선 제안')
+    expect(kindLabel('x')).toBe('의견')
+  })
+
+  test('validateFeedback: 빈 글·공백뿐·500 ok·501 초과·잘못된 종류', () => {
+    expect(validateFeedback({ kind: 'comment', body: '좋아요' })).toBeNull()
+    expect(validateFeedback({ kind: 'suggestion', body: 'a'.repeat(500) })).toBeNull()
+    expect(validateFeedback({ kind: 'comment', body: '' })).toBe('내용을 적어 주세요')
+    expect(validateFeedback({ kind: 'comment', body: '   \n\t ' })).toBe('내용을 적어 주세요')
+    expect(validateFeedback({ kind: 'comment', body: undefined })).toBe('내용을 적어 주세요')
+    expect(validateFeedback({ kind: 'comment', body: 'a'.repeat(501) })).toBe('내용은 500자까지 적을 수 있습니다')
+    expect(validateFeedback({ kind: 'comment', body: '  ' + 'a'.repeat(500) + '  ' })).toBeNull()
+    expect(validateFeedback({ kind: 'comment', body: '가'.repeat(500) })).toBeNull()
+    expect(validateFeedback({ kind: 'shout', body: 'x' })).toBe('종류를 골라 주세요')
+    expect(validateFeedback({ body: 'x' })).toBe('종류를 골라 주세요')
+  })
+
+  test('validatePublish: 제목 60자, 소개 200자, 공백뿐은 빈 글', () => {
+    expect(validatePublish({ title: '내 서비스', description: '소개' })).toBeNull()
+    expect(validatePublish({ title: 'a'.repeat(60), description: 'b'.repeat(200) })).toBeNull()
+    expect(validatePublish({ title: 'a'.repeat(61), description: 'x' })).toBe('제목은 60자까지 적을 수 있습니다')
+    expect(validatePublish({ title: 'x', description: 'b'.repeat(201) })).toBe('소개는 200자까지 적을 수 있습니다')
+    expect(validatePublish({ title: '  ', description: 'x' })).toBe('제목을 적어 주세요')
+    expect(validatePublish({ title: 'x', description: '   ' })).toBe('소개를 적어 주세요')
+    expect(validatePublish({})).toBe('제목을 적어 주세요')
+    expect(validatePublish({ title: 5, description: 'x' })).toBe('제목을 적어 주세요')
+  })
+
+  test('canWrite: 로그인한 사람만', () => {
+    expect(canWrite({ signedIn: true })).toBe(true)
+    expect(canWrite({ signedIn: false })).toBe(false)
+    expect(canWrite({})).toBe(false)
+    expect(canWrite(undefined)).toBe(false)
+  })
+
+  test('errorText: 429 남은 초 안내, 연결 실패, 서버 문구, 기본 문구', () => {
+    const e429 = Object.assign(new Error('요청이 너무 많습니다. 42초 뒤에 다시 시도해 주세요'), { status: 429 })
+    expect(errorText(e429)).toMatch(/42초/)
+    const own = Object.assign(new Error('너무 빨리 쓰고 있습니다. 7초 뒤에 다시 시도해 주세요'), { status: 429 })
+    expect(errorText(own)).toMatch(/7초/)
+    expect(errorText(Object.assign(new Error('요청 실패 (429)'), { status: 429 }))).toMatch(/잠시 뒤/)
+    expect(errorText(Object.assign(new Error('x'), { status: 0 }))).toBe('서버에 연결할 수 없습니다')
+    expect(errorText(Object.assign(new Error('공개된 서비스가 없습니다'), { status: 404 }))).toBe('공개된 서비스가 없습니다')
+    expect(errorText(Object.assign(new Error('요청 실패 (500)'), { status: 500 }))).toBe('처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요')
+    expect(errorText(null)).toBe('처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요')
+  })
+
+  test('nextCursor: 마지막 카드의 g_l_id, 없으면 null', () => {
+    expect(nextCursor([{ g_l_id: 9 }, { g_l_id: 5 }])).toBe(5)
+    expect(nextCursor([])).toBeNull()
+    expect(nextCursor(null)).toBeNull()
+    expect(nextCursor([{ g_l_id: 'x' }])).toBeNull()
+  })
+
+  test('canLoadMore: 한 쪽(20장)을 꽉 채워 받았을 때만', () => {
+    expect(canLoadMore(Array.from({ length: 20 }, (_, i) => ({ g_l_id: 100 - i })))).toBe(true)
+    expect(canLoadMore(Array.from({ length: 19 }, (_, i) => ({ g_l_id: 100 - i })))).toBe(false)
+    expect(canLoadMore([])).toBe(false)
+    expect(canLoadMore(null)).toBe(false)
+  })
+
+  test('mergeCards: 새 카드를 붙이고 중복은 건너뛰며 순서를 지킨다', () => {
+    const a = [{ g_l_id: 9 }, { g_l_id: 8 }]
+    const b = [{ g_l_id: 8 }, { g_l_id: 7 }]
+    expect(mergeCards(a, b).map((c) => c.g_l_id)).toEqual([9, 8, 7])
+    expect(mergeCards(null, b).map((c) => c.g_l_id)).toEqual([8, 7])
+    expect(mergeCards(a, null).map((c) => c.g_l_id)).toEqual([9, 8])
+  })
+
+  test('feedbackCountText', () => {
+    expect(feedbackCountText(0)).toBe('의견 없음')
+    expect(feedbackCountText(3)).toBe('의견 3개')
+    expect(feedbackCountText(undefined)).toBe('의견 없음')
+    expect(feedbackCountText(-2)).toBe('의견 없음')
+  })
+
+  test('validateReportReason: 빈 글 ok, 200자 ok, 201자 초과', () => {
+    expect(validateReportReason('')).toBeNull()
+    expect(validateReportReason('   ')).toBeNull()
+    expect(validateReportReason(undefined)).toBeNull()
+    expect(validateReportReason('가'.repeat(200))).toBeNull()
+    expect(validateReportReason('  ' + 'a'.repeat(200) + '  ')).toBeNull()
+    expect(validateReportReason('a'.repeat(201))).toBe('사유는 200자까지 적을 수 있습니다')
+  })
+
+  test('canReportFeedback: 로그인했고 내 글이 아니며 숨겨지지 않은 의견', () => {
+    expect(canReportFeedback({ mine: false, hidden: false }, true)).toBe(true)
+    expect(canReportFeedback({ mine: true, hidden: false }, true)).toBe(false)
+    expect(canReportFeedback({ mine: false, hidden: true }, true)).toBe(false)
+    expect(canReportFeedback({ mine: false, hidden: false }, false)).toBe(false)
+    expect(canReportFeedback(null, true)).toBe(false)
+  })
+
+  test('canReportListing: 로그인했고 주인이 아닐 때', () => {
+    expect(canReportListing({ is_owner: false }, true)).toBe(true)
+    expect(canReportListing({ is_owner: true }, true)).toBe(false)
+    expect(canReportListing({ is_owner: false }, false)).toBe(false)
+    expect(canReportListing(null, true)).toBe(false)
+  })
+
+  test('canHideFeedback: 로그인한 주인만, 숨기지 않은 의견만', () => {
+    expect(canHideFeedback({ hidden: false }, { is_owner: true }, true)).toBe(true)
+    expect(canHideFeedback({ hidden: false }, { is_owner: true }, false)).toBe(false)
+    expect(canHideFeedback({ hidden: false }, { is_owner: true })).toBe(false)
+    expect(canHideFeedback({ hidden: true }, { is_owner: true }, true)).toBe(false)
+    expect(canHideFeedback({ hidden: false }, { is_owner: false }, true)).toBe(false)
+    expect(canHideFeedback({ hidden: false }, null, true)).toBe(false)
+  })
+
+  test('canReplyFeedback: 로그인한 주인만, 숨기지 않은 맨 위 의견만', () => {
+    expect(canReplyFeedback({ hidden: false }, { is_owner: true }, true, true)).toBe(true)
+    expect(canReplyFeedback({ hidden: false }, { is_owner: true }, true, false)).toBe(false)
+    expect(canReplyFeedback({ hidden: false }, { is_owner: true }, true)).toBe(false)
+    expect(canReplyFeedback({ hidden: false }, { is_owner: true }, false, true)).toBe(false)
+    expect(canReplyFeedback({ hidden: true }, { is_owner: true }, true, true)).toBe(false)
+    expect(canReplyFeedback({ hidden: false }, { is_owner: false }, true, true)).toBe(false)
+  })
+
+  test('stateBadgeClass: 운영 중 ok, 응답 없음 err, 나머지 중립', () => {
+    expect(stateBadgeClass('running')).toBe('ok')
+    expect(stateBadgeClass('unresponsive')).toBe('err')
+    expect(stateBadgeClass('stopped')).toBe('')
+    expect(stateBadgeClass('weird')).toBe('')
+  })
+
+  test('listingPath: 올바른 번호는 상세 경로, 아니면 목록', () => {
+    expect(listingPath({ g_l_id: 12 })).toBe('/gallery/12')
+    expect(listingPath({ g_l_id: 'x/../y' })).toBe('/gallery')
+    expect(listingPath(null)).toBe('/gallery')
+  })
+
+  test('isValidId: 양의 정수 문자열(2147483647 이하)만', () => {
+    for (const ok of ['1', '12', '2147483647']) expect(isValidId(ok)).toBe(true)
+    for (const bad of ['0', '-1', '01', 'abc', '3/../x', '2147483648', '', ' 3', 12, null, undefined]) expect(isValidId(bad)).toBe(false)
+  })
+
+  test('reportedText: 처음 신고와 이미 신고한 항목', () => {
+    expect(reportedText(true)).toBe('신고했습니다. 여러 사람이 신고하면 자동으로 가려집니다.')
+    expect(reportedText(false)).toBe('이미 신고한 항목입니다.')
+  })
+})
+
+describe('showLoginButton (글쓰기 자리의 로그인 버튼)', () => {
+  test('로그아웃 + 서버가 로그인을 열었을 때만', () => {
+    const { showLoginButton } = require('../gallery/logic')
+    expect(showLoginButton({ config: { login_available: true }, status: 'signed_out' })).toBe(true)
+    expect(showLoginButton({ config: { login_available: false }, status: 'signed_out' })).toBe(false)
+    expect(showLoginButton({ config: { login_available: true }, status: 'signed_in' })).toBe(false)
+    expect(showLoginButton({ config: { login_available: true }, status: 'unknown' })).toBe(false)
+    expect(showLoginButton({ config: null, status: 'signed_out' })).toBe(false)
+    expect(showLoginButton()).toBe(false)
+  })
+})

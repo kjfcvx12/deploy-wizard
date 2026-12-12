@@ -80,7 +80,11 @@ function RootNavigator() {
             headerTintColor: colors.text,
             contentStyle: { backgroundColor: colors.bg },
           }}
-        />
+        >
+          {/* 갤러리는 로그인 없이 열리는 공개 화면 (경로 보호 authRoute 가 통과시킨다) */}
+          <Stack.Screen name="gallery/index" options={{ title: '갤러리' }} />
+          <Stack.Screen name="gallery/[g_l_id]" options={{ title: '서비스 상세' }} />
+        </Stack>
       </View>
       {covered && (
         <View testID="auth-cover" accessibilityViewIsModal aria-modal style={[StyleSheet.absoluteFill, styles.cover, { backgroundColor: colors.bg }]}>

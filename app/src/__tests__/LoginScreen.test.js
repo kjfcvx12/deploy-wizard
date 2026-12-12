@@ -221,6 +221,13 @@ describe('로그인 화면 (네이티브)', () => {
     expect(mockReplace).toHaveBeenCalledWith('/')
   })
 
+  test('[갤러리 둘러보기] 는 로그인 없이 갤러리 목록으로 간다 (로그인이 필요한 서버에서도)', async () => {
+    authApi.getConfig.mockResolvedValue(ON)
+    await render(<RootLayout />)
+    await fireEvent.press(await screen.findByRole('button', { name: '갤러리 둘러보기' }))
+    expect(mockPush).toHaveBeenCalledWith('/gallery')
+  })
+
   test('지원하지 않는 기기(iOS)는 Google 창 없이 안내', async () => {
     jest.replaceProperty(Platform, 'OS', 'ios')
     await render(<RootLayout />)

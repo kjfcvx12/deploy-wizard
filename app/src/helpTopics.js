@@ -92,3 +92,24 @@ export const ME_HELP = {
 export const LOGIN_INTRO = 'Google 계정으로 로그인합니다. 허용된 계정만 들어올 수 있습니다.'
 export const LOGIN_OFF_NOTE = '로그인하지 않아도 쓸 수 있습니다. 로그인하면 내 정보와 개인 토큰을 관리할 수 있습니다.'
 export const LOGIN_TOPIC = '로그인'
+
+// 갤러리 목록 (웹 features/gallery/ui/helpTopics.js 의 list 와 같은 글)
+export const GALLERY_LIST_HELP = {
+  topic: '갤러리',
+  title: '갤러리',
+  lines: [
+    '주인이 공개하기로 한 서비스만 모아 보여 줍니다. 로그인하지 않아도 볼 수 있습니다.',
+    '카드의 [열기]는 지금 운영 중인 서비스에만 보입니다. 멈춘 서비스는 다시 켜질 때까지 열 수 없습니다.',
+  ],
+}
+
+// 갤러리 상세의 의견 (웹의 detail 과 같은 글)
+export const GALLERY_DETAIL_HELP = {
+  topic: '서비스 의견',
+  title: '서비스 의견',
+  lines: [
+    '로그인하면 댓글이나 개선 제안을 남기고, 문제가 있는 의견이나 서비스를 신고할 수 있습니다.',
+    '작성자는 이름 대신 "주인", "사용자 1" 처럼 표시됩니다. 이메일은 보이지 않습니다.',
+    '여러 사람이 신고한 의견이나 서비스는 자동으로 가려집니다.',
+  ],
+}

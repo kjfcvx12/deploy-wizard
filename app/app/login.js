@@ -86,6 +86,7 @@ export default function LoginScreen() {
         )}
         {view.kind === 'unavailable' && <Notice tone="warn">{UNAVAILABLE_TEXT}</Notice>}
         {view.offNote && <Button label="로그인하지 않고 계속" disabled={busy} onPress={continueWithout} />}
+        <Button label="갤러리 둘러보기" disabled={busy} onPress={() => router.push('/gallery')} />
       </>
     )
   }

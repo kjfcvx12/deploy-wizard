@@ -51,6 +51,8 @@ src/theme.js      색 토큰, 간격, useColors()
 src/components/   화면 조각 (StatusBadge, AdvicePanel, FullstackOption, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, DatabaseCard, DatabaseQuestionCard, DeleteDbPanel, PolicyChoice, DbCostLines, ui)
 src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, FormModal, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
+src/gallery/      갤러리 순수 로직(logic)·서버 호출(api)·브라우저 열기(open) (웹 `features/gallery/ui/` 와 같은 의미)
+src/components/gallery/  갤러리 화면 조각 (StateBadge, FeedbackForm, FeedbackItem, ReportModal)
 src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
 src/confirm.js    확인 창 (앱은 Alert, 웹은 브라우저 confirm)
 src/hooks/        usePolling (주기 호출, 백그라운드에서는 멈춤, STOP_POLLING 으로 중단), useOnForeground (앱이 다시 앞으로 올 때 한 번 부름), useUnreadCount (안 읽은 알림 수), usePushSetup, useNotificationRouting
@@ -78,6 +80,8 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `/login` | 로그인 (S-01, 로그인 화면 계획): 한 화면(`FitScreen`)에 Google 로그인 버튼(웹 번들은 GIS 버튼), 끈 서버면 `로그인하지 않고 계속`. 서버가 로그인 필수일 때 로그인하지 않으면 모든 화면이 이쪽으로 온다 | `/login` |
 | `/me` | 내 정보 (S-15): 이름·이메일·사진과 메뉴 두 줄(`알림 설정`, `계정 삭제`). 목록 머리 밑 이름 줄(이름 + `로그아웃`)의 이름으로 들어온다. 로그아웃은 목록의 이름 줄에서 (확인 창 뒤, 푸시 기기 등록도 해제), 서버에서 못 끝냈으면 이 화면이 안내를 보인다. 개인 토큰 화면은 없다 (웹에서 만든다) | `/me` |
 | `/delete-account` | 계정 삭제 (S-16, 로그인 화면 계획): 확인 창 뒤 삭제, 409 면 살아 있는 서비스 버튼, 성공하면 결과와 남은 ECR 저장소 목록, 남은 DB 자원 줄 목록과 안내 (`leftover_database_resources`) | `/me` 의 `계정 삭제` 카드 |
+| `/gallery` | 갤러리 목록 (M11, 로그인 없이 열림 - 로그인이 필요한 서버에서도 `authRoute` 가 통과시킨다): 카드(제목·소개·언어·상태 배지·`의견 N개`), 운영 중 + https 일 때만 `열기`(`Linking.openURL`), 카드를 누르면 상세, `더 보기`(`after` = 마지막 `g_l_id`, 한 쪽 20장을 꽉 채웠을 때만), 아래로 당겨 새로고침. 목록은 자기 상자 안에서 스크롤한다. 머리 오른쪽 `?`(갤러리). 들어가는 곳: 목록 보조 줄의 `갤러리` 칩, 로그인 화면의 `갤러리 둘러보기` | `/gallery` |
+| `/gallery/[g_l_id]` | 갤러리 상세 (M11): 위 고정(제목·소개·상태·`열기`·`이 서비스 신고`는 로그인한 비주인만) / 가운데 `의견` 상자(안에서만 스크롤, 주인 답글은 한 단계 들여쓰기, 숨겨진 의견은 흐리게 `숨겨진 의견`) / 아래 고정(의견 쓰기: 종류 `댓글`·`개선 제안` + 본문 `n/500`, 로그아웃이면 `로그인` 버튼 -> `/login`). 의견마다 `신고`(사유 팝업, 비우면 null)·주인 전용 `숨기기`·`답글`. 번호가 바뀌면 화면을 key 로 새로 만들어 옛 응답이 새 화면을 덮지 못한다. 404 와 올바르지 않은 번호는 한국어 안내 + `돌아가기`. 본문은 `Text` 로만 그린다(HTML·링크 없음) | `/gallery/:g_l_id` |
 
 목록 머리줄에는 알림 종(`🔔`, 안 읽은 수 배지 `99+` 까지)과 `＋ 새 배포` 가 있고, 그 밑 줄에 `계정 연결`·`알림 설정` 칩이 있다. 끝나지 않은 인시던트가 있는 배포는 목록 위에 `{레포}에 문제가 있습니다 · 자동 복구 중` (자동 복구가 꺼져 있거나 인시던트가 `needs_action` 이면 `확인이 필요합니다`) 배너가 한 줄씩 나오고 누르면 인시던트 화면으로 간다. `running` 카드에는 헬스 점이 붙는다. 배포 상세에는 인시던트 카드가 있다. 목록은 화면에 다시 올 때마다 새로 읽는다. `/new` 는 `계정 연결` 에서 `선택`한 블록(없으면 쓸 수 있는 블록이 하나뿐일 때 그것)을 미리 고르고, 쓸 수 있는 연결이 없으면 `계정 연결 열기` 안내를 보여 준다. `계정 연결` 에 다녀와 다시 보이면 연결 목록을 다시 읽는다 (직접 고른 선택은 덮지 않고, 고른 블록이 사라지거나 쓸 수 없게 되면 선택과 분석 결과를 비운다).
 
@@ -180,6 +184,9 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `app/accounts.js`, `components/accounts/*` (`AwsBox`, `GithubBox`, `AwsGuide`, `AwsUpdateGuide`, `BlockCard`) | `features/accounts/ui/AccountsPage.jsx`, `AccountBox.jsx`, `AwsStackGuide.jsx`, `AwsStackUpdateGuide.jsx` |
 | `src/accounts/constants.js` (상태 라벨, 확인 문구), `notices.js`, `pickedBlock.js` | `features/accounts/ui/` 의 같은 문구, `pickedBlock.js` |
 | `src/api.js` 의 `accountApi` | `features/accounts/ui/api.js` |
+| `src/gallery/logic.js`, `src/gallery/api.js` | `features/gallery/ui/logic.js`, `constants.js`, `api.js` (`publishCardState` 등 공개 카드 함수는 아직 앱에 없다) - `src/__tests__/galleryLogic.test.js` 가 웹 `tests/web/galleryLogic.test.js` 와 같은 경우·같은 기대값을 겨룬다 |
+| `app/gallery/index.js`, `app/gallery/[g_l_id].js`, `components/gallery/*` (`FeedbackForm`, `FeedbackItem`, `ReportModal`, `StateBadge`) | `GalleryListPage.jsx`, `GalleryDetailPage.jsx`, `FeedbackForm.jsx`, `FeedbackItem.jsx`, `ReportDialog.jsx` |
+| `helpTopics.js` 의 `GALLERY_LIST_HELP`, `GALLERY_DETAIL_HELP` | `features/gallery/ui/helpTopics.js` 의 `list`, `detail` |
 
 상태 값은 `CLAUDE.md` 의 "Status values" 와 같아야 한다 (바꾸면 모델 주석, `pipeline.py`, 웹 `constants.js`, 앱 `src/constants.js`).
 
