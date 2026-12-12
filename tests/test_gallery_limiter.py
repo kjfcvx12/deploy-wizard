@@ -1,3 +1,5 @@
+import inspect
+
 import pytest
 import pytest_asyncio
 from httpx import AsyncClient, ASGITransport
@@ -172,6 +174,22 @@ def test_client_key_falls_back_to_direct_address(monkeypatch):
     assert Gallery_Service.services_gallery_client_key(request_make(None)) == "unknown"
     # 헤더가 비어 있어도 직접 주소
     assert Gallery_Service.services_gallery_client_key(request_make("9.9.9.9", {"X-Forwarded-For": "  "})) == "9.9.9.9"
+
+
+# 전달 헤더에서 꺼낸 키는 64자까지만 쓴다 (메모리 상한)
+def test_client_key_truncated_to_64_chars(monkeypatch):
+    from features.gallery.services import Gallery_Service
+
+    monkeypatch.setattr(settings, "trusted_proxy_header", "X-Forwarded-For")
+    request=request_make("9.9.9.9", {"X-Forwarded-For": "a" * 500 + ", 5.6.7.8"})
+    assert Gallery_Service.services_gallery_client_key(request) == "a" * 64
+
+
+# 공개 GET 상한 의존성은 코루틴이어야 한다 - 동기 def 면 스레드풀에서 돌아 공유 기록을 잠금 없이 동시에 바꾼다
+def test_public_limit_dependency_is_coroutine():
+    from features.gallery.services import Gallery_Service
+
+    assert inspect.iscoroutinefunction(Gallery_Service.services_gallery_public_limit)
 
 
 # 목록 GET 이 한도를 넘으면 429 + Retry-After + 한국어

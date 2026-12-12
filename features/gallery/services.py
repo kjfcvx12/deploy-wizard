@@ -48,6 +48,9 @@ MESSAGE_TOO_MANY_REQUESTS="요청이 너무 많습니다. {seconds}초 뒤에 �
 MESSAGE_ADMIN_USER_NOT_FOUND="그 번호의 사용자가 없습니다"
 MESSAGE_ADMIN_LISTING_NOT_FOUND="그 번호의 서비스(목록)가 없습니다"
 
+# 전달 헤더에서 꺼낸 클라이언트 키의 최대 길이 - 한도 기록의 메모리를 묶는다
+GALLERY_CLIENT_KEY_MAX=64
+
 # 운영자 개요에서 신고 많은 순으로 보여 주는 개수
 GALLERY_ADMIN_TOP=10
 
@@ -105,13 +108,13 @@ class Gallery_Service:
         if not header:
             return direct
 
-        first=(request.headers.get(header) or "").split(",")[0].strip()
+        first=(request.headers.get(header) or "").split(",")[0].strip()[:GALLERY_CLIENT_KEY_MAX]
         return first or direct
 
 
-    # 공개 GET 상한 검사 - 넘으면 429 와 Retry-After (공개 목록·상세 라우트의 의존성)
+    # 공개 GET 상한 검사 - 넘으면 429 와 Retry-After (공개 목록·상세 라우트의 의존성). await 가 없어도 async 로 둔다: 동기 def 면 FastAPI 가 스레드풀에서 돌려 공유 기록(OrderedDict·deque)을 잠금 없이 동시에 바꾸게 된다
     @staticmethod
-    def services_gallery_public_limit(request:Request) -> None:
+    async def services_gallery_public_limit(request:Request) -> None:
         wait=GALLERY_PUBLIC_LIMITER.limiter_allow(Gallery_Service.services_gallery_client_key(request))
 
         if wait:

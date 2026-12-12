@@ -26,6 +26,7 @@ from features.gallery.services import Gallery_Service
 
 # 갤러리 운영자 도구 (M11 갤러리 5.4) - 화면 없이 차단·숨김을 다룬다. DB 는 settings.db_url (.env 의 DB_URL)
 # 기본은 보기만 한다. --yes 일 때만 바꾼다 (보기만 할 때도 대상이 있는지와 지금 상태는 알려 준다)
+# 다만 어느 명령이든 먼저 서버 시작과 같은 표 준비(bootstrap_schema)를 하므로, 기본은 보기만 - 표가 없으면 만들 수 있다 (session_end.py·auth_token.py 와 같다)
 # 의견 본문은 저장할 때 이미 마스킹돼 있고, 개요에는 앞 80자만 싣는다
 #
 # python scripts/gallery_admin.py status                                 차단 목록, 숨긴 서비스·의견, 신고 많은 순 (읽기 전용)
