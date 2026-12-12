@@ -127,7 +127,7 @@ describe('갤러리 상세 화면', () => {
     expect(screen.getByLabelText('의견 내용').props.value).toBe('')
   })
 
-  test('서비스 신고: 사유 창(비워도 됨) -> listingReport -> 안내와 다시 받기, 주인에게는 버튼이 없다', async () => {
+  test('서비스 신고: 사유 창(비워도 됨) -> listingReport -> 안내와 다시 받기', async () => {
     mockAuth.status = 'signed_in'
     galleryApi.detail.mockResolvedValue(detailOf())
     galleryApi.listingReport.mockResolvedValue({ counted: true })
@@ -189,6 +189,37 @@ describe('갤러리 상세 화면', () => {
     await fireEvent.press(screen.getByRole('button', { name: '사용자 1 의견 숨기기' }))
     await waitFor(() => expect(galleryApi.feedbackHide).toHaveBeenCalledWith(1))
     expect(await screen.findByText('의견을 숨겼습니다.')).toBeTruthy()
+  })
+
+  test('로그아웃 + 서버가 로그인을 열지 않았으면 [로그인] 없이 안내 한 줄', async () => {
+    mockAuth.config = { login_available: false }
+    galleryApi.detail.mockResolvedValue(detailOf())
+    await render(<GalleryDetail />)
+    await screen.findByText('서비스 12')
+    expect(screen.getByText('이 서버에서는 로그인할 수 없어 의견을 쓸 수 없습니다.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '로그인' })).toBeNull()
+    expect(screen.queryByLabelText('의견 내용')).toBeNull()
+  })
+
+  test('키보드 처리: 화면을 KeyboardAvoidingView 로 감싸고, 바깥·의견 상자 스크롤 모두 keyboardShouldPersistTaps="handled"', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.detail.mockResolvedValue(detailOf())
+    await render(<GalleryDetail />)
+    await screen.findByText('서비스 12')
+    expect(screen.getByTestId('keyboard-avoiding')).toBeTruthy()
+    expect(screen.getByTestId('gallery-detail-scroll').props.keyboardShouldPersistTaps).toBe('handled')
+    expect(screen.getByTestId('gallery-feedbacks').props.keyboardShouldPersistTaps).toBe('handled')
+  })
+
+  test('쓰기 폼: 종류 줄에 글자 수가 같이 있고, 입력칸은 3줄(76) 상한으로 안에서 스크롤한다', async () => {
+    const { StyleSheet } = require('react-native')
+    mockAuth.status = 'signed_in'
+    galleryApi.detail.mockResolvedValue(detailOf())
+    await render(<GalleryDetail />)
+    await screen.findByText('서비스 12')
+    const style = StyleSheet.flatten(screen.getByLabelText('의견 내용').props.style)
+    expect(style.maxHeight).toBe(76)
+    expect(screen.getByTestId('new-count').props.children).toBe('0/500')
   })
 
   test('서비스 [열기]는 운영 중 + https 일 때만, Linking.openURL', async () => {

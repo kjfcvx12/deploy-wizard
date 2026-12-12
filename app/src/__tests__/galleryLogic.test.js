@@ -1,7 +1,7 @@
 import {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
-  canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText,
+  canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText, middleBoxMax, MIDDLE_MIN, GROUP_GAP,
 } from '../gallery/logic'
 
 // 웹 tests/web/galleryLogic.test.js 와 같은 경우·같은 기대값 (앱 쪽 같은 의미의 함수)
@@ -179,5 +179,36 @@ describe('showLoginButton (글쓰기 자리의 로그인 버튼)', () => {
     expect(showLoginButton({ config: { login_available: true }, status: 'unknown' })).toBe(false)
     expect(showLoginButton({ config: null, status: 'signed_out' })).toBe(false)
     expect(showLoginButton()).toBe(false)
+  })
+})
+
+describe('middleBoxMax (의견 상자 높이 계산)', () => {
+  // 한 화면 맞춤 계산 - 위 194 + 아래 234 (입력칸 3줄 상한) + 간격 24
+  const blocks = { topH: 194, bottomH: 234 }
+
+  test('360x740 (안쪽 676) 에서 로그인한 상세도 의견 상자가 바닥(120) 이상이라 바깥 스크롤이 없다', () => {
+    expect(GROUP_GAP).toBe(12)
+    expect(middleBoxMax({ available: 676, ...blocks })).toBe(224)
+    expect(middleBoxMax({ available: 676, ...blocks })).toBeGreaterThanOrEqual(MIDDLE_MIN)
+  })
+
+  test('390x844 (안쪽 780) 은 328', () => {
+    expect(middleBoxMax({ available: 780, ...blocks })).toBe(328)
+  })
+
+  test('오류 안내 한 줄(약 56)이 더 붙어도 360x740 에서 바닥 이상', () => {
+    expect(middleBoxMax({ available: 676, topH: 194 + 56, bottomH: 234 })).toBe(168)
+  })
+
+  test('너무 좁으면 바닥(120)에서 멈춘다 (이때만 바깥 틀이 스크롤을 받는다)', () => {
+    expect(MIDDLE_MIN).toBe(120)
+    expect(middleBoxMax({ available: 400, ...blocks })).toBe(120)
+  })
+
+  test('측정이 하나라도 없으면 제한하지 않는다', () => {
+    expect(middleBoxMax({ available: null, ...blocks })).toBeUndefined()
+    expect(middleBoxMax({ available: 676, topH: null, bottomH: 234 })).toBeUndefined()
+    expect(middleBoxMax({ available: 676, topH: 194, bottomH: undefined })).toBeUndefined()
+    expect(middleBoxMax()).toBeUndefined()
   })
 })

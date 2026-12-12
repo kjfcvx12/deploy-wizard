@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { ActivityIndicator, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
+import { ActivityIndicator, KeyboardAvoidingView, Platform, RefreshControl, ScrollView, StyleSheet, View } from 'react-native'
 import { Text } from '../../src/components/Text'
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import { useAuth } from '../../src/auth/AuthProvider'
@@ -11,15 +11,13 @@ import ReportModal from '../../src/components/gallery/ReportModal'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Card, Notice } from '../../src/components/ui'
 import { galleryApi } from '../../src/gallery/api'
-import { canOpen, canReportListing, canWrite, errorText, feedbackCountText, isValidId, reportedText, showLoginButton } from '../../src/gallery/logic'
+import { MIDDLE_MIN, canOpen, canReportListing, canWrite, errorText, feedbackCountText, isValidId, middleBoxMax, reportedText, showLoginButton } from '../../src/gallery/logic'
 import { openListing } from '../../src/gallery/open'
 import { GALLERY_DETAIL_HELP } from '../../src/helpTopics'
 import { spacing, useColors, wrapAnywhere } from '../../src/theme'
 
 const NOT_FOUND_TEXT = '공개된 서비스가 없습니다. 주인이 공개를 껐거나 신고로 가려졌을 수 있습니다.'
 const OPEN_FAILED_TEXT = '주소를 열 수 없습니다'
-// 의견 상자의 최소 높이 - 위·아래 고정 부분이 커도 이 아래로는 줄이지 않고 바깥 스크롤이 받는다
-const MIDDLE_MIN = 160
 
 // 목록으로 돌아간다 (아래 화면이 없으면 갤러리 목록으로)
 function useLeave() {
@@ -190,10 +188,10 @@ function GalleryDetail({ g_l_id }) {
   // 위·아래 고정 묶음의 높이를 잰다 (같은 값이면 state 가 바뀌지 않아 다시 그리지 않는다)
   const onTopLayout = (event) => { setTopH(Math.round(event.nativeEvent.layout.height)) }
   const onBottomLayout = (event) => { setBottomH(Math.round(event.nativeEvent.layout.height)) }
-  // 의견 상자가 쓸 수 있는 최대 높이 - 측정이 하나라도 없으면 제한하지 않는다 (묶음 사이 간격은 둘)
-  const middleMax = available == null || topH == null || bottomH == null
-    ? undefined
-    : Math.max(MIDDLE_MIN, available - topH - bottomH - spacing.md * 2)
+  // 의견 상자가 쓸 수 있는 최대 높이 (계산과 예는 logic.js 의 middleBoxMax) - 측정이 하나라도 없으면 제한하지 않는다
+  const middleMax = middleBoxMax({ available, topH, bottomH })
+  // 아래 고정 묶음에 들어갈 것 - 로그인했으면 쓰기 폼, 로그아웃이고 서버가 로그인을 열었으면 [로그인], 그 밖은 안내 한 줄
+  let writeArea = null
 
   let body
   if (!detail) {
@@ -206,11 +204,23 @@ function GalleryDetail({ g_l_id }) {
       )
       : <ActivityIndicator accessibilityLabel="불러오는 중" size="large" color={colors.accent} style={styles.spinner} />
   } else {
+    if (canWrite({ signedIn })) {
+      writeArea = <FeedbackForm idPrefix="new" onSubmit={(values) => create(values)} />
+    } else if (showLoginButton({ config, status })) {
+      writeArea = (
+        <>
+          <Text style={[styles.metaText, { color: colors.muted }]}>로그인하면 의견을 쓸 수 있습니다.</Text>
+          <Button label="로그인" onPress={() => router.push('/login')} />
+        </>
+      )
+    } else if (status === 'signed_out') {
+      writeArea = <Text style={[styles.metaText, { color: colors.muted }]}>이 서버에서는 로그인할 수 없어 의견을 쓸 수 없습니다.</Text>
+    }
     const feedbacks = Array.isArray(detail.feedbacks) ? detail.feedbacks : []
     body = (
       <View style={[styles.stack, styles.fill]}>
         <View testID="gallery-top" onLayout={onTopLayout} style={styles.stack}>
-          <Card style={styles.stack}>
+          <Card style={styles.tight}>
             <Text accessibilityRole="header" style={[styles.title, wrapAnywhere, { color: colors.text }]}>{detail.title}</Text>
             <Text style={[styles.desc, wrapAnywhere, { color: colors.text }]}>{detail.description}</Text>
             <View style={styles.meta}>
@@ -235,7 +245,7 @@ function GalleryDetail({ g_l_id }) {
             <Text accessibilityRole="header" style={[styles.section, { color: colors.text }]}>의견</Text>
             <HelpButton {...GALLERY_DETAIL_HELP} />
           </View>
-          <ScrollView testID="gallery-feedbacks" nestedScrollEnabled style={styles.grow} contentContainerStyle={styles.stack}>
+          <ScrollView testID="gallery-feedbacks" nestedScrollEnabled keyboardShouldPersistTaps="handled" style={styles.grow} contentContainerStyle={styles.stack}>
             {feedbacks.length === 0
               ? <Text style={[styles.metaText, { color: colors.muted }]}>아직 의견이 없습니다.</Text>
               : feedbacks.map((item) => (
@@ -255,19 +265,9 @@ function GalleryDetail({ g_l_id }) {
         </Card>
 
         <View testID="gallery-bottom" onLayout={onBottomLayout}>
-          <Card style={styles.stack}>
+          <Card style={styles.tight}>
             <Text accessibilityRole="header" style={[styles.section, { color: colors.text }]}>의견 쓰기</Text>
-            {canWrite({ signedIn })
-              ? <FeedbackForm idPrefix="new" onSubmit={(values) => create(values)} />
-              : showLoginButton({ config, status }) && (
-                <>
-                  <Text style={[styles.metaText, { color: colors.muted }]}>로그인하면 의견을 쓸 수 있습니다.</Text>
-                  <Button label="로그인" onPress={() => router.push('/login')} />
-                </>
-              )}
-            {!canWrite({ signedIn }) && !showLoginButton({ config, status }) && status === 'signed_out' && (
-              <Text style={[styles.metaText, { color: colors.muted }]}>이 서버에서는 로그인할 수 없어 의견을 쓸 수 없습니다.</Text>
-            )}
+            {writeArea}
           </Card>
         </View>
       </View>
@@ -277,13 +277,17 @@ function GalleryDetail({ g_l_id }) {
   return (
     <>
       <Stack.Screen options={{ title: '서비스 상세' }} />
-      <FitScreen
-        testID="gallery-detail-scroll"
-        onAvailableHeight={setAvailable}
-        refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={colors.accent} colors={[colors.accent]} />}
-      >
-        {body}
-      </FitScreen>
+      {/* 키보드가 올라오면 쓰기 폼이 가려지지 않게 한다 (안드로이드는 화면 끝까지 그려서 기본 크기 조절이 안 먹을 수 있다 - 배포 상세와 같은 방식) */}
+      <KeyboardAvoidingView testID="keyboard-avoiding" behavior={Platform.OS === 'android' ? 'height' : undefined} style={styles.flex}>
+        <FitScreen
+          testID="gallery-detail-scroll"
+          onAvailableHeight={setAvailable}
+          keyboardShouldPersistTaps="handled"
+          refreshControl={<RefreshControl refreshing={pulling} onRefresh={onPull} tintColor={colors.accent} colors={[colors.accent]} />}
+        >
+          {body}
+        </FitScreen>
+      </KeyboardAvoidingView>
       {target && (
         <ReportModal title={target.kind === 'listing' ? '서비스 신고' : '의견 신고'} busy={busy} error={reportError} onSubmit={sendReport} onClose={closeReport} />
       )}
@@ -292,7 +296,10 @@ function GalleryDetail({ g_l_id }) {
 }
 
 const styles = StyleSheet.create({
+  flex: { flex: 1 },
   stack: { gap: spacing.md },
+  // 위·아래 고정 카드 - 안쪽 여백과 줄 간격을 줄여 360x740 에서도 한 화면에 맞춘다 (높이 계산은 logic.js 의 middleBoxMax)
+  tight: { gap: spacing.sm, padding: spacing.md },
   fill: { flexGrow: 1 },
   self: { alignSelf: 'flex-start' },
   row: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },

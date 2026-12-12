@@ -44,27 +44,36 @@ export default function FeedbackForm({ idPrefix, fixedKind = null, submitLabel =
   }
 
   const length = [...body.trim()].length
+  const count = (
+    <Text testID={`${idPrefix}-count`} style={[styles.count, { color: length > FEEDBACK_MAX ? colors.err : colors.muted }]}>{`${length}/${FEEDBACK_MAX}`}</Text>
+  )
   return (
     <View testID={`${idPrefix}-form`} style={styles.form}>
-      {!fixedKind && (
-        <View accessibilityRole="radiogroup" accessibilityLabel="의견 종류" style={styles.kinds}>
-          {FEEDBACK_KINDS.map((value) => {
-            const selected = kind === value
-            return (
-              <Pressable
-                key={value}
-                accessibilityRole="radio"
-                accessibilityState={{ checked: selected, disabled: busy }}
-                disabled={busy}
-                onPress={() => setKind(value)}
-                style={[styles.kind, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.infoBg : colors.surface }]}
-              >
-                <Text style={[styles.kindText, { color: selected ? colors.accent : colors.text }]}>{KIND_LABEL[value]}</Text>
-              </Pressable>
-            )
-          })}
-        </View>
-      )}
+      {/* 종류 고르기와 글자 수를 한 줄에 둔다 (답글은 종류가 없어 글자 수만) */}
+      <View style={styles.topRow}>
+        {!fixedKind && (
+          <View accessibilityRole="radiogroup" accessibilityLabel="의견 종류" style={styles.kinds}>
+            {FEEDBACK_KINDS.map((value) => {
+              const selected = kind === value
+              return (
+                <Pressable
+                  key={value}
+                  accessibilityRole="radio"
+                  accessibilityState={{ checked: selected, disabled: busy }}
+                  disabled={busy}
+                  onPress={() => setKind(value)}
+                  style={[styles.kind, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.infoBg : colors.surface }]}
+                >
+                  <Text style={[styles.kindText, { color: selected ? colors.accent : colors.text }]}>{KIND_LABEL[value]}</Text>
+                </Pressable>
+              )
+            })}
+          </View>
+        )}
+        {fixedKind && <View style={styles.kinds} />}
+        {count}
+      </View>
+      {/* 입력칸은 3줄까지만 커지고 그 안에서 스크롤한다 (화면을 밀어내지 않게) */}
       <TextInput
         style={[styles.input, { color: colors.text, backgroundColor: colors.bg, borderColor: colors.border }]}
         multiline
@@ -76,7 +85,6 @@ export default function FeedbackForm({ idPrefix, fixedKind = null, submitLabel =
         accessibilityLabel={fixedKind ? '답글 내용' : '의견 내용'}
         textAlignVertical="top"
       />
-      <Text testID={`${idPrefix}-count`} style={[styles.count, { color: length > FEEDBACK_MAX ? colors.err : colors.muted }]}>{`${length}/${FEEDBACK_MAX}`}</Text>
       {!!error && <Notice>{error}</Notice>}
       <View style={styles.actions}>
         <Button variant="primary" label={busy ? '보내는 중…' : submitLabel} onPress={submit} disabled={busy} style={styles.action} />
@@ -88,11 +96,12 @@ export default function FeedbackForm({ idPrefix, fixedKind = null, submitLabel =
 
 const styles = StyleSheet.create({
   form: { gap: spacing.sm },
-  kinds: { flexDirection: 'row', gap: spacing.sm },
-  kind: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.md },
+  topRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm },
+  kinds: { flex: 1, flexDirection: 'row', gap: spacing.sm },
+  kind: { flex: 1, minHeight: 44, borderWidth: 1, borderRadius: radius.md, alignItems: 'center', justifyContent: 'center', paddingHorizontal: spacing.sm },
   kindText: { fontSize: 14, fontWeight: '700' },
-  input: { minHeight: 72, maxHeight: 120, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderRadius: radius.md, fontSize: 15 },
-  count: { fontSize: 12, textAlign: 'right' },
+  input: { minHeight: 60, maxHeight: 76, paddingHorizontal: spacing.md, paddingVertical: spacing.sm, borderWidth: 1, borderRadius: radius.md, fontSize: 15, lineHeight: 20 },
+  count: { fontSize: 12, minWidth: 56, textAlign: 'right' },
   actions: { flexDirection: 'row', gap: spacing.sm },
   action: { flex: 1 },
 })

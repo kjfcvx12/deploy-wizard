@@ -118,3 +118,19 @@ export const reportedText = (counted) => (counted ? '신고했습니다. 여러 
 
 // 글쓰기 자리에 [로그인]을 보일지 - 로그아웃 상태이고 서버가 로그인을 열었을 때만 (웹 authNavLinkView 와 같다)
 export const showLoginButton = ({ config, status } = {}) => status === 'signed_out' && config?.login_available === true
+
+// 의견 상자(가운데)의 높이 계산 - 상세 화면은 위 고정 묶음·가운데 의견 상자·아래 고정 묶음을 한 화면에 맞춘다 (인시던트 상세와 같은 방식)
+// 상자의 바닥 높이 - 이보다 작아지면 상자를 더 줄이지 않고 바깥 틀이 스크롤을 받는다 (안전망)
+export const MIDDLE_MIN = 120
+// 묶음 사이 간격 (theme spacing.md)
+export const GROUP_GAP = 12
+
+// 의견 상자가 쓸 수 있는 최대 높이 - 측정값(사용 가능 높이·위·아래 묶음)이 하나라도 없으면 제한하지 않는다(undefined)
+// 계산 예 (로그인한 비주인, 설명 2줄, 의견 입력칸이 3줄 상한일 때): 위 194 + 아래 234 + 간격 24 = 452
+//  - 360x740 (안쪽 676): 676 - 452 = 224 -> 상자 224 (바닥 120 이상, 바깥 스크롤 없음)
+//  - 390x844 (안쪽 780): 780 - 452 = 328
+//  - 키보드가 올라와 안쪽이 400 으로 줄면: 400 - 452 < 120 -> 120 (이때만 바깥 틀이 스크롤)
+export function middleBoxMax({ available, topH, bottomH } = {}) {
+  if (![available, topH, bottomH].every((value) => Number.isFinite(value))) return undefined
+  return Math.max(MIDDLE_MIN, available - topH - bottomH - GROUP_GAP * 2)
+}
