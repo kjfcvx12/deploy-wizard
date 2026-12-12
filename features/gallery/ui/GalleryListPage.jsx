@@ -101,7 +101,6 @@ export default function GalleryListPage() {
         </ul>
       )}
 
-      {cards && error && <p className="notice err" role="alert">{error}</p>}
       {cards && more && (
         <div className="gallery-more">
           {moreError && <p className="notice err" role="alert">{moreError}</p>}

@@ -23,8 +23,8 @@ export default function FeedbackItem({ item, detail, signedIn, isTop, busy, onRe
       </div>
       <p className="fb-body">{item.body}</p>
       <div className="row fb-actions">
-        {canReplyFeedback(item, detail, isTop) && <button type="button" onClick={() => setReplying((open) => !open)} disabled={busy} aria-expanded={replying}>답글</button>}
-        {canHideFeedback(item, detail) && <button type="button" onClick={() => onHide(item)} disabled={busy}>숨기기</button>}
+        {canReplyFeedback(item, detail, isTop, signedIn) && <button type="button" onClick={() => setReplying((open) => !open)} disabled={busy} aria-expanded={replying}>답글</button>}
+        {canHideFeedback(item, detail, signedIn) && <button type="button" onClick={() => onHide(item)} disabled={busy}>숨기기</button>}
         {canReportFeedback(item, signedIn) && <button type="button" onClick={() => onReport(item)} disabled={busy}>신고</button>}
       </div>
       {replying && (

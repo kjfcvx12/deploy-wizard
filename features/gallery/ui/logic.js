@@ -85,11 +85,11 @@ export const canReportFeedback = (item, signedIn) => signedIn === true && !!item
 // 서비스 [이 서비스 신고]를 보일지 - 로그인했고 주인이 아닐 때만
 export const canReportListing = (detail, signedIn) => signedIn === true && !!detail && detail.is_owner !== true
 
-// 의견 [숨기기]를 보일지 - 주인에게, 아직 숨기지 않은 의견만
-export const canHideFeedback = (item, detail) => detail?.is_owner === true && !!item && item.hidden !== true
+// 의견 [숨기기]를 보일지 - 로그인한 주인에게, 아직 숨기지 않은 의견만 (로그아웃이면 주인 표시를 믿지 않는다)
+export const canHideFeedback = (item, detail, signedIn) => signedIn === true && detail?.is_owner === true && !!item && item.hidden !== true
 
-// 의견 [답글]을 보일지 - 주인에게, 숨기지 않은 맨 위 의견만 (답글에 답글은 없다)
-export const canReplyFeedback = (item, detail, isTop) => detail?.is_owner === true && isTop === true && !!item && item.hidden !== true
+// 의견 [답글]을 보일지 - 로그인한 주인에게, 숨기지 않은 맨 위 의견만 (답글에 답글은 없다)
+export const canReplyFeedback = (item, detail, isTop, signedIn) => signedIn === true && detail?.is_owner === true && isTop === true && !!item && item.hidden !== true
 
 // 상태 배지 색 - 운영 중은 초록, 응답 없음은 빨강, 멈춤·모름은 회색
 export const stateBadgeClass = (state) => (state === 'running' ? 'ok' : state === 'unresponsive' ? 'err' : '')

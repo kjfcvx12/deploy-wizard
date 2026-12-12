@@ -132,18 +132,22 @@ test('canReportListing: signed in and not the owner', () => {
   assert.equal(canReportListing(null, true), false)
 })
 
-test('canHideFeedback: owner only, visible items only', () => {
-  assert.equal(canHideFeedback({ hidden: false }, { is_owner: true }), true)
-  assert.equal(canHideFeedback({ hidden: true }, { is_owner: true }), false)
-  assert.equal(canHideFeedback({ hidden: false }, { is_owner: false }), false)
-  assert.equal(canHideFeedback({ hidden: false }, null), false)
+test('canHideFeedback: signed-in owner only, visible items only', () => {
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: true }, true), true)
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: true }, false), false)
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: true }), false)
+  assert.equal(canHideFeedback({ hidden: true }, { is_owner: true }, true), false)
+  assert.equal(canHideFeedback({ hidden: false }, { is_owner: false }, true), false)
+  assert.equal(canHideFeedback({ hidden: false }, null, true), false)
 })
 
-test('canReplyFeedback: owner only, top-level visible items only', () => {
-  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, true), true)
-  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, false), false)
-  assert.equal(canReplyFeedback({ hidden: true }, { is_owner: true }, true), false)
-  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: false }, true), false)
+test('canReplyFeedback: signed-in owner only, top-level visible items only', () => {
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, true, true), true)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, true, false), false)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, true), false)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: true }, false, true), false)
+  assert.equal(canReplyFeedback({ hidden: true }, { is_owner: true }, true, true), false)
+  assert.equal(canReplyFeedback({ hidden: false }, { is_owner: false }, true, true), false)
 })
 
 test('stateBadgeClass: running ok, unresponsive err, rest neutral', () => {

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 
-import { loginPathFor } from '@features/auth/ui/authLogic.js'
+import { authNavLinkView } from '@features/auth/ui/authLogic.js'
 import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import { openModal } from '@features/accounts/ui/modal.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
@@ -20,13 +20,19 @@ const NOT_FOUND_TEXT = '공개된 서비스가 없습니다. 주인이 공개를
 // 신고가 접수됐다는 안내 - 같은 사람의 두 번째 신고는 세지 않는다
 const reportedText = (counted) => (counted ? '신고했습니다. 여러 사람이 신고하면 자동으로 가려집니다.' : '이미 신고한 항목입니다.')
 
-// 공개 상세 (로그인 없이 열린다) - 소개·상태·[열기]와 의견·답글. 로그인하면 쓰기·신고, 주인이면 숨기기·답글
+// 공개 상세 (로그인 없이 열린다) - 번호가 바뀌면 안쪽 화면을 key 로 새로 만든다: 같은 Route 라 컴포넌트가 그대로 남으면
+// 옛 번호를 붙든 요청(다시 받기·신고·숨기기)이 새 번호 화면에 옛 내용을 덮어쓰고 쓰던 답글 글도 남기 때문이다. 번호가 이상하면 요청 없이 안내
 export default function GalleryDetailPage() {
   const { g_l_id } = useParams()
+  if (!isValidId(g_l_id)) return <NotFoundNotice text={NOT_FOUND_TEXT} />
+  return <GalleryDetailInner key={g_l_id} g_l_id={g_l_id} />
+}
+
+// 한 서비스의 상세 - 소개·상태·[열기]와 의견·답글. 로그인하면 쓰기·신고, 주인이면 숨기기·답글. 화면이 사라지면(alive=false) 늦게 온 응답은 버린다
+function GalleryDetailInner({ g_l_id }) {
   const location = useLocation()
-  const { status } = useAuth()
+  const { config, status } = useAuth()
   const signedIn = status === 'signed_in'
-  const validId = isValidId(g_l_id)
 
   const [detail, setDetail] = useState(null)
   const [notFound, setNotFound] = useState(false)
@@ -48,7 +54,6 @@ export default function GalleryDetailPage() {
 
   // 상세를 받는다 - 늦게 온 응답은 버리고, 이미 받은 것은 그대로 둔 채 갈아 끼운다. 없는 목록(404)이면 안내 화면
   const load = async () => {
-    if (!validId) return
     const id = ++loadSeq.current
     try {
       const data = await galleryApi.detail(g_l_id)
@@ -67,17 +72,8 @@ export default function GalleryDetailPage() {
     }
   }
 
-  // 다른 목록을 열면 이전 목록의 내용을 비운다
-  useEffect(() => {
-    setDetail(null)
-    setNotFound(false)
-    setError('')
-    setNotice('')
-    setActionError('')
-  }, [g_l_id])
-
-  // 목록이 바뀌거나 로그인 상태가 바뀌면 다시 받는다 (내 의견·주인 표시가 달라진다)
-  useEffect(() => { load() }, [g_l_id, signedIn])
+  // 처음 열 때와 로그인 상태가 바뀔 때 받는다 (내 의견·주인 표시가 달라진다)
+  useEffect(() => { load() }, [signedIn])
 
   // 한 번에 하나만 보내는 요청 틀 - 끝나면 상세를 다시 받는다
   const run = async (action) => {
@@ -144,7 +140,7 @@ export default function GalleryDetailPage() {
     await create(values, item.f_id)
   }
 
-  if (!validId || notFound) return <NotFoundNotice text={NOT_FOUND_TEXT} />
+  if (notFound) return <NotFoundNotice text={NOT_FOUND_TEXT} />
   if (!detail) {
     return error
       ? <div className="gallery-error"><p className="notice err" role="alert">{error}</p><button type="button" onClick={() => { load() }}>다시 시도</button></div>
@@ -152,6 +148,7 @@ export default function GalleryDetailPage() {
   }
 
   const feedbacks = Array.isArray(detail.feedbacks) ? detail.feedbacks : []
+  const loginLink = authNavLinkView({ config, status, path: location.pathname + location.search })
   return (
     <>
       <p className="small back-link"><Link to="/gallery">← 갤러리</Link></p>
@@ -174,7 +171,7 @@ export default function GalleryDetailPage() {
         </div>
       </section>
 
-      {error && <p className="notice err" role="alert">{`새로 받지 못했습니다 :${error}`}</p>}
+      {error && <p className="notice err" role="alert">{`새로 받지 못했습니다: ${error}`}</p>}
       {actionError && <p className="notice err" role="alert">{actionError}</p>}
       {notice && <p className="notice ok" role="status">{notice}</p>}
 
@@ -200,7 +197,9 @@ export default function GalleryDetailPage() {
         <h2>의견 쓰기</h2>
         {canWrite({ signedIn })
           ? <FeedbackForm idPrefix="new" onSubmit={(values) => create(values)} />
-          : status === 'signed_out' && <p className="muted">로그인하면 의견을 쓸 수 있습니다. <Link to={loginPathFor(location.pathname + location.search)}>로그인</Link></p>}
+          : status === 'signed_out' && (
+            <p className="muted">로그인하면 의견을 쓸 수 있습니다.{loginLink && <> <Link to={loginLink.to}>{loginLink.label}</Link></>}</p>
+          )}
       </section>
 
       <ReportDialog
