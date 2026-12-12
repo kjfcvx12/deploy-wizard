@@ -8,6 +8,7 @@ import { HELP_TOPICS as AUTH, loginHelpLines } from '../../features/auth/ui/help
 import { HELP_TOPICS as DEPLOYS, STOPPED_COST_LINE, repoInputHelpLines } from '../../features/deploys/ui/helpTopics.js'
 import { HELP_TOPICS as ENVVARS, envHelpLines } from '../../features/envvars/ui/helpTopics.js'
 import { HELP_TOPICS as EXPLAINS } from '../../features/explains/ui/helpTopics.js'
+import { HELP_TOPICS as GALLERY } from '../../features/gallery/ui/helpTopics.js'
 import { HELP_TOPICS as INCIDENTS } from '../../features/incidents/ui/helpTopics.js'
 import { HELP_TOPICS as NOTIFICATIONS } from '../../features/notifications/ui/helpTopics.js'
 import { NOTIFICATION_KINDS, NOTIFICATION_KIND_LABEL, KIND_HINT, MAIL_HINT, PUSH_HINT_WEB } from '../../features/notifications/ui/constants.js'
@@ -15,7 +16,7 @@ import { HELP_TOPICS as PRICING, scalingHelpLines } from '../../features/pricing
 
 const REGISTRIES = {
   accounts: ACCOUNTS, advice: ADVICE, auth: AUTH, deploys: DEPLOYS, envvars: ENVVARS,
-  explains: EXPLAINS, incidents: INCIDENTS, notifications: NOTIFICATIONS, pricing: PRICING,
+  explains: EXPLAINS, gallery: GALLERY, incidents: INCIDENTS, notifications: NOTIFICATIONS, pricing: PRICING,
 }
 
 test('기능마다 도움말 항목은 이름·제목·문단이 비어 있지 않고 주제 이름이 겹치지 않는다', () => {
@@ -102,6 +103,12 @@ test('로그인 도움말: 로그인 단추가 있을 때만 소개, 로그인 �
   assert.deepEqual(loginHelpLines(true, true), [intro, off])
   assert.deepEqual(loginHelpLines(false, true), [off])
   assert.deepEqual(loginHelpLines(false, false), [])
+})
+
+test('갤러리 도움말: 목록·상세·공개 카드 세 주제', () => {
+  assert.deepEqual(Object.keys(GALLERY).sort(), ['detail', 'list', 'publish'])
+  assert.equal(helpLabel(GALLERY, 'publish'), '도움말: 갤러리 공개')
+  assert.ok(GALLERY.publish.lines.some((line) => line.includes('끄면')))
 })
 
 test('문장·질문형 제목은 명사형으로 바뀌었다 (계정 도움말 제목 포함)', () => {
