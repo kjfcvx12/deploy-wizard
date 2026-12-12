@@ -14,7 +14,7 @@
 | M5 | 실패해도 죽지 않는다 | ✅ 완료 (2026-09-22 실제 테스트) | 망가뜨린 레포에서 원인이 한국어로 나온다 |
 | M6 | 사용자의 GitHub·AWS 권한 받기 | 🟨 **같은 계정 기준 실제 검증 완료**(2026-12-06: 위임 역할로 private 레포 빌드·배포·`running` HTTP 200, 템플릿 v5) · **다른(두 번째) AWS 계정은 미검증** | 내 계정이 아닌 곳에, private 레포로 배포 |
 | M7 | RDS 자동 생성 | ✅ 2026-12-08~09 실제 합격 (위임 역할, Node 앱이 설정 없이 `running`·SSL 접속) · `keep` 정리 수정(v7)도 실제 확인 | DB 쓰는 앱이 무설정으로 뜬다 |
-| M8 | 프론트+백 동시 배포 | 🟨 코드 있음 · 실제 AWS 미확인 (2026-12-09, 아래 "M8") | 풀스택 레포가 통째로 뜬다 |
+| M8 | 프론트+백 동시 배포 | ✅ 2026-12-12 실제 합격 (private 시험 레포, 한 주소에서 화면+API, DB 저장·멈춤/다시 켜기 후 유지·삭제, 아래 "M8") | 풀스택 레포가 통째로 뜬다 |
 | M9 | 운영 비서 | 🟨 **실제 AWS 확인**(2026-12-06: 불량 릴리스 감지·설명·앱 안 알림·자동 되돌리기→`resolved`, 응답 없음·프로세스 종료 시험 — `docs/fault-drills.md`) · SMTP·FCM·Expo **미검증** · 앱 화면(인시던트·알림·설정)은 있고 실제 기기 미확인 | 죽였을 때 알림이 오고 복구된다 |
 | M10 | 학습 모드 | ⬜ | |
 | M11 | 쇼케이스 갤러리 | ⬜ | |
@@ -93,13 +93,14 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 - **M7 후속 (멀티 유저 배포 전 필수)**: 이름에 소유 구분을 넣거나 `d_id` 를 다시 쓰지 않게 한다 - 멀티 유저 모드에서 `DELETE /api/me` 가 DB 기록(`d_id`)을 지운 뒤 같은 번호가 다른 사람에게 다시 배정되면, AWS 에 남은 `dw-db-<d_id>`·스냅샷·비밀 이름과 겹친다 (현재는 `leftover_database_resources` 로 알리기만 한다).
 - **남은 것 (2026-12-09)**: ①②③ `keep` 삭제의 서비스 정리 멈춤·로그 문구·`snapshot` 확인 문구는 2026-12-09 수정(템플릿 v7), 같은 날 실제 확인(`keep` 삭제 → 규칙 회수 → 약 9분 뒤 서비스 `INACTIVE`, 로드밸런서도 사라짐). ④ 웹 DB 화면은 2026-12-09 브라우저로 확인(문구·버튼 문제 5건 수정). 앱 실제 기기·다크 모드는 미확인. ⑤ 새 계정 첫 RDS 의 서비스 연결 역할, `publish_template.py --yes`(새 사용자용 템플릿 공개).
 
-## M8 - 프론트+백 동시 배포 (2026-12-09 코드, 실제 AWS 미확인)
+## M8 - 프론트+백 동시 배포 (2026-12-09 코드, 2026-12-12 실제 합격)
 
 설계 [`superpowers/specs/2026-12-09-fullstack-design.md`](./superpowers/specs/2026-12-09-fullstack-design.md), 계획 [`superpowers/plans/2026-12-09-fullstack.md`](./superpowers/plans/2026-12-09-fullstack.md), 브랜치 `feat/fullstack`. Task 0~11(`features/stacks`, 파이프라인의 세 번 빌드, 분석 응답·배포 생성의 `app_mode`, 웹·앱·MCP 선택)과 문서까지. 구조는 [`architecture.md`](./architecture.md) "화면 + 백엔드 함께 배포", 기록과 숫자는 [`worklog/2026-12-09.md`](./worklog/2026-12-09.md).
 
 - **확인한 것**: `pytest`·`npm run test:web`·`npm run build`·앱 `jest`·`expo export`(가짜 값). 내 PC Docker 로 합친 이미지를 띄우는 `scripts/stack_local_check.py`(요금 없음)는 Task 6 에서 OK 49 / FAIL 0, 문서 정리 때의 재실행은 PC 메모리 부족으로 중단돼 끝내지 못했다.
 - **하지 않은 것**: 실제 AWS 배포 (Express 가 합친 이미지를 `18080`·`/__dw_health` 로 받는지, 멈춤→다시 켜기→삭제), 실제 브라우저·실제 기기의 "화면 + API" 영역, 실제 LLM 으로 만든 백엔드 Dockerfile 과 합치기.
-- **남은 것 (Task 13, 소유자 승인 필요)**: GitHub 시험 레포(React(Vite) + FastAPI + PostgreSQL)를 만들고 요금이 나가는 실제 배포로 항목 저장 → [멈춤]·[다시 켜기] 뒤 유지 → 삭제.
+- ~~남은 것 (Task 13)~~ 2026-12-12 끝남 (아래): GitHub 시험 레포(React(Vite) + FastAPI + PostgreSQL)를 만들고 요금이 나가는 실제 배포로 항목 저장 → [멈춤]·[다시 켜기] 뒤 유지 → 삭제.
+- **실제 합격 (2026-12-12, d_id 24)**: private 레포 `kjfcvx12/deploy-test-app-fullstack`(React Vite + FastAPI + PostgreSQL)를 MCP 로 함께 배포 → `running`, 한 주소에서 화면·`/api`·화면 경로 새로고침·이동 주소의 `/api` 복원 확인, 화면에서 항목 추가가 RDS 에 저장, [멈춤]→[다시 켜기] 뒤 항목 2개 유지, 삭제(`drop`) 뒤 남은 요금 리소스 없음. 기록 [`worklog/2026-12-12.md`](./worklog/2026-12-12.md). 아직 안 한 것: 실제 LLM 이 만든 백엔드 Dockerfile 과 합치기, Node 백엔드·CRA 프론트 실제 배포, 실제 기기.
 
 ## 다음에 할 일
 
