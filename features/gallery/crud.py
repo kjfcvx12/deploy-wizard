@@ -100,6 +100,16 @@ class Gallery_Crud:
         return result.scalars().all()
 
 
+    # 여러 목록의 의견 전부 - 오래된 것부터, 숨김도 포함 (보이는 수는 services 가 센다)
+    @staticmethod
+    async def crud_feedback_list_by_listings(db:AsyncSession, g_l_ids:list[int]) -> list[Feedback]:
+        if not g_l_ids:
+            return []
+
+        result=await db.execute(select(Feedback).where(Feedback.g_l_id.in_(g_l_ids)).order_by(Feedback.f_id.asc()))
+        return result.scalars().all()
+
+
     # 의견 상태 바꾸기 (visible|hidden)
     @staticmethod
     async def crud_feedback_set_status(db:AsyncSession, db_feedback:Feedback, status:str) -> Feedback:
@@ -139,6 +149,18 @@ class Gallery_Crud:
     @staticmethod
     async def crud_feedback_count_recent_in_listing(db:AsyncSession, u_id:int, g_l_id:int, since:datetime) -> int:
         query=select(func.count(Feedback.f_id)).where(Feedback.u_id == u_id, Feedback.g_l_id == g_l_id, Feedback.created_at >= since)
+        result=await db.execute(query)
+        return result.scalar_one()
+
+
+    # 사용자가 since 이후에 쓴 가장 오래된 의견의 시각 (g_l_id 를 주면 그 목록만) - 없으면 None (다시 시도까지 남은 초 계산용)
+    @staticmethod
+    async def crud_feedback_oldest_since(db:AsyncSession, u_id:int, since:datetime, g_l_id:int|None=None) -> datetime | None:
+        query=select(func.min(Feedback.created_at)).where(Feedback.u_id == u_id, Feedback.created_at >= since)
+
+        if g_l_id is not None:
+            query=query.where(Feedback.g_l_id == g_l_id)
+
         result=await db.execute(query)
         return result.scalar_one()
 

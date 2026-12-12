@@ -356,12 +356,12 @@ async def test_hidden_feedback_visible_only_to_author_and_owner(client):
     await feedback_make(g_l_id, a, body="그 답글", parent_id=f_b)
     f_c=await feedback_make(g_l_id, c, body="보이는 의견")
 
-    # 방문자(토큰 없음)·다른 사용자 - 보이는 것만, 의견 수도 보이는 것만
+    # 방문자(토큰 없음)·다른 사용자 - 보이는 것만, 의견 수도 보이는 것만 (숨긴 부모의 답글도 빠진다)
     for headers in ({}, auth_header(c)):
         detail=(await client.get(f"/api/gallery/{g_l_id}", headers=headers)).json()
         assert [item["f_id"] for item in detail["feedbacks"]] == [f_c]
         assert "숨긴 의견" not in str(detail) and "그 답글" not in str(detail)
-        assert detail["feedback_count"] == 2
+        assert detail["feedback_count"] == 1
 
     # 작성자 - 자기 숨긴 의견은 hidden=true 로 보이고, 부모가 숨겨졌으니 주인 답글은 안 보인다
     b_view=(await client.get(f"/api/gallery/{g_l_id}", headers=auth_header(b))).json()

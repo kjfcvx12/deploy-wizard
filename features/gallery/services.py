@@ -1,4 +1,5 @@
-from datetime import datetime, timezone
+import math
+from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
@@ -6,15 +7,17 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.database import get_db
 from shared.masking import mask_text
+from shared.settings import settings
 
+from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 from features.deploys.services import Deploy_Service
 
 from features.gallery.crud import Gallery_Crud
 from features.gallery.labels import gallery_label_build
 from features.gallery.models import Gallery_Listing, Feedback
-from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine,
-                                     GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX)
+from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Feedback_Create, Report_Create,
+                                     GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
 
 
 # 한 쪽에 싣는 카드 수와, 걸러져 모자랄 때 한 번에 더 읽는 줄 수
@@ -29,6 +32,22 @@ MESSAGE_NOT_FOUND="공개된 서비스가 없습니다"
 MESSAGE_NOT_PUBLIC="이 배포는 공개 중이 아닙니다"
 MESSAGE_PAT_GALLERY="개인 토큰으로는 갤러리 공개 설정을 바꿀 수 없습니다. 로그인해서 바꿔 주세요"
 MESSAGE_UNPUBLISHED="공개를 껐습니다. 이 서비스에 달린 의견도 함께 지워졌습니다"
+MESSAGE_PAT_WRITE="개인 토큰으로는 갤러리에 쓸 수 없습니다. 로그인해서 써 주세요"
+MESSAGE_BLOCKED="차단된 계정이라 의견을 쓰거나 신고할 수 없습니다. 문의가 필요하면 운영자에게 알려 주세요"
+MESSAGE_HIDDEN_LOCKED="신고로 숨겨진 서비스는 공개를 끄거나 고칠 수 없습니다. 운영자가 확인할 때까지 기다려 주세요"
+MESSAGE_REPLY_OWNER_ONLY="답글은 이 서비스의 주인만 달 수 있습니다"
+MESSAGE_REPLY_DEPTH="답글에는 답글을 달 수 없습니다. 원래 의견에 답글을 달아 주세요"
+MESSAGE_PARENT_NOT_FOUND="답글을 달 의견이 없습니다"
+MESSAGE_PARENT_OTHER="다른 서비스의 의견에는 답글을 달 수 없습니다"
+MESSAGE_FEEDBACK_NOT_FOUND="의견이 없습니다"
+MESSAGE_OWN_LISTING_REPORT="내 서비스는 신고할 수 없습니다"
+MESSAGE_HIDE_OWNER_ONLY="서비스 주인만 의견을 숨길 수 있습니다"
+MESSAGE_HIDDEN_DONE="의견을 숨겼습니다"
+
+# 의견 쓰기 상한의 창 - 하루, 한 목록에서 1분에 3개
+GALLERY_DAILY_WINDOW=timedelta(days=1)
+GALLERY_BURST_WINDOW=timedelta(minutes=1)
+GALLERY_BURST_MAX=3
 
 
 class Gallery_Service:
@@ -90,6 +109,56 @@ class Gallery_Service:
         return Auth_Service.services_auth_require_access(user, MESSAGE_PAT_GALLERY)
 
 
+    # 로그인한(액세스 토큰) 쓴 사람의 u_id - 개인 토큰은 403, 토큰이 없으면 401 (의견·신고·숨김 공용)
+    @staticmethod
+    def services_gallery_writer_id(user:Current_User) -> int:
+        return Auth_Service.services_auth_require_access(user, MESSAGE_PAT_WRITE)
+
+
+    # 이 의견이 숨겨졌는가 - 자기가 숨김이거나 부모가 숨김 (읽기·의견 수·신고가 모두 이 규칙을 쓴다)
+    @staticmethod
+    def services_gallery_feedback_hidden(feedback:Feedback, by_id:dict[int, Feedback]) -> bool:
+        parent=by_id.get(feedback.parent_id) if feedback.parent_id is not None else None
+        return feedback.status == 'hidden' or (parent is not None and parent.status == 'hidden')
+
+
+    # 목록마다 공개 화면이 보여 주는 의견 수 - 숨기지 않은 의견과, 부모도 숨기지 않은 답글
+    @staticmethod
+    def services_gallery_feedback_counts(feedbacks:list[Feedback], g_l_ids:list[int]) -> dict[int, int]:
+        counts={g_l_id: 0 for g_l_id in g_l_ids}
+        by_id={feedback.f_id: feedback for feedback in feedbacks}
+
+        for feedback in feedbacks:
+            if feedback.g_l_id in counts and not Gallery_Service.services_gallery_feedback_hidden(feedback, by_id):
+                counts[feedback.g_l_id]+=1
+
+        return counts
+
+
+    # 목록들의 의견 수를 DB 에서 읽어 센다
+    @staticmethod
+    async def services_gallery_counts(db:AsyncSession, g_l_ids:list[int]) -> dict[int, int]:
+        feedbacks=await Gallery_Crud.crud_feedback_list_by_listings(db, g_l_ids)
+        return Gallery_Service.services_gallery_feedback_counts(feedbacks, g_l_ids)
+
+
+    # 공개 중인 목록 찾기 - 없음·숨김·삭제된 배포는 404. (목록 줄, 배포 정보, 카드 상태)를 돌려준다
+    @staticmethod
+    async def services_gallery_listing_visible(db:AsyncSession, g_l_id:int) -> tuple[Gallery_Listing, dict, str]:
+        db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+        if db_listing is None or db_listing.hidden_at is not None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
+
+        info=(await Deploy_Service.services_deploy_gallery_info(db, [db_listing.d_id])).get(db_listing.d_id)
+        state=Gallery_Service.services_gallery_state(info)
+
+        if state is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
+
+        return db_listing, info, state
+
+
     # 공개 목록 - 최신순 최대 20장. 숨김·죽은 배포를 거르고, 모자라면 다음 묶음을 더 읽어 채운다
     @staticmethod
     async def services_gallery_list(db:AsyncSession, after:int | None) -> list[Gallery_Card]:
@@ -119,7 +188,7 @@ class Gallery_Service:
                 if len(rows) < GALLERY_BATCH_SIZE:
                     break
 
-            counts=await Gallery_Crud.crud_feedback_count_visible(db, [row.g_l_id for row, _info, _state in picked])
+            counts=await Gallery_Service.services_gallery_counts(db, [row.g_l_id for row, _info, _state in picked])
             return [Gallery_Service.services_gallery_card(row, info, state, counts[row.g_l_id]) for row, info, state in picked]
 
         except HTTPException:
@@ -136,10 +205,9 @@ class Gallery_Service:
         labels=gallery_label_build(owner_u_id, [feedback.u_id for feedback in feedbacks])
         by_id={feedback.f_id: feedback for feedback in feedbacks}
 
-        # 이 의견이 숨겨졌는가 - 자기가 숨김이거나 부모가 숨김
+        # 이 의견이 숨겨졌는가
         def is_hidden(feedback:Feedback) -> bool:
-            parent=by_id.get(feedback.parent_id) if feedback.parent_id is not None else None
-            return feedback.status == 'hidden' or (parent is not None and parent.status == 'hidden')
+            return Gallery_Service.services_gallery_feedback_hidden(feedback, by_id)
 
         # 보는 사람에게 보이는가
         def is_shown(feedback:Feedback) -> bool:
@@ -167,19 +235,9 @@ class Gallery_Service:
     @staticmethod
     async def services_gallery_detail(db:AsyncSession, g_l_id:int, viewer_u_id:int | None) -> Gallery_Detail:
         try:
-            db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
-
-            if db_listing is None or db_listing.hidden_at is not None:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
-
-            info=(await Deploy_Service.services_deploy_gallery_info(db, [db_listing.d_id])).get(db_listing.d_id)
-            state=Gallery_Service.services_gallery_state(info)
-
-            if state is None:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
-
+            db_listing, info, state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
             feedbacks=await Gallery_Crud.crud_feedback_list_by_listing(db, g_l_id)
-            count=(await Gallery_Crud.crud_feedback_count_visible(db, [g_l_id]))[g_l_id]
+            count=Gallery_Service.services_gallery_feedback_counts(feedbacks, [g_l_id])[g_l_id]
             card=Gallery_Service.services_gallery_card(db_listing, info, state, count)
             tree=Gallery_Service.services_gallery_feedback_tree(feedbacks, db_listing.u_id, viewer_u_id)
 
@@ -199,7 +257,7 @@ class Gallery_Service:
         if db_listing is None:
             return Gallery_Mine(is_public=False)
 
-        count=(await Gallery_Crud.crud_feedback_count_visible(db, [db_listing.g_l_id]))[db_listing.g_l_id]
+        count=(await Gallery_Service.services_gallery_counts(db, [db_listing.g_l_id]))[db_listing.g_l_id]
         return Gallery_Mine(is_public=True, g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description,
                             state=Gallery_Service.services_gallery_state(info) or 'stopped', feedback_count=count,
                             hidden=db_listing.hidden_at is not None)
@@ -238,6 +296,9 @@ class Gallery_Service:
 
                 db_listing=await Gallery_Crud.crud_listing_create(db, {"d_id": d_id, "u_id": u_id, "published_at": Gallery_Service.services_gallery_now(), **data})
             else:
+                if db_listing.hidden_at is not None:
+                    raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_HIDDEN_LOCKED)
+
                 await Gallery_Crud.crud_listing_update(db, db_listing, data)
 
             await db.commit()
@@ -267,6 +328,9 @@ class Gallery_Service:
             if db_listing is None:
                 raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_PUBLIC)
 
+            if db_listing.hidden_at is not None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_HIDDEN_LOCKED)
+
             await Gallery_Crud.crud_listing_delete(db, db_listing.g_l_id)
             await db.commit()
             return {"message": MESSAGE_UNPUBLISHED}
@@ -278,3 +342,169 @@ class Gallery_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"공개 끄기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 차단된 사용자면 403
+    @staticmethod
+    async def services_gallery_block_check(db:AsyncSession, u_id:int) -> None:
+        if await Gallery_Crud.crud_block_get(db, u_id) is not None:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MESSAGE_BLOCKED)
+
+
+    # 쓰기 상한 한 가지 검사 - 창 안에 limit 개 이상 썼으면 429 와 다시 시도까지 남은 초 (Retry-After 헤더 포함)
+    @staticmethod
+    def services_gallery_limit_check(count:int, limit:int, oldest:datetime | None, window:timedelta, now:datetime, label:str) -> None:
+        if count < limit:
+            return None
+
+        wait=window if oldest is None else oldest + window - now
+        seconds=max(1, math.ceil(wait.total_seconds()))
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=f"{label} {seconds}초 뒤에 다시 시도해 주세요",
+                            headers={"Retry-After": str(seconds)})
+
+
+    # 의견 쓰기 - 차단 403 → 목록 404 → 답글 규칙 → 하루·1분 상한 429 → 저장. 본문은 마스킹해서 저장하고 읽기 모양으로 돌려준다
+    @staticmethod
+    async def services_gallery_feedback_create(db:AsyncSession, g_l_id:int, u_id:int, body:Feedback_Create) -> Gallery_Feedback_Read:
+        try:
+            await Gallery_Service.services_gallery_block_check(db, u_id)
+            db_listing, _info, _state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
+
+            # 답글은 이 목록의 주인만, 같은 목록의 최상위 의견에만 (한 단계)
+            if body.parent_id is not None:
+                if u_id != db_listing.u_id:
+                    raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MESSAGE_REPLY_OWNER_ONLY)
+
+                parent=await Gallery_Crud.crud_feedback_get(db, body.parent_id)
+
+                if parent is None:
+                    raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_PARENT_NOT_FOUND)
+                if parent.g_l_id != g_l_id:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_PARENT_OTHER)
+                if parent.parent_id is not None:
+                    raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_REPLY_DEPTH)
+
+            now=Gallery_Service.services_gallery_now()
+            day_since=now - GALLERY_DAILY_WINDOW
+            Gallery_Service.services_gallery_limit_check(await Gallery_Crud.crud_feedback_count_since(db, u_id, day_since), settings.gallery_feedback_daily_max,
+                                                         await Gallery_Crud.crud_feedback_oldest_since(db, u_id, day_since), GALLERY_DAILY_WINDOW, now,
+                                                         "하루에 쓸 수 있는 의견 수를 넘었습니다.")
+            burst_since=now - GALLERY_BURST_WINDOW
+            Gallery_Service.services_gallery_limit_check(await Gallery_Crud.crud_feedback_count_recent_in_listing(db, u_id, g_l_id, burst_since), GALLERY_BURST_MAX,
+                                                         await Gallery_Crud.crud_feedback_oldest_since(db, u_id, burst_since, g_l_id), GALLERY_BURST_WINDOW, now,
+                                                         "너무 빨리 쓰고 있습니다.")
+
+            # 본문은 믿지 않는 입력 - 비밀처럼 생긴 값은 가리고 길이 상한에 맞춘다 (하드 룰 6)
+            new_feedback=await Gallery_Crud.crud_feedback_create(db, {"g_l_id": g_l_id, "u_id": u_id, "kind": body.kind, "body": mask_text(body.body)[:GALLERY_FEEDBACK_MAX],
+                                                                      "parent_id": body.parent_id, "created_at": now})
+            feedbacks=await Gallery_Crud.crud_feedback_list_by_listing(db, g_l_id)
+            labels=gallery_label_build(db_listing.u_id, [feedback.u_id for feedback in feedbacks])
+            result=Gallery_Feedback_Read(f_id=new_feedback.f_id, kind=new_feedback.kind, body=new_feedback.body, author_label=labels[u_id],
+                                         created_at=new_feedback.created_at, hidden=False, mine=True, replies=[])
+            await db.commit()
+            return result
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"의견 쓰기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 신고 이유 정리 - 없으면 None, 있으면 마스킹하고 길이 상한에 맞춘다
+    @staticmethod
+    def services_gallery_reason(body:Report_Create | None) -> str | None:
+        if body is None or body.reason is None:
+            return None
+
+        return mask_text(body.reason)[:GALLERY_REASON_MAX]
+
+
+    # 의견 신고 - 서로 다른 신고자가 기준 수가 되면 의견이 숨겨진다. 같은 사용자의 두 번째는 200 이지만 세지 않는다
+    @staticmethod
+    async def services_gallery_feedback_report(db:AsyncSession, f_id:int, u_id:int, body:Report_Create | None) -> dict:
+        try:
+            await Gallery_Service.services_gallery_block_check(db, u_id)
+            db_feedback=await Gallery_Crud.crud_feedback_get(db, f_id)
+
+            if db_feedback is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_FEEDBACK_NOT_FOUND)
+
+            await Gallery_Service.services_gallery_listing_visible(db, db_feedback.g_l_id)
+            feedbacks=await Gallery_Crud.crud_feedback_list_by_listing(db, db_feedback.g_l_id)
+
+            # 이미 숨겨진(또는 숨긴 부모의 답글) 의견은 공개 화면에 없으니 신고할 수 없다
+            if Gallery_Service.services_gallery_feedback_hidden(db_feedback, {feedback.f_id: feedback for feedback in feedbacks}):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_FEEDBACK_NOT_FOUND)
+
+            counted=await Gallery_Crud.crud_feedback_report_create(db, f_id, u_id, Gallery_Service.services_gallery_reason(body))
+
+            if counted and await Gallery_Crud.crud_feedback_report_count(db, f_id) >= settings.gallery_auto_hide_reports:
+                await Gallery_Crud.crud_feedback_set_status(db, db_feedback, 'hidden')
+
+            await db.commit()
+            return {"counted": counted}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"의견 신고 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 목록 신고(피싱 방어) - 주인은 400, 서로 다른 신고자가 기준 수가 되면 목록이 숨겨진다 (hidden_at)
+    @staticmethod
+    async def services_gallery_listing_report(db:AsyncSession, g_l_id:int, u_id:int, body:Report_Create | None) -> dict:
+        try:
+            await Gallery_Service.services_gallery_block_check(db, u_id)
+            db_listing, _info, _state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
+
+            if db_listing.u_id == u_id:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_OWN_LISTING_REPORT)
+
+            counted=await Gallery_Crud.crud_listing_report_create(db, g_l_id, u_id, Gallery_Service.services_gallery_reason(body))
+
+            if counted and await Gallery_Crud.crud_listing_report_count(db, g_l_id) >= settings.gallery_auto_hide_reports:
+                await Gallery_Crud.crud_listing_update(db, db_listing, {"hidden_at": Gallery_Service.services_gallery_now()})
+
+            await db.commit()
+            return {"counted": counted}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"서비스 신고 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 의견 숨기기 - 그 목록의 주인만 (남의 목록은 403). 이미 숨겼으면 그대로 200, 부모를 숨기면 답글은 읽을 때 같이 가려진다
+    @staticmethod
+    async def services_gallery_feedback_hide(db:AsyncSession, f_id:int, u_id:int) -> dict:
+        try:
+            db_feedback=await Gallery_Crud.crud_feedback_get(db, f_id)
+
+            if db_feedback is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_FEEDBACK_NOT_FOUND)
+
+            db_listing, _info, _state=await Gallery_Service.services_gallery_listing_visible(db, db_feedback.g_l_id)
+
+            if db_listing.u_id != u_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MESSAGE_HIDE_OWNER_ONLY)
+
+            await Gallery_Crud.crud_feedback_set_status(db, db_feedback, 'hidden')
+            await db.commit()
+            return {"message": MESSAGE_HIDDEN_DONE}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"의견 숨기기 실패 :{mask_text(str(e))[:200]}")

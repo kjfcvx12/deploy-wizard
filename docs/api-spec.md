@@ -812,7 +812,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 - 푸시: `EXPO_PUSH_URL` 로 기기마다 `{to, title, body, data:{link}}` 한 건씩 100건 묶음 POST (제한 시간 `EXPO_PUSH_TIMEOUT_SECONDS`, 10초). 본문은 120자 이하 한 줄이고 로그 원문은 넣지 않는다. 응답 표의 `details.error == "DeviceNotRegistered"` 인 기기는 지운다.
 - 느린 SMTP·Expo 가 흐름을 붙잡지 않는다 - 헬스 감시 경로의 복구 알림과 파이프라인·폴링·웹훅의 알림은 백그라운드 태스크로 보낸다. 어떤 채널이 실패해도 인시던트 처리·파이프라인·폴링은 멈추지 않는다.
 
-## Gallery (M11 - 공개 목록·상세, 주인의 공개 켜기·끄기. 의견·신고는 다음 작업)
+## Gallery (M11 - 공개 목록·상세, 주인의 공개 켜기·끄기, 의견 쓰기·신고·숨김)
 
 | Method | Endpoint | 인증 | 설명 | 성공 |
 |--------|----------|------|------|------|
@@ -821,15 +821,30 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | GET | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 내 공개 상태와 의견 수 (배포 상세용) | 200 `Gallery_Mine` |
 | PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}` | 200 `Gallery_Mine` |
 | DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |
+| POST | `/api/gallery/{g_l_id}/feedbacks` | 로그인 | 의견 쓰기, 본문 `{kind: "comment"\|"suggestion", body, parent_id?}`. `parent_id` 가 있으면 그 목록의 주인만(답글) | 201 `Gallery_Feedback_Read` |
+| POST | `/api/feedbacks/{f_id}/report` | 로그인 | 의견 신고, 본문 `{reason?}`(본문을 통째로 빼도 됨) | 200 `{ "counted": bool }` |
+| POST | `/api/gallery/{g_l_id}/report` | 로그인 | 서비스(목록) 신고, 본문 `{reason?}` | 200 `{ "counted": bool }` |
+| POST | `/api/feedbacks/{f_id}/hide` | 로그인(그 목록의 주인) | 의견·답글 숨기기 (되돌리기 없음) | 200 `{ "message": "의견을 숨겼습니다" }` |
 
 - **공개 두 경로는 `AUTH_ENABLED` 와 상관없이 토큰 없이 열린다** (`PUBLIC_PATHS`). `services_auth_current_user` 를 쓰지 않는다. 응답은 허용 목록 스키마(`Gallery_Card`·`Gallery_Detail`)뿐이라 레포 주소·오류·로그·계정/AWS 번호·이메일·Google 이름·`d_id`·`u_id` 는 나가지 않는다.
 - **주인 세 경로는 로그인(액세스 토큰)이 꼭 필요하다** - `AUTH_ENABLED=false` 에서도 마찬가지(토큰이 없으면 401 `로그인이 필요합니다`). 개인 토큰(MCP)으로는 403 `개인 토큰으로는 갤러리 공개 설정을 바꿀 수 없습니다. 로그인해서 바꿔 주세요`. 남의 배포·없는 배포·삭제된 배포는 404 `해당 id의 배포가 없습니다`.
 - 켜기(`PUT`): 처음 켤 때는 내 배포가 `running` 이고 `endpoint` 가 있어야 한다 - 아니면 409 `실행 중인 서비스만 공개할 수 있습니다. …`. 이미 켜져 있으면 제목·소개만 고치고(멈춘 뒤에도 가능) `g_l_id` 와 `published_at` 은 그대로다. 제목(1~60자)·소개(1~200자)는 앞뒤 공백을 떼고, 비었거나 넘으면 422(한국어). 저장 전에 `mask_text` 를 거친다(토큰 모양 문자열은 `****`). 끄면 줄이 지워져 다시 켜면 새 `g_l_id` 이고 의견은 이어지지 않는다. 안 켜진 배포를 끄면 404 `이 배포는 공개 중이 아닙니다`.
 - 카드 `state`(읽을 때 배포 상태로 판정 - 삭제 훅 없음): 배포가 `deleting`·`deleted` 면 목록에서 빠지고 상세는 404 `공개된 서비스가 없습니다`. `running` 이면서 `health_state=unhealthy` 면 `unresponsive`(응답 없음), 그 밖의 `running` 은 `running`, 그 밖(`stopped`·`failed`·`needs_input` 등)은 `stopped`(멈춤 배지).
 - `url`(열기 주소)은 사용자가 적은 값이 아니라 **배포의 `endpoint`** 만 쓴다(저장 형태가 https 면 그대로, 아니면 `https://` 를 붙인다). `state` 가 `running` 일 때만 채워지고 `stopped`·`unresponsive` 면 `null`.
-- 숨겨진 목록(`hidden_at`)은 목록·공개 상세에서 모두 빠지고(상세 404, 주인이 봐도 404), 주인의 `GET /api/deploys/{d_id}/gallery` 에만 `hidden: true` 로 보인다.
+- 숨겨진 목록(`hidden_at`)은 목록·공개 상세에서 모두 빠지고(상세 404, 주인이 봐도 404), 주인의 `GET /api/deploys/{d_id}/gallery` 에만 `hidden: true` 로 보인다. **숨겨진 목록은 주인이 끄거나(`DELETE`) 고칠 수(`PUT`) 없다** - 409 `신고로 숨겨진 서비스는 공개를 끄거나 고칠 수 없습니다. 운영자가 확인할 때까지 기다려 주세요` (끄고 다시 켜서 숨김을 푸는 우회를 막는다).
 - 목록은 숨김·죽은 배포를 거르고도 20장이 모자라면 다음 묶음을 더 읽어 채운다. 다음 쪽은 마지막 카드의 `g_l_id` 를 `after` 로 보낸다.
-- 의견: 오래된 것부터, 주인 답글(`parent_id`)은 부모의 `replies` 안에 묶인다. 작성자 이름은 `주인`, 나머지는 그 목록 안에서 처음 나온 순서대로 `사용자 1`, `사용자 2` … (이메일·이름은 쓰지 않는다). 숨긴 의견(과 숨긴 부모의 답글)은 방문자에게 아예 안 나가고, 작성자와 주인에게만 `hidden: true` 로 나간다. `feedback_count` 는 보이는(숨기지 않은) 의견과 답글 수다.
+- 의견: 오래된 것부터, 주인 답글(`parent_id`)은 부모의 `replies` 안에 묶인다. 작성자 이름은 `주인`, 나머지는 그 목록 안에서 처음 나온 순서대로 `사용자 1`, `사용자 2` … (이메일·이름은 쓰지 않는다). 숨긴 의견(과 숨긴 부모의 답글)은 방문자에게 아예 안 나가고, 작성자와 주인에게만 `hidden: true` 로 나간다. `feedback_count`(카드·상세·내 상태 모두)는 **공개 화면이 보여 주는 수**다 - 숨기지 않은 의견과, 부모도 숨기지 않은 답글만 센다(숨긴 부모의 답글은 빠진다).
+
+### 의견 쓰기·신고·숨김 (Task 3)
+
+- **네 경로 모두 로그인(액세스 토큰)이 꼭 필요하다** - `AUTH_ENABLED=false` 에서도 마찬가지(토큰이 없으면 401 `로그인이 필요합니다`). 개인 토큰(MCP)으로는 403 `개인 토큰으로는 갤러리에 쓸 수 없습니다. 로그인해서 써 주세요`.
+- 대상이 보이지 않으면(없음·숨겨진 목록·삭제 중/삭제된 배포) 404 `공개된 서비스가 없습니다`. 의견 id 가 없거나(숨기거나 부모가 숨겨져 공개 화면에 없는 의견은 신고 시) 404 `의견이 없습니다`.
+- **의견 쓰기**: 본문은 앞뒤 공백을 떼고 1~500자(아니면 422 한국어), `kind` 는 `comment|suggestion`(아니면 422). 저장 전에 `mask_text`(토큰 모양은 `****`)를 거치고 HTML 은 해석하지 않고 글자 그대로 저장한다. 응답은 방금 쓴 의견의 `Gallery_Feedback_Read`(`mine: true`, `hidden: false`, `replies: []`).
+  - 답글(`parent_id`): 그 목록의 주인만 - 아니면 403 `답글은 이 서비스의 주인만 달 수 있습니다`. 없는 부모 404 `답글을 달 의견이 없습니다`, 다른 목록의 의견이 부모면 400 `다른 서비스의 의견에는 답글을 달 수 없습니다`, 답글에 답글은 400 `답글에는 답글을 달 수 없습니다. 원래 의견에 답글을 달아 주세요` (트리는 한 단계).
+  - 차단된 사용자(`gallery_blocks`): 403 `차단된 계정이라 의견을 쓰거나 신고할 수 없습니다. 문의가 필요하면 운영자에게 알려 주세요` (의견 쓰기와 두 신고 모두).
+  - 상한: 사용자당 하루(최근 24시간) `settings.gallery_feedback_daily_max`(기본 20)개, 한 목록에서 같은 사용자 1분에 3개. 넘으면 429 와 `Retry-After`(초) 헤더, 본문 `하루에 쓸 수 있는 의견 수를 넘었습니다. N초 뒤에 다시 시도해 주세요` 또는 `너무 빨리 쓰고 있습니다. N초 뒤에 다시 시도해 주세요` (N = 가장 오래된 의견이 창을 벗어나기까지 남은 초).
+- **신고**(`/feedbacks/{f_id}/report`, `/gallery/{g_l_id}/report`): 사용자당 대상당 한 번. `reason` 은 없거나 `null` 이어도 되지만 적었다면 공백뿐은 422, 200자 초과 422, 저장 전에 마스킹한다. 처음 신고면 `{"counted": true}`, **같은 사용자의 두 번째 신고는 200 `{"counted": false}`** 로 세지 않는다. 서로 다른 신고자가 `settings.gallery_auto_hide_reports`(기본 3)명이 되면 의견은 `status='hidden'`, 서비스는 `hidden_at`=지금 (목록·상세에서 사라지고 주인의 `GET /api/deploys/{d_id}/gallery` 에 `hidden: true`). 주인이 자기 서비스를 신고하면 400 `내 서비스는 신고할 수 없습니다`.
+- **숨기기**(`/feedbacks/{f_id}/hide`): 그 목록의 주인만 - 남의 목록의 의견이면 403 `서비스 주인만 의견을 숨길 수 있습니다`. 이미 숨긴 의견에 또 해도 200. 부모를 숨기면 그 답글도 읽을 때 같이 가려진다(공개 화면·`feedback_count` 에서 빠짐). 주인 답글도 숨길 수 있다.
 
 ### `Gallery_Card` (목록 한 장 - 키는 이것뿐)
 ```json
