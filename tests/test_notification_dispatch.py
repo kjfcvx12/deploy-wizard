@@ -84,6 +84,20 @@ def test_dispatch_mail_configured_needs_host_and_to(monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_dispatch_mail_send_reply_goes_to_dead_address_and_marks_auto(smtp, monkeypatch):
+    await dispatch_mail_send("제목", "본문")
+    message=smtp.instances[0].sent[0]
+    assert message["Reply-To"] == "noreply@example.invalid"
+    assert message["Auto-Submitted"] == "auto-generated"
+
+    smtp.instances=[]
+    monkeypatch.setattr(settings, "mail_reply_to", "")
+    await dispatch_mail_send("제목", "본문")
+    message=smtp.instances[0].sent[0]
+    assert message["Reply-To"] is None and message["Auto-Submitted"] == "auto-generated"
+
+
+@pytest.mark.asyncio
 async def test_dispatch_mail_send_uses_starttls_login_and_subject(smtp):
     await dispatch_mail_send("[배포 마법사] my-api 문제", "본문 한 줄")
 

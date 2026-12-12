@@ -141,6 +141,8 @@ class Settings(BaseSettings):
     mail_password:str|None=Field(None, alias="MAIL_PASSWORD")
     mail_from:str|None=Field(None, alias="MAIL_FROM")
     mail_to:str|None=Field(None, alias="MAIL_TO")
+    # 답장 주소 - 받은 사람이 [답장]을 눌러도 나한테 오지 않게 없는 주소를 둔다. 빈 값이면 답장 주소를 넣지 않는다
+    mail_reply_to:str=Field("noreply@example.invalid", alias="MAIL_REPLY_TO")
     # SMTP 접속·전송 제한 시간(초) - 느린 메일 서버가 알림 흐름을 오래 붙잡지 않게
     mail_timeout_seconds:int=Field(10, alias="MAIL_TIMEOUT_SECONDS")
 

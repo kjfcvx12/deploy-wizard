@@ -86,6 +86,11 @@ async def dispatch_mail_send(subject:str, body:str, to:str|None=None) -> None:
     message["Subject"]=dispatch_oneline(subject)
     message["From"]=settings.mail_from or settings.mail_user or recipients[0]
     message["To"]=", ".join(recipients)
+
+    # 사람이 답장할 메일이 아니라는 표시 - 답장은 없는 주소로 가고, 자동 응답 프로그램은 답하지 않는다
+    if settings.mail_reply_to:
+        message["Reply-To"]=dispatch_oneline(settings.mail_reply_to)
+    message["Auto-Submitted"]="auto-generated"
     message.set_content(body)
 
     await asyncio.to_thread(dispatch_mail_send_blocking, message)
