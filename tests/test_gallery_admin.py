@@ -7,9 +7,8 @@ from shared.database import AsyncSessionLocal
 from shared.settings import settings
 
 from auth_helpers import auth_header
-from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make
-from test_gallery_api import users_make
-from test_gallery_feedback import extra_users, scene_make, post_feedback, report_feedback, report_listing, feedback_row, listing_row
+from gallery_helpers import (db_reset, deploy_make, listing_make, feedback_make, users_make, extra_users, rows_count, scene_make,
+                             post_feedback, report_feedback, report_listing, feedback_row, listing_row)
 
 
 # M11 Task 4 - 운영자 함수와 scripts/gallery_admin.py (A 가 주인, B 가 방문자, 시험 DB 만 쓴다)
@@ -86,7 +85,6 @@ async def test_blocked_user_report_routes_403(client):
     assert listing_report.status_code == 403 and "차단" in listing_report.json()["detail"]
 
     from features.gallery.models import Feedback_Report, Listing_Report
-    from test_gallery_api import rows_count
 
     assert await rows_count(Feedback_Report) == 0 and await rows_count(Listing_Report) == 0
 
@@ -128,7 +126,6 @@ async def test_unhide_and_hide_listing(client):
 
     # 신고는 지우지 않는다
     from features.gallery.models import Listing_Report
-    from test_gallery_api import rows_count
 
     assert await rows_count(Listing_Report) == 1
     assert (await admin_call("services_gallery_admin_unhide_listing", g_l_id))["changed"] is False
@@ -187,7 +184,6 @@ async def test_script_without_yes_changes_nothing(client, capsys):
     assert "--yes" in out
 
     from features.gallery.models import Gallery_Block
-    from test_gallery_api import rows_count
 
     assert await rows_count(Gallery_Block) == 0
     assert (await feedback_row(f_id)).status == "hidden"

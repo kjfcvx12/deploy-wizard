@@ -7,7 +7,7 @@ from shared.database import AsyncSessionLocal
 from shared.settings import settings
 
 from auth_helpers import make_user, auth_header
-from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make
+from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make, users_make, rows_count
 
 
 # M11 Task 5 - 계정 삭제 정리(forget_user)와 죽은 목록 청소(sweep)
@@ -22,12 +22,6 @@ async def client(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
-
-
-# 표의 줄 수
-async def rows_count(model) -> int:
-    async with AsyncSessionLocal() as db:
-        return (await db.execute(select(func.count()).select_from(model))).scalar_one()
 
 
 # 배포 상태를 바꾼다
@@ -54,12 +48,6 @@ async def feedback_ids() -> list[int]:
 
     async with AsyncSessionLocal() as db:
         return sorted((await db.execute(select(Feedback.f_id))).scalars().all())
-
-
-# 사용자 a, b 를 만든다
-async def users_make() -> tuple[int, int]:
-    async with AsyncSessionLocal() as db:
-        return await make_user(db, "a@example.com"), await make_user(db, "b@example.com")
 
 
 # 사용자 정리 - 내 목록(남의 의견 포함)과 남의 목록에 쓴 내 의견은 지우고, 내 목록에 달린 남의 의견은 목록과 함께 지우되 남의 목록의 남의 의견은 둔다

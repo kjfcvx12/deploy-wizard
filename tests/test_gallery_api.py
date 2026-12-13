@@ -7,14 +7,11 @@ from shared.database import AsyncSessionLocal
 from shared.settings import settings
 
 from auth_helpers import make_user, auth_header
-from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make
+from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make, users_make, deploy_set, rows_count, publish, EMAIL_A, EMAIL_B, BODY
 
 
 # M11 Task 2 - 공개 목록·상세, 주인의 공개 켜기·끄기 (로그인을 켠 모드, 사용자 A 가 주인, B 가 방문자)
 
-EMAIL_A="a@example.com"
-EMAIL_B="b@example.com"
-BODY={"title": "내 서비스", "description": "한 줄 소개입니다"}
 CARD_KEYS={"g_l_id", "title", "description", "language", "url", "state", "published_at", "feedback_count"}
 
 
@@ -27,37 +24,6 @@ async def client(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
-
-
-# 사용자 A·B 를 만든다 - 반환: (A, B)
-async def users_make() -> tuple[int, int]:
-    async with AsyncSessionLocal() as db:
-        a=await make_user(db, EMAIL_A)
-        b=await make_user(db, EMAIL_B)
-
-    return a, b
-
-
-# 배포 행 하나의 열을 바꾼다
-async def deploy_set(d_id:int, **values) -> None:
-    from features.deploys.models import Deploy
-
-    async with AsyncSessionLocal() as db:
-        db_deploy=(await db.execute(select(Deploy).where(Deploy.d_id == d_id))).scalars().first()
-        for key, value in values.items():
-            setattr(db_deploy, key, value)
-        await db.commit()
-
-
-# 표의 줄 수
-async def rows_count(model) -> int:
-    async with AsyncSessionLocal() as db:
-        return (await db.execute(select(func.count()).select_from(model))).scalar_one()
-
-
-# 공개 켜기 - 주인이 PUT
-async def publish(client, d_id:int, u_id:int, body:dict=BODY):
-    return await client.put(f"/api/deploys/{d_id}/gallery", json=body, headers=auth_header(u_id))
 
 
 # 토큰 없이도 목록이 열린다 (켬 모드)

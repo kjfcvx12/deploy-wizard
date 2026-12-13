@@ -8,8 +8,8 @@ from shared.database import AsyncSessionLocal
 from shared.settings import settings
 
 from auth_helpers import make_user, auth_header
-from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make
-from test_gallery_api import users_make, deploy_set, rows_count, publish
+from gallery_helpers import (db_reset, deploy_make, listing_make, feedback_make, users_make, extra_users, deploy_set, rows_count, publish, clock_fix, scene_make,
+                             post_feedback, report_feedback, report_listing, feedback_row, listing_row, listing_set)
 
 
 # M11 Task 3 - 의견 쓰기·신고·숨김과 자동 숨김 (로그인을 켠 모드, 사용자 A 가 주인, B 가 방문자)
@@ -23,75 +23,6 @@ async def client(monkeypatch):
 
     async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as c:
         yield c
-
-
-# 사용자를 더 만든다 - 반환: [u_id, ...]
-async def extra_users(*emails:str) -> list[int]:
-    async with AsyncSessionLocal() as db:
-        return [await make_user(db, email) for email in emails]
-
-
-# 시계를 고정한다 - 반환: 시계 상자(["now"] 를 바꾸면 시간이 간다)
-def clock_fix(monkeypatch):
-    from features.gallery.services import Gallery_Service
-
-    clock={"now": Gallery_Service.services_gallery_now()}
-    monkeypatch.setattr(Gallery_Service, "services_gallery_now", staticmethod(lambda: clock["now"]))
-    return clock
-
-
-# 주인 A 의 공개 목록 하나 - 반환: (a, b, d_id, g_l_id)
-async def scene_make() -> tuple[int, int, int, int]:
-    a, b=await users_make()
-    d_id=await deploy_make(a)
-    g_l_id=await listing_make(d_id, a)
-    return a, b, d_id, g_l_id
-
-
-# 의견 쓰기
-async def post_feedback(client, g_l_id:int, u_id:int, body:str="좋은 서비스네요", kind:str="comment", parent_id:int|None=None):
-    payload={"kind": kind, "body": body}
-    if parent_id is not None:
-        payload["parent_id"]=parent_id
-
-    return await client.post(f"/api/gallery/{g_l_id}/feedbacks", json=payload, headers=auth_header(u_id))
-
-
-# 의견 신고
-async def report_feedback(client, f_id:int, u_id:int, payload:dict|None=None):
-    return await client.post(f"/api/feedbacks/{f_id}/report", json=payload if payload is not None else {}, headers=auth_header(u_id))
-
-
-# 목록 신고
-async def report_listing(client, g_l_id:int, u_id:int, payload:dict|None=None):
-    return await client.post(f"/api/gallery/{g_l_id}/report", json=payload if payload is not None else {}, headers=auth_header(u_id))
-
-
-# 의견 한 줄을 DB 에서 읽는다
-async def feedback_row(f_id:int):
-    from features.gallery.models import Feedback
-
-    async with AsyncSessionLocal() as db:
-        return (await db.execute(select(Feedback).where(Feedback.f_id == f_id))).scalars().first()
-
-
-# 목록 한 줄을 DB 에서 읽는다
-async def listing_row(g_l_id:int):
-    from features.gallery.models import Gallery_Listing
-
-    async with AsyncSessionLocal() as db:
-        return (await db.execute(select(Gallery_Listing).where(Gallery_Listing.g_l_id == g_l_id))).scalars().first()
-
-
-# 목록 한 줄의 열을 바꾼다
-async def listing_set(g_l_id:int, **values) -> None:
-    from features.gallery.models import Gallery_Listing
-
-    async with AsyncSessionLocal() as db:
-        db_listing=(await db.execute(select(Gallery_Listing).where(Gallery_Listing.g_l_id == g_l_id))).scalars().first()
-        for key, value in values.items():
-            setattr(db_listing, key, value)
-        await db.commit()
 
 
 # 의견 쓰기 - 저장 전에 마스킹하고 읽기 모양으로 돌려준다
