@@ -137,21 +137,26 @@ function GalleryDetailInner({ g_l_id }) {
     openModal(hideDialog.current)
   }
 
-  // 확인 창의 [숨기기] - 성공하면 다시 받는다. 요청이 실제로 돌았을 때만 창을 닫는다
+  // 확인 창의 [숨기기] - 창은 안내·오류를 띄우기 전에 닫는다 (열린 모달 밖은 초점이 가지 않아 안내로 초점을 옮길 수 없다). 요청이 실제로 돌았을 때만 닫는다
   const hide = async () => {
-    if (!hideTarget) return
-    const ran = await run(async () => {
+    const item = hideTarget
+    if (!item) return
+    await run(async () => {
+      let failure = ''
       try {
-        await galleryApi.feedbackHide(hideTarget.f_id)
-        if (!alive.current) return true
-        setNotice('의견을 숨겼습니다.')
-        await load()
+        await galleryApi.feedbackHide(item.f_id)
       } catch (e) {
-        if (alive.current) setActionError(errorText(e))
+        failure = errorText(e)
       }
-      return true
+      hideDialog.current?.close()
+      if (!alive.current) return
+      if (failure) {
+        setActionError(failure)
+        return
+      }
+      setNotice('의견을 숨겼습니다.')
+      await load()
     })
-    if (ran !== null) hideDialog.current?.close()
   }
 
   // 주인의 답글 - 폼이 오류를 보이도록 던진다

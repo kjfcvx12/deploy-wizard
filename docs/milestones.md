@@ -107,7 +107,7 @@ Google 로그인(`features/auth`)·토큰 회전·`current_user`·개인 토큰(
 설계 [`superpowers/specs/2026-12-12-gallery-design.md`](./superpowers/specs/2026-12-12-gallery-design.md), 계획 [`superpowers/plans/2026-12-12-gallery.md`](./superpowers/plans/2026-12-12-gallery.md). 표 5개와 공개 API·의견·신고·차단·운영자 스크립트·정리(`features/gallery`), 웹 화면(목록·상세·배포 상세 공개 카드), 앱 화면까지. 구조는 [`architecture.md`](./architecture.md) "공개 갤러리", 기록은 [`worklog/2026-12-12.md`](./worklog/2026-12-12.md).
 
 - **확인한 것**: `pytest`(갤러리 파일 단위와 전체), `npm run test:web`, `npm run build`, 앱 `jest`·`expo export --platform web`(숫자는 [`worklog/2026-12-12.md`](./worklog/2026-12-12.md)). 웹은 시험용 서버·DB 로 브라우저 확인 17가지(320·390·1280px, 밝게·어둡게, 로그아웃 방문자·주인·사용자 3명, 신고·숨김·XSS 글자 그대로 표시)를 했고 코드 결함은 없었다. 마지막 전체 리뷰에서 나온 고칠 것(숨기기 확인 창, 3번째 신고자의 안내 유실, 공개 끄기 문구, 폰 폭 상단 바 구분선, 차단 사용자의 공개 켜기, 앱 시험 보강)은 2026-12-13 에 고쳤다.
-- **하지 않은 것**: 인터넷 너머 **실제 두 번째 사람**의 접속(서버 공개 전), **실제 폰·앱 기기**(키보드·한 화면 맞춤 포함), 키보드 순서·스크린 리더, 768px, 실제 Google 로그인으로 여러 사용자, **실제 DB 에서 `scripts/gallery_admin.py`**, 앱 다크 모드, [더 보기] 쪽 넘김(20개 초과 목록).
+- **하지 않은 것**: 인터넷 너머 **실제 두 번째 사람**의 접속(서버 공개 전), **실제 폰·앱 기기**(키보드·한 화면 맞춤 포함), 키보드 순서·스크린 리더, 768px, 실제 Google 로그인으로 여러 사용자, **실제 DB 에서 `scripts/gallery_admin.py`**, 앱 다크 모드, [더 보기] 쪽 넘김(20개 초과 목록), 마지막 수정 뒤 새로 넣은 웹 `HideDialog`·안내로 초점 옮기기·640px 이하 상단 바 구분선 숨김 CSS 의 **브라우저 확인**(빌드와 논리 시험만 했다).
 - **서버를 공개할 때 할 것**: 프록시·ALB 뒤에서는 `TRUSTED_PROXY_HEADER` 를 꼭 켜고 그 헤더를 프록시가 덮어쓰게 한다 ([`deploy-ops.md`](./deploy-ops.md)). 안 켜면 모든 방문자가 한 키라 공개 읽기 상한(분당 60회)이 전체 공통이 된다.
 - **이 단계에서 뺀 것**: AI 의견 정리(digest)·요금제 ([`app-web/07-community-and-plans.md`](./app-web/07-community-and-plans.md)).
 
