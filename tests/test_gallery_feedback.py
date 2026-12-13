@@ -501,3 +501,32 @@ async def test_feedback_with_pat_forbidden(client, monkeypatch):
     from features.gallery.models import Feedback
 
     assert await rows_count(Feedback) == 0
+
+
+# 차단된 사용자는 공개 켜기·고치기도 못 한다 (403) - 공개 끄기는 스스로 내리는 것이라 막지 않는다
+@pytest.mark.asyncio
+async def test_blocked_user_cannot_publish_or_edit_but_can_unpublish(client):
+    from features.gallery.crud import Gallery_Crud
+    from features.gallery.models import Gallery_Listing
+
+    a, _b=await users_make()
+    d_id=await deploy_make(a)
+
+    async with AsyncSessionLocal() as db:
+        await Gallery_Crud.crud_block_create(db, a, "도배")
+        await db.commit()
+
+    response=await publish(client, d_id, a)
+    assert response.status_code == 403
+    assert "차단" in response.json()["detail"]
+    assert await rows_count(Gallery_Listing) == 0
+
+    # 이미 공개 중이던 목록은 고칠 수 없지만 스스로 내릴 수는 있다
+    g_l_id=await listing_make(d_id, a, title="처음 제목")
+    response=await publish(client, d_id, a, {"title": "바꾼 제목", "description": "소개"})
+    assert response.status_code == 403
+    assert (await listing_row(g_l_id)).title == "처음 제목"
+
+    response=await client.delete(f"/api/deploys/{d_id}/gallery", headers=auth_header(a))
+    assert response.status_code == 200
+    assert await rows_count(Gallery_Listing) == 0

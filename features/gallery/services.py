@@ -317,6 +317,8 @@ class Gallery_Service:
     @staticmethod
     async def services_gallery_publish(db:AsyncSession, d_id:int, u_id:int, body:Gallery_Publish) -> Gallery_Mine:
         try:
+            # 차단된 사용자는 새로 공개하거나 고칠 수 없다 (공개 끄기는 스스로 내리는 일이라 막지 않는다)
+            await Gallery_Service.services_gallery_block_check(db, u_id)
             await Deploy_Service.services_deploy_get_owned(db, d_id, u_id)
             info=(await Deploy_Service.services_deploy_gallery_info(db, [d_id]))[d_id]
             # 제목·소개는 믿지 않는 입력 - 비밀처럼 생긴 값은 가리고 길이 상한에 맞춘다 (하드 룰 6)
