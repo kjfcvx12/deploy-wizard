@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 
 import { FEEDBACK_KINDS, FEEDBACK_MAX, KIND_LABEL } from './constants.js'
-import { errorText, validateFeedback } from './logic.js'
+import { errorText, trimmedLength, validateFeedback } from './logic.js'
 
 // 의견 쓰기 폼 - 종류(댓글·개선 제안)와 본문. 답글(fixedKind)에는 종류 선택이 없다. 보내는 중에는 다시 보낼 수 없다
 // onSubmit({kind, body}) 는 Promise - 실패하면 이 폼이 오류를 보이고 내용을 남긴다
@@ -41,7 +41,7 @@ export default function FeedbackForm({ idPrefix, fixedKind = null, submitLabel =
     }
   }
 
-  const length = [...body.trim()].length
+  const length = trimmedLength(body)
   return (
     <form className="fb-form" onSubmit={submit}>
       {!fixedKind && (

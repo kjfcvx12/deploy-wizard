@@ -8,11 +8,8 @@ import HelpButton from '@shared/ui/HelpButton.jsx'
 import { galleryMine, galleryPublish, galleryUnpublish } from './api.js'
 import { DESCRIPTION_MAX, TITLE_MAX } from './constants.js'
 import { HELP_TOPICS } from './helpTopics.js'
-import { errorText, feedbackCountText, listingPath, publishCardState, publishFormChanged, stateBadgeClass, stateLabel, validatePublish } from './logic.js'
+import { errorText, feedbackCountText, listingPath, publishCardState, publishFormChanged, stateBadgeClass, stateLabel, trimmedLength, validatePublish } from './logic.js'
 import UnpublishDialog from './UnpublishDialog.jsx'
-
-// 글자 수 (앞뒤 공백 제외, 서버와 같은 글자 단위)
-const countOf = (value) => [...value.trim()].length
 
 // 배포 상세의 갤러리 공개 카드 - 공개 켜기·수정·끄기. 로그인하지 않았으면 서버를 부르지 않는다
 // 내 공개 상태는 열릴 때와 로그인 상태가 바뀔 때 한 번만 받는다(폴링 없음). 부모가 배포 번호를 key 로 걸어 번호가 바뀌면 새로 만든다
@@ -74,7 +71,7 @@ export default function PublishCard({ deploy }) {
   }, [deploy.status, signedIn, load])
 
   const view = publishCardState({ deployStatus: deploy.status, mine, signedIn })
-  const length = { title: countOf(title), description: countOf(description) }
+  const length = { title: trimmedLength(title), description: trimmedLength(description) }
 
   // 수정 시작 - 공개 중인 값을 폼에 채운다
   const startEdit = () => {
@@ -87,7 +84,7 @@ export default function PublishCard({ deploy }) {
 
   // 서버를 부르는 일을 한 번에 하나만 - 끝나면 상태를 다시 받는다 (409·404 는 숨김·삭제로 상태가 달라졌을 수 있어 다시 받는다)
   const run = async (action, done) => {
-    if (sending.current) return false
+    if (sending.current) return null
     sending.current = true
     setBusy(true)
     setError('')
@@ -113,6 +110,7 @@ export default function PublishCard({ deploy }) {
     if (sending.current) return
     const problem = validatePublish({ title, description })
     if (problem) {
+      setNotice('')
       setError(problem)
       return
     }
@@ -130,14 +128,15 @@ export default function PublishCard({ deploy }) {
 
   // 끄기 확인 창의 [공개 끄기]
   const unpublish = async () => {
-    await run(
+    const ran = await run(
       () => galleryUnpublish(d_id),
       () => {
         setEditing(false)
         setNotice('공개를 껐습니다.')
       },
     )
-    dialog.current?.close()
+    // 요청이 실제로 돌았을 때만 닫는다 (이미 가고 있는 요청이 있어 건너뛰었다면 창을 둔다)
+    if (ran !== null) dialog.current?.close()
   }
 
   const loginLink = authNavLinkView({ config, status, path: location.pathname + location.search })

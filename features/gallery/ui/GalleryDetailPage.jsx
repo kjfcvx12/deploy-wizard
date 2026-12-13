@@ -11,6 +11,7 @@ import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
 import { galleryApi } from './api.js'
 import FeedbackForm from './FeedbackForm.jsx'
 import FeedbackItem from './FeedbackItem.jsx'
+import HideDialog from './HideDialog.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
 import { canOpen, canReportListing, canWrite, errorText, feedbackCountText, stateBadgeClass, stateLabel } from './logic.js'
 import ReportDialog from './ReportDialog.jsx'
@@ -42,10 +43,14 @@ function GalleryDetailInner({ g_l_id }) {
   const [busy, setBusy] = useState(false)
   const [target, setTarget] = useState(null)
   const [reportError, setReportError] = useState('')
+  const [hideTarget, setHideTarget] = useState(null)
   const alive = useRef(true)
   const loadSeq = useRef(0)
   const busyRef = useRef(false)
   const dialog = useRef(null)
+  const hideDialog = useRef(null)
+  const noticeRef = useRef(null)
+  const actionErrorRef = useRef(null)
 
   useEffect(() => {
     alive.current = true
@@ -71,6 +76,10 @@ function GalleryDetailInner({ g_l_id }) {
       }
     }
   }
+
+  // 처리 결과 안내가 새로 뜨면 그곳으로 초점과 화면을 옮긴다 (긴 의견 목록 아래에서 눌러도 결과를 놓치지 않게)
+  useEffect(() => { if (notice) noticeRef.current?.focus() }, [notice, notFound])
+  useEffect(() => { if (actionError) actionErrorRef.current?.focus() }, [actionError])
 
   // 처음 열 때와 로그인 상태가 바뀔 때 받는다 (내 의견·주인 표시가 달라진다)
   useEffect(() => { load() }, [signedIn])
@@ -121,18 +130,28 @@ function GalleryDetailInner({ g_l_id }) {
     })
   }
 
-  // 의견을 숨긴다 (되돌릴 수 없다) - 성공하면 다시 받는다
-  const hide = async (item) => {
-    await run(async () => {
+  // 숨기기 확인 창을 연다 - 되돌릴 수 없는 일이라 바로 숨기지 않는다
+  const askHide = (item) => {
+    if (busyRef.current) return
+    setHideTarget(item)
+    openModal(hideDialog.current)
+  }
+
+  // 확인 창의 [숨기기] - 성공하면 다시 받는다. 요청이 실제로 돌았을 때만 창을 닫는다
+  const hide = async () => {
+    if (!hideTarget) return
+    const ran = await run(async () => {
       try {
-        await galleryApi.feedbackHide(item.f_id)
-        if (!alive.current) return
+        await galleryApi.feedbackHide(hideTarget.f_id)
+        if (!alive.current) return true
         setNotice('의견을 숨겼습니다.')
         await load()
       } catch (e) {
         if (alive.current) setActionError(errorText(e))
       }
+      return true
     })
+    if (ran !== null) hideDialog.current?.close()
   }
 
   // 주인의 답글 - 폼이 오류를 보이도록 던진다
@@ -140,7 +159,15 @@ function GalleryDetailInner({ g_l_id }) {
     await create(values, item.f_id)
   }
 
-  if (notFound) return <NotFoundNotice text={NOT_FOUND_TEXT} />
+  // 목록 신고가 3번째 신고라 목록이 가려지면 다시 받기가 404 가 된다 - 신고했다는 안내는 그대로 보인다
+  if (notFound) {
+    return (
+      <>
+        {notice && <p className="notice ok" role="status" tabIndex={-1} ref={noticeRef}>{notice}</p>}
+        <NotFoundNotice text={NOT_FOUND_TEXT} />
+      </>
+    )
+  }
   if (!detail) {
     return error
       ? <div className="gallery-error"><p className="notice err" role="alert">{error}</p><button type="button" onClick={() => { load() }}>다시 시도</button></div>
@@ -172,8 +199,8 @@ function GalleryDetailInner({ g_l_id }) {
       </section>
 
       {error && <p className="notice err" role="alert">{`새로 받지 못했습니다: ${error}`}</p>}
-      {actionError && <p className="notice err" role="alert">{actionError}</p>}
-      {notice && <p className="notice ok" role="status">{notice}</p>}
+      {actionError && <p className="notice err" role="alert" tabIndex={-1} ref={actionErrorRef}>{actionError}</p>}
+      {notice && <p className="notice ok" role="status" tabIndex={-1} ref={noticeRef}>{notice}</p>}
 
       <section className="card">
         <div className="title-row">
@@ -186,7 +213,7 @@ function GalleryDetailInner({ g_l_id }) {
             {feedbacks.map((item) => (
               <FeedbackItem
                 key={item.f_id} item={item} detail={detail} signedIn={signedIn} isTop busy={busy}
-                onReport={(it) => askReport({ kind: 'feedback', f_id: it.f_id })} onHide={hide} onReply={reply}
+                onReport={(it) => askReport({ kind: 'feedback', f_id: it.f_id })} onHide={askHide} onReply={reply}
               />
             ))}
           </ul>
@@ -201,6 +228,8 @@ function GalleryDetailInner({ g_l_id }) {
             <p className="muted">로그인하면 의견을 쓸 수 있습니다.{loginLink && <> <Link to={loginLink.to}>{loginLink.label}</Link></>}</p>
           )}
       </section>
+
+      <HideDialog dialogRef={hideDialog} busy={busy} onConfirm={hide} onClose={() => setHideTarget(null)} />
 
       <ReportDialog
         dialogRef={dialog} title={target?.kind === 'listing' ? '서비스 신고' : '의견 신고'} busy={busy} error={reportError}

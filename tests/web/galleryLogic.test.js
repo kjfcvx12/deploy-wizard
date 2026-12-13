@@ -6,7 +6,7 @@ const {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath,
-  publishCardState, unpublishConfirmText, publishFormChanged,
+  publishCardState, unpublishConfirmText, publishFormChanged, hideConfirmText, HIDE_CONFIRM_TITLE,
 } = await import('../../features/gallery/ui/logic.js')
 const { galleryApi } = await import('../../features/gallery/ui/api.js')
 const { NETWORK_ERROR_TEXT } = await import('../../shared/ui/api.js')
@@ -234,10 +234,18 @@ test('publishCardState: mine must be an object', () => {
   assert.equal(publishCardState({ deployStatus: 'running', mine: 'x', signedIn: true }).mode, 'loading')
 })
 
-test('unpublishConfirmText: says feedback goes too, with the count when there is one', () => {
-  assert.equal(unpublishConfirmText(2), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견 2개와 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
-  assert.equal(unpublishConfirmText(0), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+test('unpublishConfirmText: always says hidden feedback goes too, the number is only the visible count', () => {
+  assert.equal(unpublishConfirmText(2), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견(보이는 의견 2개, 숨긴 의견 포함)과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+  assert.equal(unpublishConfirmText(0), '공개를 끄면 갤러리 목록에서 사라지고, 달린 의견(숨긴 의견 포함)과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
   for (const bad of [undefined, null, -1, 1.5, '3', NaN]) assert.equal(unpublishConfirmText(bad), unpublishConfirmText(0))
+  assert.ok(unpublishConfirmText(5).includes('숨긴 의견 포함'))
+})
+
+test('hideConfirmText: says the owner cannot undo it, and who still sees the hidden feedback', () => {
+  assert.equal(HIDE_CONFIRM_TITLE, '이 의견을 숨길까요?')
+  const text = hideConfirmText()
+  assert.ok(text.includes('직접 되돌릴 수 없습니다'))
+  assert.ok(text.includes('작성자와 서비스 주인'))
 })
 
 test('publishFormChanged: compares trimmed text with the published values', () => {

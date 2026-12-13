@@ -389,6 +389,8 @@ details.env-group > summary { font-size: 14px; }
 
 @media (max-width: 640px) {
   .topbar nav { display: contents; }
+  /* 폰 폭에서는 상단 바가 줄을 바꾸므로 구분선을 감춰 줄 맨 앞·맨 끝에 홀로 남지 않게 한다 (링크 사이 간격은 그대로) */
+  .topbar-sep { display: none; }
   .account-boxes { grid-template-columns: 1fr; }
   .steps { flex-wrap: wrap; gap: 8px 4px; }
   .step { flex: 1 0 calc(25% - 3px); min-width: 0; font-size: 11px; overflow-wrap: anywhere; word-break: keep-all; }
