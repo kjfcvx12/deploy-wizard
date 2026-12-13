@@ -2,7 +2,7 @@ import {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText, middleBoxMax, MIDDLE_MIN, GROUP_GAP,
-  publishCardState, unpublishConfirmText, publishFormChanged, showsPublishCard,
+  publishCardState, unpublishConfirmText, publishFormChanged, showsPublishCard, hideConfirmText, HIDE_CONFIRM_TITLE,
 } from '../gallery/logic'
 
 // 웹 tests/web/galleryLogic.test.js 와 같은 경우·같은 기대값 (앱 쪽 같은 의미의 함수)
@@ -270,10 +270,17 @@ describe('공개 카드 logic (웹 publishCardState 등과 같은 의미)', () =
     expect(publishCardState({ deployStatus: 'running', mine: 'x', signedIn: true }).mode).toBe('loading')
   })
 
-  test('unpublishConfirmText: 의견이 함께 지워진다고 알리고, 수가 있으면 숫자도', () => {
-    expect(unpublishConfirmText(2)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견 2개와 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
-    expect(unpublishConfirmText(0)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+  test('unpublishConfirmText: 숨긴 의견도 함께 지워진다고 항상 알리고, 숫자는 보이는 의견 수로만', () => {
+    expect(unpublishConfirmText(2)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견(보이는 의견 2개, 숨긴 의견 포함)과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+    expect(unpublishConfirmText(0)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견(숨긴 의견 포함)과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
     for (const bad of [undefined, null, -1, 1.5, '3', NaN]) expect(unpublishConfirmText(bad)).toBe(unpublishConfirmText(0))
+    expect(unpublishConfirmText(5)).toContain('숨긴 의견 포함')
+  })
+
+  test('hideConfirmText: 직접 되돌릴 수 없다고 알리고 누가 숨긴 의견을 보는지 밝힌다', () => {
+    expect(HIDE_CONFIRM_TITLE).toBe('이 의견을 숨길까요?')
+    expect(hideConfirmText()).toContain('직접 되돌릴 수 없습니다')
+    expect(hideConfirmText()).toContain('작성자와 서비스 주인')
   })
 
   test('publishFormChanged: 앞뒤 공백을 뗀 글을 공개 중인 값과 견준다', () => {

@@ -1,4 +1,4 @@
-import { Linking } from 'react-native'
+import { Alert, Linking } from 'react-native'
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { galleryApi } from '../gallery/api'
 import GalleryList from '../../app/gallery/index'
@@ -186,9 +186,42 @@ describe('갤러리 상세 화면', () => {
     await fireEvent.press(screen.getByRole('button', { name: '답글 남기기' }))
     await waitFor(() => expect(galleryApi.feedbackCreate).toHaveBeenCalledWith('12', { kind: 'comment', body: '고맙습니다', parent_id: 1 }))
 
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
     await fireEvent.press(screen.getByRole('button', { name: '사용자 1 의견 숨기기' }))
+    expect(galleryApi.feedbackHide).not.toHaveBeenCalled()
+    const [, , buttons] = Alert.alert.mock.calls.at(-1)
+    await act(async () => { buttons.find((b) => b.text === '숨기기').onPress() })
     await waitFor(() => expect(galleryApi.feedbackHide).toHaveBeenCalledWith(1))
     expect(await screen.findByText('의견을 숨겼습니다.')).toBeTruthy()
+  })
+
+  test('[숨기기]는 확인 창이 먼저 - 되돌릴 수 없다고 알리고 [그대로 두기]가 앞, 그대로 두면 아무것도 보내지 않는다', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.detail.mockResolvedValue(detailOf({ is_owner: true, feedbacks: [feedback(1)] }))
+    jest.spyOn(Alert, 'alert').mockImplementation(() => {})
+    await render(<GalleryDetail />)
+    await fireEvent.press(await screen.findByRole('button', { name: '사용자 1 의견 숨기기' }))
+    const [title, message, buttons] = Alert.alert.mock.calls.at(-1)
+    expect(title).toBe('이 의견을 숨길까요?')
+    expect(message).toContain('직접 되돌릴 수 없습니다')
+    expect(buttons.map((b) => b.text)).toEqual(['그대로 두기', '숨기기'])
+    expect(buttons[0].style).toBe('cancel')
+    expect(galleryApi.feedbackHide).not.toHaveBeenCalled()
+    expect(galleryApi.detail).toHaveBeenCalledTimes(1)
+  })
+
+  test('3번째 신고로 서비스가 가려져 다시 받기가 404 여도 "신고했습니다" 안내는 남는다', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.detail
+      .mockResolvedValueOnce(detailOf())
+      .mockRejectedValueOnce(Object.assign(new Error('공개된 서비스가 없습니다'), { status: 404 }))
+    galleryApi.listingReport.mockResolvedValue({ counted: true })
+    await render(<GalleryDetail />)
+    await fireEvent.press(await screen.findByRole('button', { name: '이 서비스 신고' }))
+    await fireEvent.press(screen.getByRole('button', { name: '신고하기' }))
+    expect(await screen.findByText(/공개된 서비스가 없습니다\. 주인이 공개를 껐거나/)).toBeTruthy()
+    expect(screen.getByText('신고했습니다. 여러 사람이 신고하면 자동으로 가려집니다.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '돌아가기' })).toBeTruthy()
   })
 
   test('로그아웃 + 서버가 로그인을 열지 않았으면 [로그인] 없이 안내 한 줄', async () => {
@@ -261,6 +294,39 @@ describe('갤러리 상세 화면', () => {
     await act(async () => { releaseOld() })
     expect(screen.getByText('서비스 13')).toBeTruthy()
     expect(screen.queryByText('서비스 12')).toBeNull()
+  })
+
+  test('같은 화면에서 옛 받기가 새 받기보다 늦게 끝나도 새 내용을 덮어쓰지 못한다 (받기 번호)', async () => {
+    let releaseOld
+    galleryApi.detail
+      .mockImplementationOnce(() => new Promise((resolve) => { releaseOld = () => resolve(detailOf({ title: '옛 제목' })) }))
+      .mockResolvedValueOnce(detailOf({ title: '새 제목' }))
+    const view = await render(<GalleryDetail />)
+    mockAuth.status = 'signed_in'
+    await view.rerender(<GalleryDetail />)
+    expect(await screen.findByText('새 제목')).toBeTruthy()
+    await act(async () => { releaseOld() })
+    expect(screen.getByText('새 제목')).toBeTruthy()
+    expect(screen.queryByText('옛 제목')).toBeNull()
+    expect(galleryApi.detail).toHaveBeenCalledTimes(2)
+  })
+
+  test('의견 보내기는 화면이 busy 를 그리기 전에 두 번 눌려도 한 번만 보낸다 (sending 막이)', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.detail.mockResolvedValue(detailOf())
+    let release
+    galleryApi.feedbackCreate.mockImplementation(() => new Promise((resolve) => { release = () => resolve({}) }))
+    await render(<GalleryDetail />)
+    await screen.findByText('서비스 12')
+    await fireEvent.changeText(screen.getByLabelText('의견 내용'), '한 번만')
+    const button = screen.getByRole('button', { name: '의견 남기기' })
+    // 한 act 안에서 연달아 누르면 첫 요청의 busy 가 아직 그려지지 않은 상태라 버튼 비활성이 아니라 sending 막이가 거른다
+    await act(async () => {
+      fireEvent.press(button)
+      fireEvent.press(button)
+    })
+    expect(galleryApi.feedbackCreate).toHaveBeenCalledTimes(1)
+    await act(async () => { release() })
   })
 
   test('본문은 글자 그대로 - HTML·링크로 해석하지 않는다', async () => {

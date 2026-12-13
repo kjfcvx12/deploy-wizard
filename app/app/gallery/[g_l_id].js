@@ -10,8 +10,9 @@ import FeedbackItem from '../../src/components/gallery/FeedbackItem'
 import ReportModal from '../../src/components/gallery/ReportModal'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Card, Notice } from '../../src/components/ui'
+import { confirmAction } from '../../src/confirm'
 import { galleryApi } from '../../src/gallery/api'
-import { MIDDLE_MIN, canOpen, canReportListing, canWrite, errorText, feedbackCountText, isValidId, middleBoxMax, reportedText, showLoginButton } from '../../src/gallery/logic'
+import { HIDE_CONFIRM_TITLE, MIDDLE_MIN, canOpen, canReportListing, canWrite, errorText, feedbackCountText, hideConfirmText, isValidId, middleBoxMax, reportedText, showLoginButton } from '../../src/gallery/logic'
 import { openListing } from '../../src/gallery/open'
 import { GALLERY_DETAIL_HELP } from '../../src/helpTopics'
 import { spacing, useColors, wrapAnywhere } from '../../src/theme'
@@ -25,12 +26,13 @@ function useLeave() {
   return () => { if (router.canGoBack()) router.back(); else router.replace('/gallery') }
 }
 
-// 못 찾았다는 안내와 [돌아가기]
-function NotFound() {
+// 못 찾았다는 안내와 [돌아가기] - 신고 직후라면 "신고했습니다" 안내(notice)를 함께 보인다
+function NotFound({ notice = '' }) {
   const leave = useLeave()
   return (
     <FitScreen testID="gallery-not-found">
       <Stack.Screen options={{ title: '갤러리' }} />
+      {!!notice && <Notice tone="info">{notice}</Notice>}
       <Notice>{NOT_FOUND_TEXT}</Notice>
       <Button label="돌아가기" onPress={leave} style={styles.self} />
     </FitScreen>
@@ -157,7 +159,19 @@ function GalleryDetail({ g_l_id }) {
     })
   }
 
-  // 의견을 숨긴다 (되돌릴 수 없다) - 성공하면 다시 받는다
+  // [숨기기] - 되돌릴 수 없는 일이라 확인한 뒤에만 보낸다 (그대로 두기가 먼저)
+  const askHide = (item) => {
+    if (busyRef.current) return
+    confirmAction({
+      title: HIDE_CONFIRM_TITLE,
+      message: hideConfirmText(),
+      cancelText: '그대로 두기',
+      confirmText: '숨기기',
+      onConfirm: () => { hide(item) },
+    })
+  }
+
+  // 의견을 숨긴다 - 성공하면 다시 받는다
   const hide = async (item) => {
     await run(async () => {
       try {
@@ -183,7 +197,8 @@ function GalleryDetail({ g_l_id }) {
     if (!ok && alive.current) setActionError(OPEN_FAILED_TEXT)
   }
 
-  if (notFound) return <NotFound />
+  // 3번째 신고로 목록이 가려지면 다시 받기가 404 가 된다 - 신고했다는 안내는 그대로 보인다
+  if (notFound) return <NotFound notice={notice} />
 
   // 위·아래 고정 묶음의 높이를 잰다 (같은 값이면 state 가 바뀌지 않아 다시 그리지 않는다)
   const onTopLayout = (event) => { setTopH(Math.round(event.nativeEvent.layout.height)) }
@@ -257,7 +272,7 @@ function GalleryDetail({ g_l_id }) {
                   isTop
                   busy={busy}
                   onReport={(it) => askReport({ kind: 'feedback', f_id: it.f_id })}
-                  onHide={hide}
+                  onHide={askHide}
                   onReply={reply}
                 />
               ))}

@@ -152,12 +152,16 @@ export function publishCardState({ deployStatus, mine, signedIn } = {}) {
   return { ...base, mode: 'form', canPublish: true }
 }
 
-// [공개 끄기] 확인 창 문구 - 의견·신고가 함께 지워진다는 것을 알린다 (의견 수를 알면 숫자도)
+// [공개 끄기] 확인 창 문구 - 숨긴 의견까지 함께 지워진다고 항상 알린다 (숫자는 공개 화면이 보여 주는 수라서 "보이는 의견"으로만)
 export function unpublishConfirmText(feedbackCount) {
   const tail = '지워집니다. 다시 켜면 처음부터 시작합니다.'
-  const feedback = Number.isInteger(feedbackCount) && feedbackCount > 0 ? `달린 의견 ${feedbackCount}개와` : '달린 의견과'
+  const feedback = Number.isInteger(feedbackCount) && feedbackCount > 0 ? `달린 의견(보이는 의견 ${feedbackCount}개, 숨긴 의견 포함)과` : '달린 의견(숨긴 의견 포함)과'
   return `공개를 끄면 갤러리 목록에서 사라지고, ${feedback} 신고도 함께 ${tail}`
 }
+
+// [숨기기] 확인 창 - 제목과 문구 (숨김은 주인이 되돌릴 수 없다)
+export const HIDE_CONFIRM_TITLE = '이 의견을 숨길까요?'
+export const hideConfirmText = () => '숨긴 의견은 다른 방문자에게 보이지 않고, 직접 되돌릴 수 없습니다. 작성자와 서비스 주인에게만 "숨겨진 의견"으로 남습니다.'
 
 // 수정 폼이 공개 중인 값과 달라졌는지 - 앞뒤 공백은 무시 (같으면 [저장]을 막는다)
 export const publishFormChanged = (mine, { title, description } = {}) => (

@@ -22,6 +22,9 @@ export default function PublishCard({ deploy, onChanged }) {
   const router = useRouter()
   const { config, status } = useAuth()
   const signedIn = status === 'signed_in'
+  // 가장 최근 로그인 여부 - 요청이 끝났을 때 이미 로그아웃했으면 다시 받지 않는다
+  const signedInRef = useRef(signedIn)
+  signedInRef.current = signedIn
   const [mine, setMine] = useState(null)
   const [loadError, setLoadError] = useState('')
   // 팝업이 열려 있는지 - 공개 전에는 켜기 폼, 공개 중에는 수정 폼
@@ -111,12 +114,12 @@ export default function PublishCard({ deploy, onChanged }) {
     try {
       await action()
       if (alive.current) done()
-      await load()
+      if (signedInRef.current) await load()
       onChanged?.()
       return true
     } catch (e) {
       if (alive.current) setError(errorText(e))
-      if (e?.status === 409 || e?.status === 404) await load()
+      if ((e?.status === 409 || e?.status === 404) && signedInRef.current) await load()
       return false
     } finally {
       sending.current = false

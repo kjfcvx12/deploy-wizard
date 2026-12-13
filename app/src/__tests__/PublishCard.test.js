@@ -184,14 +184,14 @@ describe('PublishCard', () => {
     expect(await screen.findByText('수정했습니다.')).toBeTruthy()
   })
 
-  test('공개 끄기: 확인 창이 의견 수를 말하고, [그대로 두기]는 아무것도 보내지 않는다', async () => {
+  test('공개 끄기: 확인 창이 숨긴 의견도 지워진다고 말하고, [그대로 두기]는 아무것도 보내지 않는다', async () => {
     galleryApi.mine.mockResolvedValue(MINE_ON)
     jest.spyOn(Alert, 'alert').mockImplementation(() => {})
     await render(<PublishCard deploy={deploy()} />)
     await fireEvent.press(await screen.findByRole('button', { name: '공개 끄기' }))
     const [title, message, buttons] = Alert.alert.mock.calls.at(-1)
     expect(title).toBe('갤러리 공개를 끌까요?')
-    expect(message).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견 2개와 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+    expect(message).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견(보이는 의견 2개, 숨긴 의견 포함)과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
     expect(buttons.map((b) => b.text)).toEqual(['그대로 두기', '공개 끄기'])
     expect(galleryApi.unpublish).not.toHaveBeenCalled()
   })
@@ -223,16 +223,46 @@ describe('PublishCard', () => {
     expect(screen.getByText(/레포 주소·로그·계정 정보는 나가지 않습니다/)).toBeTruthy()
   })
 
-  test('배포 상태가 바뀌면 내 공개 상태를 한 번 다시 받고, 적던 글은 그대로 둔다', async () => {
-    galleryApi.mine.mockResolvedValue(MINE_OFF)
+  test('배포 상태가 바뀌면 내 공개 상태를 한 번만 다시 받고, 수정 창에 적던 글은 그대로 남는다', async () => {
+    galleryApi.mine.mockResolvedValue(MINE_ON)
     const view = await render(<PublishCard deploy={deploy()} />)
-    await fireEvent.press(await screen.findByRole('button', { name: '갤러리에 공개' }))
+    await fireEvent.press(await screen.findByRole('button', { name: '수정' }))
     await fireEvent.changeText(screen.getByLabelText('공개 제목'), '쓰던 제목')
     expect(galleryApi.mine).toHaveBeenCalledTimes(1)
-    await view.rerender(<PublishCard deploy={deploy({ status: 'failed' })} />)
+    await view.rerender(<PublishCard deploy={deploy({ status: 'stopped' })} />)
     await waitFor(() => expect(galleryApi.mine).toHaveBeenCalledTimes(2))
-    await view.rerender(<PublishCard deploy={deploy({ status: 'failed' })} />)
+    expect(screen.getByLabelText('공개 제목').props.value).toBe('쓰던 제목')
+    await view.rerender(<PublishCard deploy={deploy({ status: 'stopped' })} />)
     expect(galleryApi.mine).toHaveBeenCalledTimes(2)
+    expect(screen.getByLabelText('공개 제목').props.value).toBe('쓰던 제목')
+  })
+
+  test('같은 카드에서 옛 읽기가 새 읽기보다 늦게 끝나도 새 상태를 덮어쓰지 못한다 (읽기 번호)', async () => {
+    const older = deferred()
+    galleryApi.mine.mockReturnValueOnce(older.promise).mockResolvedValueOnce(MINE_ON)
+    const view = await render(<PublishCard deploy={deploy()} />)
+    await view.rerender(<PublishCard deploy={deploy({ status: 'stopped' })} />)
+    expect(await screen.findByText('내 서비스')).toBeTruthy()
+    await act(async () => { older.resolve(MINE_OFF) })
+    expect(screen.getByText('내 서비스')).toBeTruthy()
+    expect(screen.queryByText('실행 중인 배포만 공개할 수 있습니다')).toBeNull()
+    expect(galleryApi.mine).toHaveBeenCalledTimes(2)
+  })
+
+  test('요청이 가는 동안 로그아웃하면 끝난 뒤에 공개 상태를 다시 받지 않는다', async () => {
+    galleryApi.mine.mockResolvedValue(MINE_OFF)
+    const pending = deferred()
+    galleryApi.publish.mockReturnValue(pending.promise)
+    const view = await render(<PublishCard deploy={deploy()} />)
+    await fireEvent.press(await screen.findByRole('button', { name: '갤러리에 공개' }))
+    await fireEvent.changeText(screen.getByLabelText('공개 제목'), '제목')
+    await fireEvent.changeText(screen.getByLabelText('공개 소개'), '소개')
+    await fireEvent.press(screen.getAllByRole('button', { name: '갤러리에 공개' }).at(-1))
+    expect(galleryApi.mine).toHaveBeenCalledTimes(1)
+    mockAuth.status = 'signed_out'
+    await view.rerender(<PublishCard deploy={deploy()} />)
+    await act(async () => { pending.resolve({}) })
+    expect(galleryApi.mine).toHaveBeenCalledTimes(1)
   })
 
   test('배포 번호가 바뀌어 카드를 새로 만들면 이전 배포의 응답을 버린다 (다른 배포 상태가 새지 않는다)', async () => {
@@ -256,11 +286,12 @@ describe('PublishCard', () => {
     expect(screen.getByText('로그인하면 공개할 수 있습니다')).toBeTruthy()
   })
 
-  test('사라진 뒤에 도착한 응답은 버린다 (경고 없음)', async () => {
+  test('사라진 카드의 늦은 응답이 와도 읽기를 다시 부르지 않고 끝난다 (React 19 는 언마운트 경고가 없어 호출 수만 본다)', async () => {
     const pending = deferred()
     galleryApi.mine.mockReturnValue(pending.promise)
     const view = await render(<PublishCard deploy={deploy()} />)
     await view.unmount()
     await act(async () => { pending.resolve(MINE_ON) })
+    expect(galleryApi.mine).toHaveBeenCalledTimes(1)
   })
 })
