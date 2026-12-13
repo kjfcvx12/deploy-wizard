@@ -39,6 +39,8 @@ jest.mock('expo-router', () => {
   }
 })
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
+// 갤러리 공개 카드는 로그아웃 상태로 두어 서버를 부르지 않게 한다
+jest.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: 'signed_out', config: null }) }))
 jest.mock('../api', () => ({
   deployApi: {
     getOne: jest.fn(), getLogs: jest.fn(), getIssues: jest.fn(), getHealth: jest.fn(),
@@ -683,5 +685,18 @@ describe('배포 상세 화면 - 인시던트 카드와 헬스 점', () => {
   test('running 이 아니면 헬스 점이 없다', async () => {
     await open({ ...base, status: 'stopped', endpoint: null, health_state: 'healthy' })
     expect(screen.queryByTestId('health-dot')).toBeNull()
+  })
+})
+
+describe('배포 상세 화면 - 갤러리 공개 카드', () => {
+  test('running·stopped·failed·needs_input 에 보이고 진행 중에는 숨는다 (로그아웃이면 안내만)', async () => {
+    await open(base)
+    expect(screen.getByText('갤러리 공개')).toBeTruthy()
+    expect(screen.getByText('로그인하면 공개할 수 있습니다')).toBeTruthy()
+  })
+
+  test('deploying 에는 카드가 없다', async () => {
+    await open({ ...base, status: 'deploying', endpoint: null })
+    expect(screen.queryByText('갤러리 공개')).toBeNull()
   })
 })

@@ -27,6 +27,8 @@ import { confirmStopDeploy } from '../../src/deployConfirms'
 import { STOP_POLLING, usePolling } from '../../src/hooks/usePolling'
 import { useAuthReady } from '../../src/auth/readyContext'
 import { STOPPED_COST_LINE, STOPPED_HELP } from '../../src/helpTopics'
+import PublishCard from '../../src/gallery/PublishCard'
+import { showsPublishCard } from '../../src/gallery/logic'
 import { monoFont, radius, spacing, useColors } from '../../src/theme'
 
 // 갱신 간격 (웹 DeployDetailPage 와 같다) - 진행 중이거나 로그가 들어오는 동안 1.5초, 조회가 실패하면 5초, 떠 있는 동안은 30초 (새 문제가 생기면 카드·점이 나타나게)
@@ -315,6 +317,8 @@ function DeployDetail({ d_id }) {
             onCleanup={askRemove}
           />
         )}
+
+        {showsPublishCard(status) && <PublishCard key={deploy.d_id} deploy={deploy} />}
 
         {!!error && <Notice>{error.message}</Notice>}
         {!!actionError && !deleteOpen && <Notice>{actionError}</Notice>}

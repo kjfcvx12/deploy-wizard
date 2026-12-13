@@ -2,6 +2,7 @@
 // 각 항목은 { topic: 접근성 이름에 쓰는 주제, title: 팝업 제목, lines: 한 줄이 한 문단 }. 계정 연결 화면의 도움말은 components/accounts 에 있다
 import { KIND_HINT, MAIL_HINT, PUSH_HINT, PUSH_SCOPE_HINT } from './ops/notificationSettings'
 import { NOTIFICATION_KIND_LABEL, NOTIFICATION_KINDS } from './ops/constants'
+import { DESCRIPTION_MAX, TITLE_MAX } from './gallery/logic'
 
 // 새 배포 - 분석 결과 머리
 export const ADVICE_HELP = {
@@ -111,5 +112,16 @@ export const GALLERY_DETAIL_HELP = {
     '로그인하면 댓글이나 개선 제안을 남기고, 문제가 있는 의견이나 서비스를 신고할 수 있습니다.',
     '작성자는 이름 대신 "주인", "사용자 1" 처럼 표시됩니다. 이메일은 보이지 않습니다.',
     '여러 사람이 신고한 의견이나 서비스는 자동으로 가려집니다.',
+  ],
+}
+
+// 배포 상세 - 갤러리 공개 카드 (웹 features/gallery/ui/helpTopics.js 의 publish 와 같은 글)
+export const PUBLISH_HELP = {
+  topic: '갤러리 공개',
+  title: '갤러리 공개',
+  lines: [
+    `제목(${TITLE_MAX}자까지)과 소개(${DESCRIPTION_MAX}자까지)만 공개됩니다. 레포 주소·로그·계정 정보는 나가지 않습니다.`,
+    '실행 중인 서비스만 공개할 수 있습니다. 공개한 뒤에도 서비스를 멈추면 갤러리에는 "멈춤"으로 보입니다.',
+    '끄면 목록 줄과 달린 의견·신고가 함께 지워지고, 다시 켜면 처음부터 시작합니다.',
   ],
 }

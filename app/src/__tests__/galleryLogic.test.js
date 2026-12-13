@@ -2,6 +2,7 @@ import {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText, middleBoxMax, MIDDLE_MIN, GROUP_GAP,
+  publishCardState, unpublishConfirmText, publishFormChanged, showsPublishCard,
 } from '../gallery/logic'
 
 // 웹 tests/web/galleryLogic.test.js 와 같은 경우·같은 기대값 (앱 쪽 같은 의미의 함수)
@@ -210,5 +211,84 @@ describe('middleBoxMax (의견 상자 높이 계산)', () => {
     expect(middleBoxMax({ available: 676, topH: null, bottomH: 234 })).toBeUndefined()
     expect(middleBoxMax({ available: 676, topH: 194, bottomH: undefined })).toBeUndefined()
     expect(middleBoxMax()).toBeUndefined()
+  })
+})
+
+// 공개 카드 순수 함수 - 웹 tests/web/galleryLogic.test.js 의 같은 경우·같은 기대값
+const MINE_OFF = { is_public: false, g_l_id: null, title: null, description: null, state: null, feedback_count: 0, hidden: false }
+const MINE_ON = { is_public: true, g_l_id: 3, title: '제목', description: '소개', state: 'running', feedback_count: 2, hidden: false }
+
+describe('공개 카드 logic (웹 publishCardState 등과 같은 의미)', () => {
+  test('publishCardState: 로그인하지 않으면 login (서버를 부르지 않는다)', () => {
+    for (const signedIn of [false, undefined, null, 'yes']) {
+      expect(publishCardState({ deployStatus: 'running', mine: null, signedIn })).toEqual({
+        mode: 'login', reason: '로그인하면 공개할 수 있습니다', canPublish: false, canEdit: false, canUnpublish: false,
+      })
+    }
+    expect(publishCardState({ deployStatus: 'running', mine: MINE_ON, signedIn: false }).mode).toBe('login')
+    expect(publishCardState().mode).toBe('login')
+  })
+
+  test('publishCardState: 로그인했지만 mine 이 아직 없으면 loading', () => {
+    expect(publishCardState({ deployStatus: 'running', mine: null, signedIn: true })).toEqual({
+      mode: 'loading', reason: '', canPublish: false, canEdit: false, canUnpublish: false,
+    })
+    expect(publishCardState({ deployStatus: 'running', mine: undefined, signedIn: true }).mode).toBe('loading')
+  })
+
+  test('publishCardState: 공개 전 + 실행 중이 아니면 cannot 과 한 줄 이유', () => {
+    for (const deployStatus of ['stopped', 'failed', 'needs_input', 'queued', 'deploying', undefined]) {
+      expect(publishCardState({ deployStatus, mine: MINE_OFF, signedIn: true })).toEqual({
+        mode: 'cannot', reason: '실행 중인 배포만 공개할 수 있습니다', canPublish: false, canEdit: false, canUnpublish: false,
+      })
+    }
+  })
+
+  test('publishCardState: 공개 전 + 실행 중이면 form', () => {
+    expect(publishCardState({ deployStatus: 'running', mine: MINE_OFF, signedIn: true })).toEqual({
+      mode: 'form', reason: '', canPublish: true, canEdit: false, canUnpublish: false,
+    })
+  })
+
+  test('publishCardState: 공개 중이면 배포 상태와 무관하게 수정·끄기', () => {
+    for (const deployStatus of ['running', 'stopped', 'failed', 'needs_input']) {
+      expect(publishCardState({ deployStatus, mine: MINE_ON, signedIn: true })).toEqual({
+        mode: 'published', reason: '', canPublish: false, canEdit: true, canUnpublish: true,
+      })
+    }
+  })
+
+  test('publishCardState: 신고로 숨겨지면 아무것도 못 바꾼다', () => {
+    for (const deployStatus of ['running', 'stopped']) {
+      expect(publishCardState({ deployStatus, mine: { ...MINE_ON, hidden: true }, signedIn: true })).toEqual({
+        mode: 'hidden', reason: '신고로 숨겨졌습니다. 공개 설정을 바꿀 수 없습니다', canPublish: false, canEdit: false, canUnpublish: false,
+      })
+    }
+  })
+
+  test('publishCardState: mine 은 객체여야 한다', () => {
+    expect(publishCardState({ deployStatus: 'running', mine: 'x', signedIn: true }).mode).toBe('loading')
+  })
+
+  test('unpublishConfirmText: 의견이 함께 지워진다고 알리고, 수가 있으면 숫자도', () => {
+    expect(unpublishConfirmText(2)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견 2개와 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+    expect(unpublishConfirmText(0)).toBe('공개를 끄면 갤러리 목록에서 사라지고, 달린 의견과 신고도 함께 지워집니다. 다시 켜면 처음부터 시작합니다.')
+    for (const bad of [undefined, null, -1, 1.5, '3', NaN]) expect(unpublishConfirmText(bad)).toBe(unpublishConfirmText(0))
+  })
+
+  test('publishFormChanged: 앞뒤 공백을 뗀 글을 공개 중인 값과 견준다', () => {
+    expect(publishFormChanged(MINE_ON, { title: '제목', description: '소개' })).toBe(false)
+    expect(publishFormChanged(MINE_ON, { title: '  제목 ', description: '소개\n' })).toBe(false)
+    expect(publishFormChanged(MINE_ON, { title: '새 제목', description: '소개' })).toBe(true)
+    expect(publishFormChanged(MINE_ON, { title: '제목', description: '다른 소개' })).toBe(true)
+    expect(publishFormChanged(null, { title: 'a', description: 'b' })).toBe(true)
+    expect(publishFormChanged(MINE_OFF, { title: '', description: '' })).toBe(false)
+  })
+
+  test('showsPublishCard: 실행·멈춤·실패·입력 대기에서만 (진행 중·삭제 중은 숨김)', () => {
+    for (const status of ['running', 'stopped', 'failed', 'needs_input']) expect(showsPublishCard(status)).toBe(true)
+    for (const status of ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting', 'deleted', undefined]) {
+      expect(showsPublishCard(status)).toBe(false)
+    }
   })
 })

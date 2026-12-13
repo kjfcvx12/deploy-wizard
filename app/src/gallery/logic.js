@@ -134,3 +134,37 @@ export function middleBoxMax({ available, topH, bottomH } = {}) {
   if (![available, topH, bottomH].every((value) => Number.isFinite(value))) return undefined
   return Math.max(MIDDLE_MIN, available - topH - bottomH - GROUP_GAP * 2)
 }
+
+const LOGIN_REASON = '로그인하면 공개할 수 있습니다'
+const NOT_RUNNING_REASON = '실행 중인 배포만 공개할 수 있습니다'
+const HIDDEN_REASON = '신고로 숨겨졌습니다. 공개 설정을 바꿀 수 없습니다'
+
+// 공개 카드가 보일 모습 - { mode, reason, canPublish, canEdit, canUnpublish } (웹 publishCardState 와 같다)
+// mode: login(로그인 안 함 - 서버를 부르지 않는다) · loading(내 공개 상태를 받는 중) · cannot(켤 수 없음, reason 이 이유) ·
+// form(켜기 폼) · published(공개 중 - 배포가 멈췄어도 수정·끄기 가능) · hidden(신고로 숨겨짐 - 아무것도 못 바꿈, 서버도 409)
+export function publishCardState({ deployStatus, mine, signedIn } = {}) {
+  const base = { reason: '', canPublish: false, canEdit: false, canUnpublish: false }
+  if (signedIn !== true) return { ...base, mode: 'login', reason: LOGIN_REASON }
+  if (!mine || typeof mine !== 'object') return { ...base, mode: 'loading' }
+  if (mine.hidden === true) return { ...base, mode: 'hidden', reason: HIDDEN_REASON }
+  if (mine.is_public === true) return { ...base, mode: 'published', canEdit: true, canUnpublish: true }
+  if (deployStatus !== 'running') return { ...base, mode: 'cannot', reason: NOT_RUNNING_REASON }
+  return { ...base, mode: 'form', canPublish: true }
+}
+
+// [공개 끄기] 확인 창 문구 - 의견·신고가 함께 지워진다는 것을 알린다 (의견 수를 알면 숫자도)
+export function unpublishConfirmText(feedbackCount) {
+  const tail = '지워집니다. 다시 켜면 처음부터 시작합니다.'
+  const feedback = Number.isInteger(feedbackCount) && feedbackCount > 0 ? `달린 의견 ${feedbackCount}개와` : '달린 의견과'
+  return `공개를 끄면 갤러리 목록에서 사라지고, ${feedback} 신고도 함께 ${tail}`
+}
+
+// 수정 폼이 공개 중인 값과 달라졌는지 - 앞뒤 공백은 무시 (같으면 [저장]을 막는다)
+export const publishFormChanged = (mine, { title, description } = {}) => (
+  (mine?.title ?? '') !== String(title ?? '').trim() || (mine?.description ?? '') !== String(description ?? '').trim()
+)
+
+// 갤러리 공개 카드를 보이는 상태 - 진행 중·삭제 중에는 숨긴다 (공개 중이던 배포도 다시 배포하는 동안만 가려진다)
+const PUBLISH_CARD_STATUSES = ['running', 'stopped', 'failed', 'needs_input']
+
+export const showsPublishCard = (status) => PUBLISH_CARD_STATUSES.includes(status)

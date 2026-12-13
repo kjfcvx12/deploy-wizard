@@ -51,8 +51,8 @@ src/theme.js      색 토큰, 간격, useColors()
 src/components/   화면 조각 (StatusBadge, AdvicePanel, FullstackOption, ConnectionPicker, NoConnectionHint, StepProgress, LogTerminal, ExplainCard, IssueHistory, EndpointCard, EnvVarsCard, EnvRow, DatabaseCard, DatabaseQuestionCard, DeleteDbPanel, PolicyChoice, DbCostLines, ui)
 src/components/accounts/  계정 연결 화면 조각 (BlockCard, AddBlockForm, FormModal, AwsBox, AwsGuide, AwsUpdateGuide, GithubBox, ExistingPicker, GuideParts)
 src/accounts/     계정 연결 상수·문구(constants, notices), 고른 블록 저장(pickedBlock), 외부 링크·복사(external)
-src/gallery/      갤러리 순수 로직(logic)·서버 호출(api)·브라우저 열기(open) (웹 `features/gallery/ui/` 와 같은 의미)
-src/components/gallery/  갤러리 화면 조각 (StateBadge, FeedbackForm, FeedbackItem, ReportModal)
+src/gallery/      갤러리 순수 로직(logic)·서버 호출(api)·브라우저 열기(open)·배포 상세의 공개 카드(PublishCard) (웹 `features/gallery/ui/` 와 같은 의미)
+src/components/gallery/  갤러리 화면 조각 (StateBadge, FeedbackForm, FeedbackItem, ReportModal, PublishForm)
 src/auth/         로그인 (AuthProvider 로그인 상태·경로 보호 입력, session 토큰 보관·단일 갱신, tokenStore 보안 저장소의 리프레시, google·google.web·GoogleWebButton·googleError Google 로그인 어댑터, platform 플랫폼 이름, logic 순수 규칙, userData 사용자별 저장값 정리)
 src/confirm.js    확인 창 (앱은 Alert, 웹은 브라우저 confirm)
 src/hooks/        usePolling (주기 호출, 백그라운드에서는 멈춤, STOP_POLLING 으로 중단), useOnForeground (앱이 다시 앞으로 올 때 한 번 부름), useUnreadCount (안 읽은 알림 수), usePushSetup, useNotificationRouting
@@ -71,7 +71,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 |---|---|---|
 | `/` | 배포 목록 (진행 중 3초, 아니면 15초마다 갱신) | `/` 의 목록 |
 | `/new` | 새 배포: 주소 입력 → `분석` → 결과 패널 → `이 레포로 배포` | `/` 의 새 배포 폼 + 분석 패널 (S-20) |
-| `/deploys/[d_id]` | 배포 상세: 진행 단계(`DB 준비` 칸은 `db_mode` 가 `create` 이거나 그 단계에 있을 때만), 주소, 로그, 해설, 이력, 다시 배포·멈춤·다시 켜기·삭제, 환경변수 카드 (S-19), DB 카드·DB 선택 카드·삭제 방식 패널 (M7, 아래 "DB(RDS) 화면"). 진행 중이거나 로그가 들어오면 1.5초, `running` 이면 30초마다 다시 받고(새 문제 카드·헬스 점이 나타나도록), 다른 화면에서 돌아오면 한 번 더 받는다. 404(지워진 배포)는 한국어 안내 + `돌아가기` 로 멈춘다 | `/deploys/:d_id` |
+| `/deploys/[d_id]` | 배포 상세: 진행 단계(`DB 준비` 칸은 `db_mode` 가 `create` 이거나 그 단계에 있을 때만), 주소, 로그, 해설, 이력, 다시 배포·멈춤·다시 켜기·삭제, 환경변수 카드 (S-19), DB 카드·DB 선택 카드·삭제 방식 패널 (M7, 아래 "DB(RDS) 화면"), 갤러리 공개 카드 (M11, `PublishCard` - `running`·`stopped`·`failed`·`needs_input` 에서만. 로그아웃이면 안내 + `로그인`(서버를 부르지 않음), 공개 전 + 실행 중이면 `갤러리에 공개`(제목 `n/60`·소개 `n/200` 입력은 팝업, 비었거나 넘치면 요청 없이 안내), 공개 중이면 상태 배지·`의견 N개`·제목·소개 + `갤러리에서 보기`(`/gallery/:g_l_id`)·`수정`(팝업, 바뀐 게 없으면 `저장` 막힘)·`공개 끄기`(확인 창이 달린 의견 수를 말하고 의견·신고도 함께 지워진다고 알림), 신고로 숨겨졌으면 안내만, 내 상태를 받지 못하면 오류 + `다시 시도`. 머리 오른쪽 `?`(갤러리 공개). 카드는 한 줄 요약과 버튼만 둬서 상세 화면 길이를 거의 늘리지 않는다). 진행 중이거나 로그가 들어오면 1.5초, `running` 이면 30초마다 다시 받고(새 문제 카드·헬스 점이 나타나도록), 다른 화면에서 돌아오면 한 번 더 받는다. 404(지워진 배포)는 한국어 안내 + `돌아가기` 로 멈춘다 | `/deploys/:d_id` |
 | `/incidents/[i_id]` | 인시던트 상세 (D2, 계획 G 에서 탭 2개로 나눔): 탭 줄(`문제`·`원인`, 처음엔 `문제`) 아래 가운데 상자에 선택한 탭이 나온다. **문제 탭**: `배포`(`#번호`)·`문제`(상태 배지)·`날짜`(`11월 9일`)·`시간`(`12:12`)·`원인`(원인 종류 이름) 한 줄씩 `이름 | 값` (해결됐으면 `해결` 줄 하나 더), 진행 중(`open`·`recovering`)이면 안내 글, `마법사가 한 일` 타임라인(감지, 재시작·되돌리기 시도와 결과, 해결·확인 필요). **원인 탭**: 한 줄 요약(머리글) + 원인·고칠 곳(복사)·해야 할 일. 탭 밖 아래에는 최근 24시간 헬스체크 막대, 안내, 버튼이 고정된다. 진행 중이면 5초마다 갱신하고 `resolved`·`needs_action` 이 되면 멈춘다. 불러오기가 실패하면 404 일 때 멈추고, 그 밖의 실패는 5→10→20→30초로 늘려 가며 다시 시도한다. `needs_action` 이면 `다시 배포`·`멈춤`(확인 창)·`그대로 두기`. 앱이 스스로 하는 조치는 없고 모두 사용자가 누른 버튼이다. 한 화면에 맞춤: 위 탭 줄 고정, 가운데 상자(탭 내용)만 넘칠 때 스크롤, 아래 헬스 막대·버튼 고정. 탭을 바꾸면 가운데 상자의 스크롤은 맨 위로 돌아간다. 아래로 당겨 새로고침은 그대로 (아래 "한 화면 규칙") | 웹 대응은 계획 E 에서 만들었다 (`docs/ui-spec.md` "4. 운영 화면"). 웹에는 탭이 없다 |
 | `/notifications` | 알림 목록 (D2): 안 읽은 것은 굵게, 누르면 읽음 처리(`POST /notifications/{n_id}/read`)하고 인시던트·배포 화면으로 이동, `모두 읽음`, `더 보기`(`after` 로 이어 받기), 아래로 당겨 새로고침 | 웹 `/notifications` |
 | `/notification-settings` | 알림 설정 (D2): 메일·푸시 스위치, 알림 종류 6개 스위치(바꾸면 전체 종류 배열을 `PATCH /notifications/settings` 로 보냄). 푸시 줄에서만 OS 권한을 묻는다 (아래 "푸시 알림"). 한 화면에 맞춤: 종류는 2열 타일이고 종류별 설명은 `설명 보기` 를 눌러야 펼친다 (스크린리더에는 항상 읽힘), 저장·오류 안내는 맨 아래 자리 (아래 "한 화면 규칙"). 360×740 에서는 설명을 펼치거나 오류 안내가 2줄이면 안 맞아 스크롤된다 | 웹 `/notification-settings` |
@@ -184,9 +184,10 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `app/accounts.js`, `components/accounts/*` (`AwsBox`, `GithubBox`, `AwsGuide`, `AwsUpdateGuide`, `BlockCard`) | `features/accounts/ui/AccountsPage.jsx`, `AccountBox.jsx`, `AwsStackGuide.jsx`, `AwsStackUpdateGuide.jsx` |
 | `src/accounts/constants.js` (상태 라벨, 확인 문구), `notices.js`, `pickedBlock.js` | `features/accounts/ui/` 의 같은 문구, `pickedBlock.js` |
 | `src/api.js` 의 `accountApi` | `features/accounts/ui/api.js` |
-| `src/gallery/logic.js`, `src/gallery/api.js` | `features/gallery/ui/logic.js`, `constants.js`, `api.js` (`publishCardState` 등 공개 카드 함수는 아직 앱에 없다) - `src/__tests__/galleryLogic.test.js` 가 웹 `tests/web/galleryLogic.test.js` 와 같은 경우·같은 기대값을 겨룬다 |
+| `src/gallery/logic.js`, `src/gallery/api.js` | `features/gallery/ui/logic.js`, `constants.js`, `api.js` (`publishCardState`·`unpublishConfirmText`·`publishFormChanged`·`showsPublishCard` 포함) - `src/__tests__/galleryLogic.test.js` 가 웹 `tests/web/galleryLogic.test.js` 와 같은 경우·같은 기대값을 겨룬다 |
 | `app/gallery/index.js`, `app/gallery/[g_l_id].js`, `components/gallery/*` (`FeedbackForm`, `FeedbackItem`, `ReportModal`, `StateBadge`) | `GalleryListPage.jsx`, `GalleryDetailPage.jsx`, `FeedbackForm.jsx`, `FeedbackItem.jsx`, `ReportDialog.jsx` |
-| `helpTopics.js` 의 `GALLERY_LIST_HELP`, `GALLERY_DETAIL_HELP` | `features/gallery/ui/helpTopics.js` 의 `list`, `detail` |
+| `src/gallery/PublishCard.js`, `components/gallery/PublishForm.js` | `PublishCard.jsx`, `UnpublishDialog.jsx` (확인 창은 `confirmAction`, 켜기·수정 폼은 팝업) |
+| `helpTopics.js` 의 `GALLERY_LIST_HELP`, `GALLERY_DETAIL_HELP`, `PUBLISH_HELP` | `features/gallery/ui/helpTopics.js` 의 `list`, `detail`, `publish` |
 
 상태 값은 `CLAUDE.md` 의 "Status values" 와 같아야 한다 (바꾸면 모델 주석, `pipeline.py`, 웹 `constants.js`, 앱 `src/constants.js`).
 
