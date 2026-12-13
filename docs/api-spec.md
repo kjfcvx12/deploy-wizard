@@ -819,7 +819,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | GET | `/api/gallery?after=` | 없음 (공개) | 공개 카드 목록, 최신순 한 쪽 최대 20장. `after`=`g_l_id` 커서(1 이상, 아니면 422) - 그보다 작은 번호만. 끝이면 `[]` | 200 `Gallery_Card[]` |
 | GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
 | GET | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 내 공개 상태와 의견 수 (배포 상세용) | 200 `Gallery_Mine` |
-| PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}` | 200 `Gallery_Mine` |
+| PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}`. 차단된 사용자는 403 (같은 차단 문구, 공개 끄기는 막지 않는다) | 200 `Gallery_Mine` |
 | DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |
 | POST | `/api/gallery/{g_l_id}/feedbacks` | 로그인 | 의견 쓰기, 본문 `{kind: "comment"\|"suggestion", body, parent_id?}`. `parent_id` 가 있으면 그 목록의 주인만(답글) | 201 `Gallery_Feedback_Read` |
 | POST | `/api/feedbacks/{f_id}/report` | 로그인 | 의견 신고, 본문 `{reason?}`(본문을 통째로 빼도 됨) | 200 `{ "counted": bool }` |
@@ -827,7 +827,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | POST | `/api/feedbacks/{f_id}/hide` | 로그인(그 목록의 주인) | 의견·답글 숨기기 (되돌리기 없음) | 200 `{ "message": "의견을 숨겼습니다" }` |
 
 - **공개 두 경로는 `AUTH_ENABLED` 와 상관없이 토큰 없이 열린다** (`PUBLIC_PATHS`). `services_auth_current_user` 를 쓰지 않는다. 응답은 허용 목록 스키마(`Gallery_Card`·`Gallery_Detail`)뿐이라 레포 주소·오류·로그·계정/AWS 번호·이메일·Google 이름·`d_id`·`u_id` 는 나가지 않는다.
-- **공개 두 경로(GET 목록·상세)는 클라이언트 키당 60초에 60회**까지다 (목록·상세가 한 몫, 프로세스 메모리, 키 5000개 상한). 넘으면 429 와 `Retry-After`(초) 헤더, 본문 `요청이 너무 많습니다. N초 뒤에 다시 시도해 주세요`. 클라이언트 키는 기본으로 직접 연결 주소(`request.client.host`)이고, `TRUSTED_PROXY_HEADER`(기본 꺼짐)에 헤더 이름을 적으면 그 헤더의 첫 쉼표 앞 값을 쓴다(헤더가 없으면 직접 주소). 프록시 뒤에 서버를 공개할 때만 켠다.
+- **공개 두 경로(GET 목록·상세)는 클라이언트 키당 60초에 60회**까지다 (목록·상세가 한 몫, 프로세스 메모리, 키 5000개 상한). 넘으면 429 와 `Retry-After`(초) 헤더, 본문 `요청이 너무 많습니다. N초 뒤에 다시 시도해 주세요`. 클라이언트 키는 기본으로 직접 연결 주소(`request.client.host`)이고, `TRUSTED_PROXY_HEADER`(기본 꺼짐)에 헤더 이름을 적으면 그 헤더의 첫 쉼표 앞 값을 쓴다(헤더가 없으면 직접 주소). 프록시 뒤에 서버를 공개할 때는 **꼭 켠다** - 안 켜면 모든 방문자가 프록시 주소 하나로 보여 이 상한이 전체 공통이 되어 모두 429 를 받는다. 그리고 프록시가 그 헤더를 **덮어쓰거나 정리해야** 한다(첫 값을 쓰므로 클라이언트가 보낸 값이 앞에 남으면 상한을 속일 수 있다). 프록시가 없으면 켜지 않는다.
 - **주인 세 경로는 로그인(액세스 토큰)이 꼭 필요하다** - `AUTH_ENABLED=false` 에서도 마찬가지(토큰이 없으면 401 `로그인이 필요합니다`). 개인 토큰(MCP)으로는 403 `개인 토큰으로는 갤러리 공개 설정을 바꿀 수 없습니다. 로그인해서 바꿔 주세요`. 남의 배포·없는 배포·삭제된 배포는 404 `해당 id의 배포가 없습니다`.
 - 켜기(`PUT`): 처음 켤 때는 내 배포가 `running` 이고 `endpoint` 가 있어야 한다 - 아니면 409 `실행 중인 서비스만 공개할 수 있습니다. …`. 이미 켜져 있으면 제목·소개만 고치고(멈춘 뒤에도 가능) `g_l_id` 와 `published_at` 은 그대로다. 제목(1~60자)·소개(1~200자)는 앞뒤 공백을 떼고, 비었거나 넘으면 422(한국어). 저장 전에 `mask_text` 를 거친다(토큰 모양 문자열은 `****`). 끄면 줄이 지워져 다시 켜면 새 `g_l_id` 이고 의견은 이어지지 않는다. 안 켜진 배포를 끄면 404 `이 배포는 공개 중이 아닙니다`.
 - 카드 `state`(읽을 때 배포 상태로 판정 - 삭제 훅 없음): 배포가 `deleting`·`deleted` 면 목록에서 빠지고 상세는 404 `공개된 서비스가 없습니다`. `running` 이면서 `health_state=unhealthy` 면 `unresponsive`(응답 없음), 그 밖의 `running` 은 `running`, 그 밖(`stopped`·`failed`·`needs_input` 등)은 `stopped`(멈춤 배지).
