@@ -32,8 +32,10 @@ PAT_TOUCH_SECONDS=60
 
 # 인증 없이 열린 경로 (로그인 계획 Task 4). 여기에 없는 /api 경로는 모두 services_auth_current_user 를 거쳐야 한다 (tests/test_auth_current_user.py 가 지킨다)
 # 웹훅은 서명(GITHUB_WEBHOOK_SECRET), GitHub 설치 시작은 서명된 5분 티켓(D7), 콜백 둘은 서명된 state + nonce 쿠키(Task 6, 보안 관문 Task 3, D7), 템플릿은 사용자 정보 없는 정적 파일
+# 갤러리 공개 목록·상세(M11)는 로그인 없이 읽는다 - 응답은 허용 목록 스키마뿐이고, 로그인했다면 services_gallery_viewer 가 선택으로 읽는다
 PUBLIC_PATHS={"/api/health", "/api/watches/webhook", "/api/accounts/github/start", "/api/accounts/github/callback", "/api/accounts/github/oauth-callback", "/api/accounts/aws/template",
-              "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config"}
+              "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config",
+              "/api/gallery", "/api/gallery/{g_l_id}"}
 
 MESSAGE_EXPIRED="로그인이 만료되었습니다. 다시 로그인해 주세요"
 MESSAGE_LOGIN_REQUIRED="로그인이 필요합니다"
@@ -524,6 +526,7 @@ class Auth_Service:
         from features.deploys.services import Deploy_Service
         from features.accounts.services import Aws_Account_Service
         from features.notifications.services import Notification_Service
+        from features.gallery.services import Gallery_Service
 
         try:
             # 0. 쓰기 잠금부터 잡는다 - SQLite 는 첫 쓰기에서야 트랜잭션이 열려, 그 전의 읽기만으로는 확인과 삭제 사이에 배포가 바뀔 수 있다 (다시 켜기 등)
@@ -545,6 +548,7 @@ class Auth_Service:
             deploys=await Deploy_Service.services_deploy_forget_user(db, u_id)
             accounts=await Aws_Account_Service.services_account_forget_user(db, u_id)
             notifications=await Notification_Service.services_notification_forget_user(db, u_id)
+            gallery=await Gallery_Service.services_gallery_forget_user(db, u_id)
 
             # 4. 방어 확인 - 그래도 살아 있는 배포가 남아 있으면 전부 되돌린다
             Auth_Service.services_auth_delete_live_check(await Deploy_Service.services_deploy_live_for_user(db, u_id))
@@ -560,7 +564,7 @@ class Auth_Service:
             await db.commit()
             message=MESSAGE_DELETE_DONE + (". " + MESSAGE_DELETE_ECR.format(names=", ".join(leftovers)) if leftovers else "")
             message+=(". " + MESSAGE_DELETE_DB.format(names=", ".join(leftover_databases))) if leftover_databases else ""
-            return {"message": message, "deleted": {"deploys": deploys, "accounts": accounts, "notifications": notifications},
+            return {"message": message, "deleted": {"deploys": deploys, "accounts": accounts, "notifications": notifications, "gallery": gallery},
                     "leftover_ecr_repositories": leftovers, "leftover_database_resources": leftover_databases}
 
         except HTTPException:

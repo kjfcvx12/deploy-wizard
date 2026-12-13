@@ -17,6 +17,8 @@ import MeTokensPage from '@features/auth/ui/MeTokensPage.jsx'
 import MeDeletePage from '@features/auth/ui/MeDeletePage.jsx'
 import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import { topbarNavVisible } from '@features/auth/ui/authLogic.js'
+import GalleryListPage from '@features/gallery/ui/GalleryListPage.jsx'
+import GalleryDetailPage from '@features/gallery/ui/GalleryDetailPage.jsx'
 import ConnectGuidePage from '@features/accounts/ui/ConnectGuidePage.jsx'
 
 // 상단 바가 있는 보통 화면들의 틀
@@ -31,6 +33,8 @@ function Shell({ children }) {
           <span className="brand-mark">▲</span> AWS 자동 배포 마법사
         </Link>
         <nav className="row">
+          <Link to="/gallery" className="topbar-link">갤러리</Link>
+          {navVisible && <TopbarSep />}
           {navVisible && <BellLink />}
           {navVisible && <TopbarSep />}
           {navVisible && <Link to="/accounts" className="topbar-link">계정</Link>}
@@ -62,12 +66,15 @@ function ShellRoutes() {
 // 화면은 기능 폴더가 가지고 있고, 여기서는 경로만 잇는다
 // 로그인(/login)과 안내 창(/guide/...)은 상단 바 없이 보여준다 - 안내 창은 따로 뜨는 작은 창이다
 // 로그인이 필요한 서버에서는 두 곳 모두 RequireAuth 가 로그인 화면(/login)으로 보낸다
+// 갤러리(/gallery, /gallery/:g_l_id)는 누구나 보는 공개 화면이라 RequireAuth 밖이고, 로그인하지 않은 방문자의 상단 바에는 [갤러리]와 로그인만 보인다
 // 내 정보(/me, /me/tokens, /me/delete)는 상단 바는 있지만 RequireAuth 밖이다 - 계정 삭제·로그아웃 실패 뒤 세션이 사라져도 결과 화면이 떠 있어야 해서 각 화면이 MeGuard 로 스스로 로그인 여부를 본다
 export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<LoginPage />} />
       <Route path="/guide/:kind" element={<RequireAuth><ConnectGuidePage /></RequireAuth>} />
+      <Route path="/gallery" element={<Shell><GalleryListPage /></Shell>} />
+      <Route path="/gallery/:g_l_id" element={<Shell><GalleryDetailPage /></Shell>} />
       <Route path="/me" element={<Shell><MePage /></Shell>} />
       <Route path="/me/tokens" element={<Shell><MeTokensPage /></Shell>} />
       <Route path="/me/delete" element={<Shell><MeDeletePage /></Shell>} />

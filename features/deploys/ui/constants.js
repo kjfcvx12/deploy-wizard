@@ -39,6 +39,11 @@ const ENV_CARD_STATUSES = ['analyzing', 'generating', 'building', 'pushing', 'pr
 
 export const showsEnvCard = (status) => ENV_CARD_STATUSES.includes(status)
 
+// 갤러리 공개 카드를 보이는 상태 - 진행 중·삭제 중에는 숨긴다 (공개 중이던 배포도 다시 배포하는 동안만 가려진다)
+const PUBLISH_CARD_STATUSES = ['running', 'stopped', 'failed', 'needs_input']
+
+export const showsPublishCard = (status) => PUBLISH_CARD_STATUSES.includes(status)
+
 // 없는 배포 안내 (설정·상세 화면 공용)
 export const DEPLOY_NOT_FOUND_TEXT = '배포를 찾을 수 없습니다. 이미 삭제된 배포일 수 있습니다.'
 

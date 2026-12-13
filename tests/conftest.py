@@ -82,6 +82,21 @@ def aws_connect_limiter_isolated():
     AWS_CONNECT_LIMITER.clock=time.monotonic
 
 
+# 갤러리 공개 GET 상한 - 프로세스 전역 기록이라 앞선 시험의 요청이 다음 시험에 섞이지 않게 매 시험마다 비운다 (시계도 기본으로 되돌리고, 실제 .env 의 TRUSTED_PROXY_HEADER 는 꺼 둔다)
+@pytest.fixture(autouse=True)
+def gallery_public_limiter_isolated(monkeypatch):
+    import time
+    from shared.settings import settings
+    from features.gallery.limiter import GALLERY_PUBLIC_LIMITER
+
+    monkeypatch.setattr(settings, "trusted_proxy_header", "")
+    GALLERY_PUBLIC_LIMITER.limiter_reset()
+    GALLERY_PUBLIC_LIMITER.clock=time.monotonic
+    yield
+    GALLERY_PUBLIC_LIMITER.limiter_reset()
+    GALLERY_PUBLIC_LIMITER.clock=time.monotonic
+
+
 # 알림 - 실제 .env 의 메일·푸시 설정이 시험에 새어 들어가 진짜 발송이 일어나지 않게 매 시험마다 비워 둔다
 @pytest.fixture(autouse=True)
 def notification_settings_isolated(monkeypatch):

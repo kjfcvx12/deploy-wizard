@@ -32,6 +32,14 @@ describe('FitScreen', () => {
     expect(screen.getByTestId('fit').props.refreshControl).toBeFalsy()
   })
 
+  test('keyboardShouldPersistTaps 는 준 값만 ScrollView 에 넘기고, 안 주면 기본 그대로다', async () => {
+    const view = await render(<FitScreen testID="fit" keyboardShouldPersistTaps="handled"><Text>x</Text></FitScreen>)
+    expect(screen.getByTestId('fit').props.keyboardShouldPersistTaps).toBe('handled')
+    await view.unmount()
+    await render(<FitScreen testID="fit"><Text>x</Text></FitScreen>)
+    expect(screen.getByTestId('fit').props.keyboardShouldPersistTaps).toBeUndefined()
+  })
+
   test('onAvailableHeight 를 주면 ScrollView 높이에서 위·아래 안쪽 여백을 뺀 값을 알리고, 안 주면 onLayout 을 달지 않는다', async () => {
     const onAvailableHeight = jest.fn()
     const view = await render(<FitScreen testID="fit" onAvailableHeight={onAvailableHeight}><Text>x</Text></FitScreen>)

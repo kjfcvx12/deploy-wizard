@@ -2,6 +2,8 @@
 
 2026-11-09 추가. 마일스톤 M11(쇼케이스 갤러리)과 상용 단계의 요금제를 묶어 정리한다. **4단계(상용 준비)에 포함**하기로 했다 (D16). 로그인과 사용자별 구분이 끝난 뒤에 만든다.
 
+> **접근 B(별도 `gallery_listings` 표)로 달라진 점 (M11 구현, 2026-12-13)**: 아래 5·6절의 `deploys.is_public`·`public_title`·`public_desc`와 `/api/deploys/{d_id}/public` PATCH, `d_id` 기준 의견·`/api/gallery/{d_id}`는 쓰지 않는다. 공개 여부는 `gallery_listings` 행(`g_l_id`, 배포당 하나, 끄면 행과 의견·신고를 함께 삭제)이고, 의견·신고 표는 `g_l_id`를 가리키며(`feedbacks.g_l_id`), 경로는 `PUT/DELETE/GET /api/deploys/{d_id}/gallery`와 `/api/gallery/{g_l_id}`, 목록 신고 표(`listing_reports`)와 차단 표(`gallery_blocks`)가 더해졌다. **AI 의견 정리(digest)·요금제는 이 단계에서 제외**했다(`feedback_digests`·`subscriptions`·`status='digested'` 없음). 근거는 [`superpowers/specs/2026-12-12-gallery-design.md`](../superpowers/specs/2026-12-12-gallery-design.md).
+
 ## 1. 정한 것 (사용자 결정)
 
 | # | 결정 |

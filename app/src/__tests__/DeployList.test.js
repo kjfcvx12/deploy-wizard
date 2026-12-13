@@ -171,6 +171,14 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
     expect(mockPush).toHaveBeenCalledWith('/notification-settings')
   })
 
+  test('보조 줄의 갤러리를 누르면 갤러리 목록으로 간다 (로그인 여부와 상관없이 있다)', async () => {
+    deployApi.getAll.mockResolvedValue(deploys)
+    await render(<DeployList />)
+    await screen.findByText('acme/api')
+    await fireEvent.press(screen.getByRole('button', { name: '갤러리' }))
+    expect(mockPush).toHaveBeenCalledWith('/gallery')
+  })
+
   test('로그인한 상태면 이름 줄(이름 + 로그아웃)이 있고 이름을 누르면 내 정보 화면으로 간다 (내 정보·로그인 칩은 없다)', async () => {
     mockAuth.status = 'signed_in'
     mockAuth.config = { login_available: true }

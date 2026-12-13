@@ -63,6 +63,16 @@ test('routeDecision table', () => {
     [{ config: on, status: 'signed_out', path: '/login' }, 'allow'],
     [{ config: on, status: 'unknown', path: '/login' }, 'allow'],
     [{ config: null, status: 'unknown', path: '/login' }, 'allow'],
+    [{ config: on, status: 'signed_out', path: '/gallery' }, 'allow'],
+    [{ config: on, status: 'signed_out', path: '/gallery/' }, 'allow'],
+    [{ config: on, status: 'signed_out', path: '/gallery/12' }, 'allow'],
+    [{ config: on, status: 'signed_out', path: '/Gallery/12?x=1#a' }, 'allow'],
+    [{ config: null, status: 'unknown', path: '/gallery' }, 'allow'],
+    [{ config: null, configError: true, status: 'unknown', path: '/gallery/3' }, 'allow'],
+    [{ config: on, status: 'signed_out', path: '/galleryx' }, 'login'],
+    [{ config: on, status: 'signed_out', path: '/gallery-x/1' }, 'login'],
+    [{ config: on, status: 'signed_out', path: '/me/gallery' }, 'login'],
+    [{ config: on, status: 'signed_out', path: '/' }, 'login'],
   ]
   for (const [input, expected] of cases) {
     assert.equal(routeDecision(input), expected, JSON.stringify(input))

@@ -22,6 +22,7 @@
 | `notifications` | 앱 안·메일·Expo 푸시 알림, 기기 등록, 알림 설정, 알림 조회 API | models · scheme · crud · services · compose · dispatch · inbox · router · ui | D1 (코드 완료, 실제 SMTP·Expo 미검증), 화면은 계획 E |
 | `auth` | Google 로그인(`id_token` 검증)·액세스/리프레시 토큰 회전·`current_user` 의존성(`AUTH_ENABLED`)·개인 토큰(MCP)·내 정보·계정 삭제(DB 기록만). 허용 플랫폼은 `LOGIN_PLATFORMS` 한 곳 | models · scheme · crud · google · services · router · ui (웹 로그인·내 정보·개인 토큰·경로 보호, 로그인 화면 계획) | 로그인 백엔드 + 웹·앱 로그인 화면 (`test`에 병합, 웹 Google 로그인은 2026-11-28 소유자 PC 에서 확인, 안드로이드 미확인, 기본 꺼짐). 공개 `GET /api/auth/config` 추가 |
 | `mcp` | 로컬 MCP 서버 — Claude 에서 분석·배포·로그·멈춤·삭제 (REST 클라이언트, 확인 흐름, 살아 있는 배포 한도, 출력 마스킹) | client · guard · scheme · services · server | 로컬 MCP (코드 완료, 실제 Claude 연결·배포 검증 전) |
+| `gallery` | 쇼케이스 갤러리 - 주인이 배포 공개를 켜고 끈다(제목·소개 마스킹, 멈춘 뒤에도 수정·끄기, 차단된 사용자는 켜기·수정 403). 공개 읽기 두 경로 `GET /api/gallery`·`/{g_l_id}`(로그인 없이, 허용 목록 필드만, 배포 상태로 `running`·`stopped`·`unresponsive` 판정, 클라이언트 키당 분당 60회 상한·`TRUSTED_PROXY_HEADER`). 의견·주인 답글(한 단계)·의견/서비스 신고(서로 다른 3명이면 자동 숨김)·주인의 [숨기기]·차단 사용자·하루/1분 쓰기 상한. 운영자 스크립트 `scripts/gallery_admin.py`(차단·해제·숨김 해제, 기본은 보기만 `--yes`로 실행). 계정 삭제 때 정리(`forget_user`)와 서버 시작 때 죽은 목록 청소(`sweep`). 표 5개: `gallery_listings`·`feedbacks`·`feedback_reports`·`listing_reports`·`gallery_blocks`. 화면: 웹 `/gallery`·`/gallery/:g_l_id` + 배포 상세 공개 카드, 앱 `app/gallery/*` + 배포 상세 공개 카드. **실제 서버 공개·실제 기기·다른 사람 접속은 확인 안 함** | models · scheme · crud · labels · limiter · services · router · ui | M11 (코드 완료 2026-12-13, 로컬 브라우저(웹) 확인, 실제 서버 공개·실제 기기 미확인) |
 
 ## 기능 사이의 흐름
 
@@ -150,4 +151,3 @@
 |------|------|----------|
 | `monitors` | 로그 감시(규칙) → 이상 감지 → 해설 → 조치안 | M9 |
 | `lessons` | 학습 모드 — 미리 써 둔 고정 설명 텍스트 | M10 |
-| `gallery` | 쇼케이스, 신고, 임시 숨김 | M11 |

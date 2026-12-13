@@ -119,6 +119,14 @@ describe('authRoute', () => {
     // 세그먼트가 이상해도 던지지 않는다
     [{ config: ON, status: 'signed_out', segments: undefined }, 'to_login'],
     [{ config: ON, status: 'signed_out', segments: ['loginx'] }, 'to_login'],
+    // 갤러리는 로그인 없이 열린다 (공개 읽기) - 다른 경로는 그대로
+    [{ config: ON, status: 'signed_out', segments: ['gallery'] }, 'allow'],
+    [{ config: ON, status: 'signed_out', segments: ['gallery', '12'] }, 'allow'],
+    [{ config: ON, status: 'signed_out', segments: ['accounts'] }, 'to_login'],
+    [{ config: ON, status: 'signed_out', segments: ['galleryx'] }, 'to_login'],
+    [{ config: ON, status: 'signed_in', segments: ['gallery', '12'] }, 'allow'],
+    [{ config: ON, status: 'unknown', segments: ['gallery'] }, 'loading'],
+    [{ config: null, configError: true, status: 'unknown', segments: ['gallery'] }, 'error'],
   ])('%j -> %s', (input, expected) => {
     expect(authRoute(input)).toBe(expected)
   })

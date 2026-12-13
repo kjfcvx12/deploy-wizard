@@ -18,6 +18,8 @@ jest.mock('expo-router', () => {
   }
 })
 jest.mock('expo-clipboard', () => ({ setStringAsync: jest.fn() }))
+// 갤러리 공개 카드는 로그아웃 상태로 두어 서버를 부르지 않게 한다
+jest.mock('../auth/AuthProvider', () => ({ useAuth: () => ({ status: 'signed_out', config: null }) }))
 jest.mock('../api', () => ({
   deployApi: {
     getOne: jest.fn(), getLogs: jest.fn(), getIssues: jest.fn(), getHealth: jest.fn(),

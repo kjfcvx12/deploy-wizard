@@ -14,6 +14,7 @@ from features.accounts import models as account_models
 from features.notifications import models as notification_models
 from features.auth import models as auth_models
 from features.databases import models as database_models
+from features.gallery import models as gallery_models
 
 from features.express.services import Express_Service, DATABASE_KINDS
 from features.databases.services import Database_Service, Database_Error, OWN_SG_NAME_RE, OWN_INSTANCE_RE, OWN_SECRET_RE

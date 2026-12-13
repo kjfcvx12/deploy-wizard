@@ -1,0 +1,131 @@
+import { NETWORK_ERROR_TEXT } from '@shared/ui/api.js'
+import { isValidId } from '@shared/ui/isValidId.js'
+import { DESCRIPTION_MAX, FEEDBACK_KINDS, FEEDBACK_MAX, GALLERY_PATH, KIND_LABEL, PAGE_SIZE, REPORT_REASON_MAX, STATE_LABEL, TITLE_MAX } from './constants.js'
+
+const FALLBACK_ERROR = '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
+const RATE_LIMIT_FALLBACK = '요청이 너무 많습니다. 잠시 뒤에 다시 시도해 주세요'
+
+// 앞뒤 공백을 뗀 글자 수 (서버가 세는 방식과 같게 글자 단위)
+export const trimmedLength = (value) => (typeof value === 'string' ? [...value.trim()].length : 0)
+
+// 카드 상태를 한국어 배지 글로 - 모르는 값은 "확인 중"
+export const stateLabel = (state) => STATE_LABEL[state] ?? '확인 중'
+
+// [열기]를 보일지 - 운영 중이고 https 주소가 있을 때만
+export function canOpen(card) {
+  return card?.state === 'running' && typeof card.url === 'string' && card.url.startsWith('https://')
+}
+
+// 의견 종류를 한국어로 - 모르는 값은 "의견"
+export const kindLabel = (kind) => KIND_LABEL[kind] ?? '의견'
+
+// 의견 쓰기 폼 검사 - 문제가 없으면 null, 있으면 한국어 안내
+export function validateFeedback({ kind, body } = {}) {
+  if (!FEEDBACK_KINDS.includes(kind)) return '종류를 골라 주세요'
+  const length = trimmedLength(body)
+  if (length < 1) return '내용을 적어 주세요'
+  if (length > FEEDBACK_MAX) return `내용은 ${FEEDBACK_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 공개 켜기 폼 검사 - 제목 1~60자, 소개 1~200자 (공백뿐인 글은 비었다고 본다)
+export function validatePublish({ title, description } = {}) {
+  const titleLength = trimmedLength(title)
+  if (titleLength < 1) return '제목을 적어 주세요'
+  if (titleLength > TITLE_MAX) return `제목은 ${TITLE_MAX}자까지 적을 수 있습니다`
+  const descriptionLength = trimmedLength(description)
+  if (descriptionLength < 1) return '소개를 적어 주세요'
+  if (descriptionLength > DESCRIPTION_MAX) return `소개는 ${DESCRIPTION_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 글쓰기·신고를 할 수 있는지 - 로그인한 사람만
+export const canWrite = ({ signedIn } = {}) => signedIn === true
+
+// 오류를 사용자 문구로 - 429 는 서버 문구의 남은 초를 살려 안내, 연결 실패는 공통 안내, 서버가 준 한국어 문구는 그대로
+export function errorText(error) {
+  if (error?.status === 0) return NETWORK_ERROR_TEXT
+  const message = typeof error?.message === 'string' ? error.message.trim() : ''
+  const fromServer = typeof error?.status === 'number' && message && !/^요청 실패 \(\d+\)$/.test(message)
+  if (error?.status === 429) {
+    const seconds = /(\d+)\s*초/.exec(message)
+    return seconds ? `요청이 너무 많습니다. ${seconds[1]}초 뒤에 다시 시도해 주세요` : RATE_LIMIT_FALLBACK
+  }
+  return fromServer ? message : FALLBACK_ERROR
+}
+
+// 다음 쪽을 받을 기준(after) - 마지막 카드의 g_l_id, 카드가 없으면 null
+export function nextCursor(cards) {
+  const last = Array.isArray(cards) && cards.length > 0 ? cards[cards.length - 1] : null
+  return Number.isInteger(last?.g_l_id) ? last.g_l_id : null
+}
+
+// [더 보기]를 보일지 - 한 쪽을 꽉 채워 받았을 때만 (모자라거나 비면 끝)
+export const canLoadMore = (page) => Array.isArray(page) && page.length >= PAGE_SIZE
+
+// 받아 둔 카드 뒤에 새 쪽을 붙인다 - 이미 있는 g_l_id 는 건너뛴다
+export function mergeCards(existing, page) {
+  const base = Array.isArray(existing) ? existing : []
+  const seen = new Set(base.map((card) => card.g_l_id))
+  return [...base, ...(Array.isArray(page) ? page : []).filter((card) => !seen.has(card.g_l_id))]
+}
+
+// 의견 수 글 - 없으면 "의견 없음"
+export const feedbackCountText = (count) => (Number.isInteger(count) && count > 0 ? `의견 ${count}개` : '의견 없음')
+
+// 신고 사유 검사 - 비워도 되고(보내지 않음) 적었다면 200자까지
+export function validateReportReason(reason) {
+  if (trimmedLength(reason) > REPORT_REASON_MAX) return `사유는 ${REPORT_REASON_MAX}자까지 적을 수 있습니다`
+  return null
+}
+
+// 의견 [신고]를 보일지 - 로그인했고 내 글이 아니며 숨겨지지 않은 의견만 (서버가 다시 막는다)
+export const canReportFeedback = (item, signedIn) => signedIn === true && !!item && item.mine !== true && item.hidden !== true
+
+// 서비스 [이 서비스 신고]를 보일지 - 로그인했고 주인이 아닐 때만
+export const canReportListing = (detail, signedIn) => signedIn === true && !!detail && detail.is_owner !== true
+
+// 의견 [숨기기]를 보일지 - 로그인한 주인에게, 아직 숨기지 않은 의견만 (로그아웃이면 주인 표시를 믿지 않는다)
+export const canHideFeedback = (item, detail, signedIn) => signedIn === true && detail?.is_owner === true && !!item && item.hidden !== true
+
+// 의견 [답글]을 보일지 - 로그인한 주인에게, 숨기지 않은 맨 위 의견만 (답글에 답글은 없다)
+export const canReplyFeedback = (item, detail, isTop, signedIn) => signedIn === true && detail?.is_owner === true && isTop === true && !!item && item.hidden !== true
+
+// 상태 배지 색 - 운영 중은 초록, 응답 없음은 빨강, 멈춤·모름은 회색
+export const stateBadgeClass = (state) => (state === 'running' ? 'ok' : state === 'unresponsive' ? 'err' : '')
+
+// 카드의 상세 화면 경로 - 번호가 이상하면 목록으로
+export const listingPath = (card) => (isValidId(String(card?.g_l_id)) ? `${GALLERY_PATH}/${card.g_l_id}` : GALLERY_PATH)
+
+const LOGIN_REASON = '로그인하면 공개할 수 있습니다'
+const NOT_RUNNING_REASON = '실행 중인 배포만 공개할 수 있습니다'
+const HIDDEN_REASON = '신고로 숨겨졌습니다. 공개 설정을 바꿀 수 없습니다'
+
+// 공개 카드가 보일 모습 - { mode, reason, canPublish, canEdit, canUnpublish }
+// mode: login(로그인 안 함 - 서버를 부르지 않는다) · loading(내 공개 상태를 받는 중) · cannot(켤 수 없음, reason 이 이유) ·
+// form(켜기 폼) · published(공개 중 - 배포가 멈췄어도 수정·끄기 가능) · hidden(신고로 숨겨짐 - 아무것도 못 바꿈, 서버도 409)
+export function publishCardState({ deployStatus, mine, signedIn } = {}) {
+  const base = { reason: '', canPublish: false, canEdit: false, canUnpublish: false }
+  if (signedIn !== true) return { ...base, mode: 'login', reason: LOGIN_REASON }
+  if (!mine || typeof mine !== 'object') return { ...base, mode: 'loading' }
+  if (mine.hidden === true) return { ...base, mode: 'hidden', reason: HIDDEN_REASON }
+  if (mine.is_public === true) return { ...base, mode: 'published', canEdit: true, canUnpublish: true }
+  if (deployStatus !== 'running') return { ...base, mode: 'cannot', reason: NOT_RUNNING_REASON }
+  return { ...base, mode: 'form', canPublish: true }
+}
+
+// [공개 끄기] 확인 창 문구 - 숨긴 의견까지 함께 지워진다고 항상 알린다 (숫자는 공개 화면이 보여 주는 수라서 "보이는 의견"으로만)
+export function unpublishConfirmText(feedbackCount) {
+  const tail = '지워집니다. 다시 켜면 처음부터 시작합니다.'
+  const feedback = Number.isInteger(feedbackCount) && feedbackCount > 0 ? `달린 의견(보이는 의견 ${feedbackCount}개, 숨긴 의견 포함)과` : '달린 의견(숨긴 의견 포함)과'
+  return `공개를 끄면 갤러리 목록에서 사라지고, ${feedback} 신고도 함께 ${tail}`
+}
+
+// [숨기기] 확인 창 - 제목과 문구 (숨김은 주인이 되돌릴 수 없다)
+export const HIDE_CONFIRM_TITLE = '이 의견을 숨길까요?'
+export const hideConfirmText = () => '숨긴 의견은 다른 방문자에게 보이지 않고, 직접 되돌릴 수 없습니다. 작성자와 서비스 주인에게만 "숨겨진 의견"으로 남습니다.'
+
+// 수정 폼이 공개 중인 값과 달라졌는지 - 앞뒤 공백은 무시 (같으면 [저장]을 막는다)
+export const publishFormChanged = (mine, { title, description } = {}) => (
+  (mine?.title ?? '') !== String(title ?? '').trim() || (mine?.description ?? '') !== String(description ?? '').trim()
+)

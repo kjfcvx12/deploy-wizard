@@ -151,6 +151,13 @@ class Settings(BaseSettings):
     expo_push_timeout_seconds:int=Field(10, alias="EXPO_PUSH_TIMEOUT_SECONDS")
     app_link_base:str=Field("deploywizard://", alias="APP_LINK_BASE")
 
+    # M11 갤러리 - 서로 다른 신고자가 이 수가 되면 의견(또는 목록)이 임시로 숨겨진다
+    gallery_auto_hide_reports:int=Field(3, alias="GALLERY_AUTO_HIDE_REPORTS")
+    # M11 갤러리 - 사용자 한 명이 하루에 쓸 수 있는 의견 수
+    gallery_feedback_daily_max:int=Field(20, alias="GALLERY_FEEDBACK_DAILY_MAX")
+    # 공개 읽기의 IP 제한에서 클라이언트 주소를 읽을 요청 헤더 이름 (예: X-Forwarded-For). 비면 직접 연결 주소만 쓴다 - 서버를 공개할 때 켠다
+    trusted_proxy_header:str=Field("", alias="TRUSTED_PROXY_HEADER")
+
     # MCP - 로컬 MCP 서버(features/mcp)가 부르는 REST 주소와 토큰. 토큰은 2단계(로그인)부터 쓴다
     wizard_api_url:str=Field("http://localhost:8081", alias="WIZARD_API_URL")
     wizard_api_token:str|None=Field(None, alias="WIZARD_API_TOKEN")

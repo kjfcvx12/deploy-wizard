@@ -38,9 +38,15 @@ const isLoginPath = (path) => {
   return bare === '/login' || bare === '/login/'
 }
 
+// 경로가 공개 갤러리(/gallery, /gallery/…)인지 - 로그인·설정 없이 누구나 보는 화면 (쿼리·해시 제외, 대소문자 무시)
+const isGalleryPath = (path) => {
+  const bare = String(path ?? '').split(/[?#]/)[0].toLowerCase()
+  return bare === '/gallery' || bare.startsWith('/gallery/')
+}
+
 // 이 경로를 지금 보여줄지 정한다 - loading | error | allow | login
 export function routeDecision({ config, configError, status, path }) {
-  if (isLoginPath(path)) return 'allow'
+  if (isLoginPath(path) || isGalleryPath(path)) return 'allow'
   if (configError) return 'error'
   if (!config || status === 'unknown') return 'loading'
   if (!config.auth_required) return 'allow'

@@ -16,6 +16,7 @@ from features.incidents import models as incident_models
 from features.notifications import models as notification_models
 from features.auth import models as auth_models
 from features.databases import models as database_models
+from features.gallery import models as gallery_models
 from features.deploys.crud import Deploy_Crud
 from features.deploys.scheme import Deploy_Create
 from features.deploys.pipeline import Deploy_Pipeline

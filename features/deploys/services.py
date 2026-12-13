@@ -83,6 +83,14 @@ class Deploy_Service:
         return deploy
 
 
+    # 갤러리용 배포 읽기 전용 정보 - d_id 마다 {status, endpoint, language, health_state, u_id}. 없는 d_id 는 키가 없다 (공개 응답에 쓸 값만 골라 낸다)
+    @staticmethod
+    async def services_deploy_gallery_info(db:AsyncSession, d_ids:list[int]) -> dict[int, dict]:
+        deploys=await Deploy_Crud.crud_deploy_get_by_d_ids(db, d_ids)
+        return {deploy.d_id: {"status": deploy.status, "endpoint": deploy.endpoint, "language": deploy.language,
+                              "health_state": deploy.health_state, "u_id": deploy.u_id} for deploy in deploys}
+
+
     # 값을 더 넣어야 하는 환경변수 이름 - 함께 배포의 PORT 는 컨테이너에 넣지 않으니 채울 값이 아니다 (M8)
     @staticmethod
     async def services_deploy_env_pending_names(db:AsyncSession, deploy:Deploy) -> list[str]:

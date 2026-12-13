@@ -26,6 +26,7 @@ from features.incidents import models as incident_models
 from features.notifications import models as notification_models
 from features.auth import models as auth_models
 from features.databases import models as database_models
+from features.gallery import models as gallery_models
 
 from features.advice import router as advice
 from features.auth import router as auth
@@ -37,6 +38,7 @@ from features.accounts import router as accounts
 from features.watches import router as watches
 from features.incidents import router as incidents
 from features.notifications import router as notifications
+from features.gallery import router as gallery
 from features.pricing import router as pricing
 from features.notifications.services import Notification_Service
 from features.incidents.services import Incident_Service
@@ -45,6 +47,7 @@ from features.watches.services import Watch_Service
 from features.health.services import Health_Service
 from features.usage_reports.services import Usage_Report_Service
 from features.auth.services import Auth_Service
+from features.gallery.services import Gallery_Service
 
 
 DIST_DIR=Path(__file__).parent / "dist"
@@ -53,6 +56,15 @@ logger=logging.getLogger(__name__)
 
 # 접근 로그에 GitHub 콜백의 쿼리(code·state)가 남지 않게 한다
 access_log_install()
+
+
+# 죽은 배포의 갤러리 목록을 한 번 청소한다 - 실패해도 서버 시작은 막지 않는다
+async def main_gallery_sweep() -> None:
+    try:
+        async with AsyncSessionLocal() as db:
+            await Gallery_Service.services_gallery_sweep(db)
+    except Exception as e:
+        logger.warning("갤러리 청소 실패 : %s", mask_text(str(e))[:200])
 
 
 @asynccontextmanager
@@ -87,6 +99,9 @@ async def lifespan(app:FastAPI):
             await Recovery_Service.services_recovery_resume(db)
     except Exception as e:
         logger.warning("인시던트 정리 실패 : %s", mask_text(str(e))[:200])
+
+    # 삭제됐거나 없는 배포의 갤러리 목록을 치운다 - 실패해도 서버 시작은 막지 않는다
+    await main_gallery_sweep()
 
     # 코드 변경 감지 폴링 - 계속 도는 백그라운드 태스크 (M6)
     poll_task=asyncio.create_task(Watch_Service.services_watch_poll_loop())
@@ -137,6 +152,7 @@ app.include_router(watches.router)
 app.include_router(incidents.router)
 app.include_router(notifications.router)
 app.include_router(pricing.router)
+app.include_router(gallery.router)
 app.add_exception_handler(RequestValidationError, notifications.router_notification_validation_error)
 
 
