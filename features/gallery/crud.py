@@ -125,25 +125,6 @@ class Gallery_Crud:
         return db_feedback
 
 
-    # 목록마다 보이는 의견 수 - 보이는 의견과 답글 전부, 의견이 없는 목록은 0
-    @staticmethod
-    async def crud_feedback_count_visible(db:AsyncSession, g_l_ids:list[int]) -> dict[int, int]:
-        counts={g_l_id: 0 for g_l_id in g_l_ids}
-
-        if not g_l_ids:
-            return counts
-
-        query=(select(Feedback.g_l_id, func.count(Feedback.f_id))
-               .where(Feedback.g_l_id.in_(g_l_ids), Feedback.status == 'visible')
-               .group_by(Feedback.g_l_id))
-        result=await db.execute(query)
-
-        for g_l_id, count in result.all():
-            counts[g_l_id]=count
-
-        return counts
-
-
     # 사용자가 since 이후에 쓴 의견 수 (하루 상한용)
     @staticmethod
     async def crud_feedback_count_since(db:AsyncSession, u_id:int, since:datetime) -> int:

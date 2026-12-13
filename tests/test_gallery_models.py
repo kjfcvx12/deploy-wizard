@@ -1,4 +1,4 @@
-from datetime import datetime, timedelta
+from datetime import timedelta
 
 import pytest
 import pytest_asyncio
@@ -8,6 +8,7 @@ from sqlalchemy.exc import IntegrityError
 from shared.database import AsyncSessionLocal
 
 from features.gallery.crud import Gallery_Crud
+from features.gallery.services import Gallery_Service
 from features.gallery.models import Gallery_Listing, Feedback, Feedback_Report, Listing_Report, Gallery_Block
 
 from auth_helpers import make_user
@@ -90,25 +91,6 @@ async def test_listing_delete_removes_children():
 
 
 @pytest.mark.asyncio
-async def test_feedback_count_visible_excludes_hidden():
-    (u1, d1), (u2, d2) = await owners_make(2)
-    g1=await listing_make(d1, u1)
-    g2=await listing_make(d2, u2)
-    top=await feedback_make(g1, u2)
-    await feedback_make(g1, u2, status="hidden")
-    await feedback_make(g1, u1, parent_id=top)
-
-    async with AsyncSessionLocal() as db:
-        counts=await Gallery_Crud.crud_feedback_count_visible(db, [g1, g2])
-
-    assert counts[g1] == 2
-    assert counts.get(g2, 0) == 0
-
-    async with AsyncSessionLocal() as db:
-        assert await Gallery_Crud.crud_feedback_count_visible(db, []) == {}
-
-
-@pytest.mark.asyncio
 async def test_forget_user_removes_everything():
     (u1, d1), (u2, d2) = await owners_make(2)
     g1=await listing_make(d1, u1)
@@ -172,7 +154,7 @@ async def test_hidden_listing_not_listed():
 
     async with AsyncSessionLocal() as db:
         db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, hidden)
-        await Gallery_Crud.crud_listing_update(db, db_listing, {"hidden_at": datetime.utcnow()})
+        await Gallery_Crud.crud_listing_update(db, db_listing, {"hidden_at": Gallery_Service.services_gallery_now()})
         await db.commit()
 
     async with AsyncSessionLocal() as db:
@@ -190,8 +172,8 @@ async def test_feedback_counts_by_period():
     await feedback_make(g1, u2)
     await feedback_make(g2, u2)
 
-    since=datetime.utcnow() - timedelta(minutes=1)
-    future=datetime.utcnow() + timedelta(minutes=5)
+    since=Gallery_Service.services_gallery_now() - timedelta(minutes=1)
+    future=Gallery_Service.services_gallery_now() + timedelta(minutes=5)
 
     async with AsyncSessionLocal() as db:
         assert await Gallery_Crud.crud_feedback_count_since(db, u2, since) == 3
