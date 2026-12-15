@@ -38,7 +38,7 @@
 | `AUTH_ENABLED` | `true` |
 | `AUTH_COOKIE_SECURE` | **`true`** (기본 `false`. HTTPS 에서만 쿠키가 가도록. `features/auth/router.py`) |
 | `AUTH_ALLOWED_EMAILS` | 허용할 이메일. 다른 사용자를 넣기 전에 P4(실제 GitHub 확인)를 끝낸다 (D7 은 구현했으나 실제 GitHub 로 확인 안 됨) |
-| `AWS_PROFILE` | **비운다** (인스턴스 프로파일 사용) |
+| `AWS_PROFILE` | **줄 자체를 넣지 않는다** (인스턴스 프로파일 사용). `AWS_PROFILE=` 처럼 빈 값으로 두면 systemd 가 빈 환경변수로 넘겨 boto3 가 `ProfileNotFound` 로 실패한다 (2026-12-15 서버에서 AWS 계정 연결이 500 으로 실패). 서비스 파일이 `UnsetEnvironment` 로도 막는다 |
 | `AWS_REGION`, `ECS_EXECUTION_ROLE_ARN`, `ECS_INFRASTRUCTURE_ROLE_ARN` | 서버 계정의 값 (소유자 개발 배포를 쓸 때만 의미가 있다) |
 | `CORS_ORIGINS` | 화면을 같은 주소로 서빙하면 비워도 된다 |
 | `GOOGLE_CLIENT_ID_WEB/ANDROID` | 그대로. 단 콘솔의 승인된 JavaScript 원본에 `https://<도메인>` 추가 |

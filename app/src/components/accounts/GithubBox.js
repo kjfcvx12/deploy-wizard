@@ -124,7 +124,7 @@ export default function GithubBox({ block, installations, busy, run, reload, set
       ) : null}
 
       <View style={styles.actions}>
-        <Button label="계정 추가" accessibilityLabel={`${L} GitHub 계정 추가`} variant={github ? 'default' : 'primary'} onPress={add} disabled={busy} />
+        <Button label="계정 연결" accessibilityLabel={`${L} GitHub 계정 연결`} variant={github ? 'default' : 'primary'} onPress={add} disabled={busy} />
         {!!github && <Button label="연결 확인" accessibilityLabel={`${L} GitHub 연결 확인`} onPress={() => check(gid)} disabled={busy} />}
         {others.length > 0 && <Button label="이미 연결한 계정에서 고르기" accessibilityLabel={`${L} GitHub 이미 연결한 계정에서 고르기`} onPress={() => setPicking(true)} disabled={busy} />}
         {!!github && <Button label="연결 해제" accessibilityLabel={`${L} GitHub 연결 해제`} variant="danger" onPress={release} disabled={busy} />}

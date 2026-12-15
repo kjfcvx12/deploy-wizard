@@ -83,7 +83,7 @@ describe('AWS 상자 - 연결 전', () => {
     expect(screen.getByText('AWS 계정')).toBeTruthy()
     expect(screen.getByText('연결 안 됨')).toBeTruthy()
     expect(screen.queryByText(/아직 AWS 연결 전입니다/)).toBeNull()
-    expect(btn('운영 계정 AWS 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 AWS 계정 연결')).toBeEnabled()
     expect(screen.queryByText('연결 확인')).toBeNull()
     expect(screen.queryByText('연결 해제')).toBeNull()
   })
@@ -109,7 +109,7 @@ describe('AWS 상자 - 연결 전', () => {
   test('계정 추가는 블록 경로로 연결을 시작하고 안내를 연 뒤 목록을 다시 받는다', async () => {
     accountApi.createConnectionAws.mockResolvedValue(SETUP)
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     expect(accountApi.createConnectionAws).toHaveBeenCalledWith(1)
     expect(accountApi.createAws).not.toHaveBeenCalled()
     expect(await screen.findByText('역할 만들고 붙여넣기 — 운영 계정')).toBeTruthy()
@@ -120,18 +120,18 @@ describe('AWS 상자 - 연결 전', () => {
   test('이미 연결되어 있다는 409 는 서버 메시지로 보이고 안내는 열리지 않으며 버튼이 풀린다', async () => {
     accountApi.createConnectionAws.mockRejectedValue(new Error('이 블록에는 이미 AWS 계정이 연결되어 있습니다'))
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     expect(await screen.findByText('이 블록에는 이미 AWS 계정이 연결되어 있습니다')).toBeTruthy()
     expect(screen.queryByText(/역할 만들고 붙여넣기/)).toBeNull()
-    expect(btn('운영 계정 AWS 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 AWS 계정 연결')).toBeEnabled()
   })
 
   test('계정 추가를 두 번 눌러도 요청은 한 번이다', async () => {
     let resolve
     accountApi.createConnectionAws.mockReturnValue(new Promise((r) => { resolve = r }))
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     expect(accountApi.createConnectionAws).toHaveBeenCalledTimes(1)
     await act(async () => { resolve(SETUP) })
   })
@@ -150,7 +150,7 @@ describe('AWS 상자 - 연결 전', () => {
 describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
   const open = async () => {
     await show(blockOf(aws()), { templateStatus: { 1: status() } })
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
   }
 
   test('이름부터 묻고, 비었거나 공백이면 다음이 잠긴다', async () => {
@@ -184,7 +184,7 @@ describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
   test('이름 입력은 화면 안이 아니라 팝업(Modal)이고, 열기 전에는 없고, 이름 칸은 자동으로 포커스된다', async () => {
     await show(blockOf(aws()), { templateStatus: { 1: status() } })
     expect(screen.queryByTestId('form-modal')).toBeNull()
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     const modal = screen.getByTestId('form-modal')
     expect(within(modal).getByLabelText('운영 계정 새 AWS 계정 이름').props.autoFocus).toBe(true)
     expect(within(modal).getByRole('button', { name: '운영 계정 AWS 계정 추가 다음' })).toBeTruthy()
@@ -195,7 +195,7 @@ describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
     await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '쓰다 만 이름')
     await fireEvent.press(btn('운영 계정 AWS 계정 추가 닫기'))
     expect(screen.queryByTestId('form-modal')).toBeNull()
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
     await fireEvent(screen.getByTestId('form-modal'), 'requestClose')
     expect(screen.queryByTestId('form-modal')).toBeNull()
@@ -242,7 +242,7 @@ describe('AWS 상자 - 새 계정 추가 (이미 연결된 블록)', () => {
     expect(btn('운영 계정 AWS 계정 추가 닫기')).toBeEnabled()
     // 닫았다 다시 열면 지난 메시지와 입력이 비워진다
     await fireEvent.press(btn('운영 계정 AWS 계정 추가 취소'))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     expect(screen.queryByText('같은 이름의 계정이 있습니다')).toBeNull()
     expect(screen.getByPlaceholderText('예: 운영 계정').props.value).toBe('')
   })
@@ -252,7 +252,7 @@ describe('AWS 상자 - 안내와 RoleArn 등록', () => {
   const start = async () => {
     accountApi.createConnectionAws.mockResolvedValue(SETUP)
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     await screen.findByText('역할 만들고 붙여넣기 — 운영 계정')
   }
   const input = () => screen.getByPlaceholderText('arn:aws:iam::...:role/DeployWizardCrossAccountRole')
@@ -279,7 +279,7 @@ describe('AWS 상자 - 안내와 RoleArn 등록', () => {
   test('빠른 방법: 연결 확인이 verified 면 RoleArn 등록과 같이 안내를 닫고, 목록을 다시 받고, 확인 알림을 낸다', async () => {
     accountApi.createConnectionAws.mockResolvedValue({ ...SETUP, quick_create_url: `https://ap-northeast-2.console.aws.amazon.com/cloudformation/home#/stacks/create/review?param_ExternalId=${SECRET}` })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     await screen.findByText('빠른 방법')
     const done = aws({ a_id: 7, label: '운영 계정' })
     accountApi.connectAws.mockResolvedValue(done)
@@ -299,7 +299,7 @@ describe('AWS 상자 - 안내와 RoleArn 등록', () => {
   test('빠른 방법: 서버가 거절(400)하면 안내를 그대로 두고 메시지를 보인다', async () => {
     accountApi.createConnectionAws.mockResolvedValue({ ...SETUP, quick_create_url: 'https://ap-northeast-2.console.aws.amazon.com/x' })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     await screen.findByText('빠른 방법')
     accountApi.connectAws.mockRejectedValue(Object.assign(new Error('계정 번호가 맞지 않습니다'), { status: 400 }))
     await fireEvent.changeText(screen.getByPlaceholderText('1234-5678-9012'), '222222222222')
@@ -354,7 +354,7 @@ describe('AWS 상자 - 안내와 RoleArn 등록', () => {
   test('새 계정(블록에 안 이어진 것)을 등록하면 이을 방법을 알림에 덧붙인다', async () => {
     accountApi.createAws.mockResolvedValue({ ...SETUP, a_id: 9, label: '새 계정' })
     await show(blockOf(aws()))
-    await fireEvent.press(btn('운영 계정 AWS 계정 추가'))
+    await fireEvent.press(btn('운영 계정 AWS 계정 연결'))
     await fireEvent.changeText(screen.getByPlaceholderText('예: 운영 계정'), '새 계정')
     await fireEvent.press(btn('운영 계정 AWS 계정 추가 다음'))
     await screen.findByText('역할 만들고 붙여넣기 — 새 계정')
