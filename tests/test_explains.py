@@ -189,3 +189,16 @@ def test_explain_rule_front_build_failure():
     assert result.summary == "화면(프론트) 빌드가 실패했습니다."
     # 함께 배포는 화면 빌드 실패 뒤 [다시 배포]가 새 커밋을 받는다
     assert "[다시 배포]" in result.actions[-1] and "새 커밋" in result.actions[-1]
+
+
+# 새 AWS 계정에는 ECS 서비스 연결 역할이 아직 없다 (2026-12-15 두 번째 계정 첫 배포) - 1분 기다리라는 안내가 아니라 역할을 만들라고 한다
+@pytest.mark.asyncio
+async def test_explain_rule_missing_ecs_service_linked_role(monkeypatch):
+    monkeypatch.setattr(explains_module.LLM_Client, "llm_parse", staticmethod(fail))
+    error_msg="An error occurred (InvalidParameterException) when calling the CreateExpressGatewayService operation: Unable to assume the service linked role. Please verify that the ECS service linked role exists."
+
+    result=await Explain_Service.services_explain_error("deploying", error_msg)
+
+    assert result.source == "rule"
+    assert "서비스 연결 역할" in result.summary
+    assert any("create-service-linked-role" in action for action in result.actions)

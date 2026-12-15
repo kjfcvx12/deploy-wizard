@@ -41,6 +41,14 @@ EXPLAIN_RULES=[
      "지금 쓰는 자격증명에 이 작업을 할 권한이 없습니다. 에러 메시지의 'not authorized to perform' 뒤에 나오는 동작 이름이 빠진 권한입니다.",
      ["에러에 나온 동작(예: ecs:CreateExpressGatewayService)을 IAM 정책에 추가합니다.", "처음에는 넓게 열고, 배포가 된 뒤에 좁히는 편이 빠릅니다."]),
 
+    # 새 AWS 계정은 ECS 서비스 연결 역할이 아직 없다 - 아래 일반 규칙(전파 지연·PassRole)보다 먼저 봐야 한다 (두 번째 계정 첫 배포, 2026-12-15)
+    (re.compile(r"ECS service linked role exists", re.I),
+     "이 AWS 계정에 ECS 서비스 연결 역할이 아직 없습니다.",
+     "AWS 계정에서 ECS를 처음 쓰면 서비스 연결 역할(AWSServiceRoleForECS)이 먼저 있어야 합니다. 새로 만든 계정에는 아직 없을 수 있습니다. 기다린다고 생기지 않습니다.",
+     ["연결한 AWS 계정에서 관리자 권한으로 한 번만 실행합니다: aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com",
+      "같은 방식으로 elasticloadbalancing.amazonaws.com 과 ecs.application-autoscaling.amazonaws.com 도 만들어 둡니다 (이미 있으면 '이미 있음' 오류가 나며 그대로 두면 됩니다).",
+      "콘솔에서 만들려면 IAM → 역할 → 역할 생성 → AWS 서비스 → Elastic Container Service 를 고릅니다. 끝나면 다시 배포합니다."]),
+
     (re.compile(r"Unable to assume the service linked role|cannot be assumed|iam:PassRole", re.I),
      "ECS가 역할을 넘겨받지 못했습니다.",
      "방금 만든 IAM 역할은 전파되는 데 1분쯤 걸립니다. 또는 내 자격증명에 iam:PassRole 권한이 없습니다.",
