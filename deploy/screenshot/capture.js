@@ -5,7 +5,7 @@ const { chromium } = require('playwright');
 const url = process.argv[2];
 const outPath = process.argv[3];
 
-setTimeout(() => process.exit(2), 25000);
+const guard = setTimeout(() => process.exit(2), 25000);
 
 (async () => {
   const browser = await chromium.launch({ args: ['--no-sandbox', '--disable-dev-shm-usage'] });
@@ -17,7 +17,11 @@ setTimeout(() => process.exit(2), 25000);
   } finally {
     await browser.close();
   }
-})().catch((error) => {
+})().then(() => {
+  // 끝났으면 시간 제한 타이머가 프로세스를 붙잡지 않게 바로 끝낸다
+  clearTimeout(guard);
+  process.exit(0);
+}).catch((error) => {
   console.error(String(error && error.message ? error.message : error));
   process.exit(1);
 });
