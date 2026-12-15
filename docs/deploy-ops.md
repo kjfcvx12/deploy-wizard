@@ -80,3 +80,8 @@
 - 서버 AWS 자격이 끊기면 등록·assume 이 **사용자 전체에게** 실패한다. 그래서 `AWS 계정 등록`은 이때 503 과 사용자용 문장("서버의 AWS 연결이 잠시 끊겨…")을 돌려준다 (`MESSAGE_SERVER_AWS_UNAVAILABLE`). 운영자는 서버 로그와 `check_aws.py` 로 본다.
 - 개발 PC 의 `aws login` 은 최대 12시간이다 (`docs/aws-notes.md`). 운영에서는 쓰지 않는다.
 - 사용자 AWS 계정에는 아무것도 상시 두지 않는다: 사용자가 만든 CloudFormation 스택(역할)만 남고, 배포 리소스는 `managed-by: deploy-wizard` 태그로 구분한다 (하드 룰 8).
+
+## 홈페이지 화면 자동 캡처 (갤러리)
+- 서버에서 이미지를 한 번 만든다: `docker build -t dw-screenshot:1 deploy/screenshot` (공식 playwright 이미지 2.4GB + 라이브러리, 디스크 약 3GB).
+- `.env` 에 `SCREENSHOT_ENABLED=true` 를 넣고 서비스를 재시작해야 켜진다 (기본 꺼짐). 이미지 이름은 `SCREENSHOT_IMAGE`(기본 `dw-screenshot:1`).
+- 사용자 앱의 자바스크립트가 컨테이너에서 돌기 때문에 인스턴스 메타데이터를 막는다: 메타데이터 홉 제한 1 (`server-stack.yaml` 의 `HttpPutResponseHopLimit: 1`). 2026-12-16 서버에 `modify-instance-metadata-options` 로 직접 적용했고, 컨테이너에서 토큰 요청이 실패(000)하고 서버 프로세스는 200 임을 확인했다. **스택 업데이트는 `LatestAmiId` 가 최신 AMI 로 풀리면 인스턴스가 교체될 수 있으니 변경 세트를 먼저 본다.**

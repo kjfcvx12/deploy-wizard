@@ -145,6 +145,8 @@ Resources:
       MetadataOptions:
         HttpTokens: required
         HttpEndpoint: enabled
+        # 홉 1 - 컨테이너(사용자 앱 화면 캡처 등)는 메타데이터에 닿지 못하고 서버 프로세스만 역할 자격을 받는다
+        HttpPutResponseHopLimit: 1
       BlockDeviceMappings:
         - DeviceName: /dev/xvda
           Ebs:
