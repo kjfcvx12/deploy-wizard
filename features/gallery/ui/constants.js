@@ -30,3 +30,27 @@ export const DEFAULT_SORT = 'latest'
 // 화면 다시 찍기 뒤 새 화면이 오는지 다시 받아 보는 간격·횟수(약 30초)
 export const RECAPTURE_POLL_MS = 3000
 export const RECAPTURE_POLL_MAX = 10
+
+// 목록 탭·필터 - 서버(features/gallery/router.py)가 받는 값과 같다. 내 글·좋아요한 글은 로그인했을 때만 보인다
+export const SCOPES = Object.freeze([
+  { value: 'all', label: '전체' },
+  { value: 'mine', label: '내 글', needsLogin: true },
+  { value: 'liked', label: '좋아요한 글', needsLogin: true },
+])
+export const DEFAULT_SCOPE = 'all'
+export const LANGUAGE_FILTERS = Object.freeze([
+  { value: '', label: '모든 언어' },
+  { value: 'python', label: 'Python' },
+  { value: 'node', label: 'Node.js' },
+  { value: 'java', label: 'Java' },
+  { value: 'go', label: 'Go' },
+  { value: 'php', label: 'PHP' },
+  { value: 'ruby', label: 'Ruby' },
+  { value: 'rust', label: 'Rust' },
+])
+export const STATE_FILTERS = Object.freeze([
+  { value: '', label: '모든 상태' },
+  { value: 'running', label: '운영 중' },
+  { value: 'stopped', label: '멈춤' },
+  { value: 'unresponsive', label: '응답 없음' },
+])

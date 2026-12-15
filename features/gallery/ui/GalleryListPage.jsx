@@ -1,20 +1,28 @@
 import { useEffect, useRef, useState } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 
 import { galleryApi } from './api.js'
-import { DEFAULT_SORT, SEARCH_DEBOUNCE_MS, SEARCH_MAX, SORTS } from './constants.js'
+import { DEFAULT_SORT, GALLERY_PATH, LANGUAGE_FILTERS, SEARCH_DEBOUNCE_MS, SEARCH_MAX, SCOPES, SORTS, STATE_FILTERS } from './constants.js'
 import ScreenshotView from './ScreenshotView.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
-import { applyLikeResult, authorText, canLike, canLoadMore, canOpen, clipSearch, emptyListText, errorText, feedbackCountText, likeCountText, likeErrorText, listingPath, mergeCards, nextPage, normalizeSort, optimisticLike, publishedText, replaceCard, stateBadgeClass, stateLabel, viewCountText } from './logic.js'
+import { applyLikeResult, authorText, canLike, canLoadMore, canOpen, clipSearch, emptyListText, errorText, feedbackCountText, isHiddenCard, likeCountText, likeErrorText, listingPath, mergeCards, nextPage, normalizeLanguage, normalizeScope, normalizeSort, normalizeState, scopeFromSearch, optimisticLike, publishedText, replaceCard, stateBadgeClass, stateLabel, viewCountText } from './logic.js'
 
 // 공개 갤러리 목록 (로그인 없이 열린다) - 카드마다 제목·소개·언어·상태·의견 수, 운영 중이면 [열기], 누르면 상세. [더 보기]는 마지막 카드 번호를 커서로 쓴다
 export default function GalleryListPage() {
   const { status } = useAuth()
   const signedIn = status === 'signed_in'
+  const location = useLocation()
+  const navigate = useNavigate()
+  // 탭은 주소(?scope=)에 둔다 - 내 정보의 [내 갤러리 글]이 바로 내 글 탭으로 열 수 있게. 로그인 여부를 아직 모르면 기다린다
+  const wantedScope = scopeFromSearch(location.search)
+  const waitingLogin = status === 'unknown' && wantedScope !== 'all'
+  const scope = normalizeScope(wantedScope, signedIn)
+  const [language, setLanguage] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
   const [cards, setCards] = useState(null)
   const [sort, setSort] = useState(DEFAULT_SORT)
   const [text, setText] = useState('')
@@ -46,9 +54,10 @@ export default function GalleryListPage() {
   // 처음 쪽을 받는다 - 늦게 온 응답은 버린다
   const load = async () => {
     const id = ++loadSeq.current
+    if (waitingLogin) return
     setError('')
     try {
-      const page = await galleryApi.list(undefined, { sort, q })
+      const page = await galleryApi.list(undefined, { sort, q, scope, language, state: stateFilter })
       if (!alive.current || id !== loadSeq.current) return
       cardsRef.current = page
       setCards(page)
@@ -60,8 +69,14 @@ export default function GalleryListPage() {
     }
   }
 
-  // 정렬·검색어가 바뀌면 처음 쪽부터 다시 받는다 (로그인 상태가 바뀌면 내 좋아요 표시도 달라진다)
-  useEffect(() => { load() }, [sort, q, signedIn])
+  // 탭을 바꾼다 - 전체는 주소에서 ?scope= 를 뺀다
+  const pickScope = (value) => {
+    if (value === scope) return
+    navigate(value === 'all' ? GALLERY_PATH : `${GALLERY_PATH}?scope=${value}`, { replace: true })
+  }
+
+  // 정렬·검색어·탭·필터가 바뀌면 처음 쪽부터 다시 받는다 (로그인 상태가 바뀌면 내 좋아요 표시도 달라진다)
+  useEffect(() => { load() }, [sort, q, signedIn, scope, language, stateFilter, waitingLogin])
 
   // 다음 쪽을 이어 붙인다 - 두 번 누르거나 새로 받는 중이면 건너뛴다
   const loadMore = async () => {
@@ -72,7 +87,7 @@ export default function GalleryListPage() {
     setMoreError('')
     const id = loadSeq.current
     try {
-      const page = await galleryApi.list(next.after, { sort, q, offset: next.offset })
+      const page = await galleryApi.list(next.after, { sort, q, scope, language, state: stateFilter, offset: next.offset })
       if (!alive.current || id !== loadSeq.current) return
       const merged = mergeCards(cardsRef.current, page)
       cardsRef.current = merged
@@ -119,6 +134,14 @@ export default function GalleryListPage() {
         <HelpButton topics={HELP_TOPICS} topicKey="list" />
       </div>
 
+      {signedIn && (
+        <div className="gallery-tabs" role="group" aria-label="목록 보기">
+          {SCOPES.map((item) => (
+            <button key={item.value} type="button" className={`gallery-tab${scope === item.value ? ' on' : ''}`} aria-pressed={scope === item.value} onClick={() => pickScope(item.value)}>{item.label}</button>
+          ))}
+        </div>
+      )}
+
       <div className="gallery-tools">
         <input
           type="search" className="gallery-search" value={text} maxLength={SEARCH_MAX} placeholder="제목·소개 검색" aria-label="갤러리 검색"
@@ -126,6 +149,12 @@ export default function GalleryListPage() {
         />
         <select className="gallery-sort" value={sort} aria-label="정렬" onChange={(e) => setSort(normalizeSort(e.target.value))}>
           {SORTS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+        <select className="gallery-sort" value={language} aria-label="언어" onChange={(e) => setLanguage(normalizeLanguage(e.target.value))}>
+          {LANGUAGE_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
+        </select>
+        <select className="gallery-sort" value={stateFilter} aria-label="상태" onChange={(e) => setStateFilter(normalizeState(e.target.value))}>
+          {STATE_FILTERS.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
         </select>
       </div>
       {likeError && <p className="notice err" role="alert">{likeError}</p>}
@@ -137,7 +166,7 @@ export default function GalleryListPage() {
           <button type="button" onClick={() => { load() }}>다시 시도</button>
         </div>
       )}
-      {cards && cards.length === 0 && <p className="muted gallery-empty">{emptyListText(q)}</p>}
+      {cards && cards.length === 0 && <p className="muted gallery-empty">{emptyListText(q, { scope, language, state: stateFilter })}</p>}
 
       {cards && cards.length > 0 && (
         <ul className="gallery-list">
@@ -163,6 +192,7 @@ export default function GalleryListPage() {
               </div>
               <div className="row gallery-meta">
                 <span className={`badge ${stateBadgeClass(card.state)}`}>{stateLabel(card.state)}</span>
+                {isHiddenCard(card, scope) && <span className="badge exp" title="신고로 숨겨져 공개 목록에는 나오지 않습니다">숨김됨</span>}
                 {card.language && <span className="muted small">{card.language}</span>}
                 <span className="muted small">{feedbackCountText(card.feedback_count)}</span>
                 {canOpen(card) && (

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 
-import { authNavLinkView } from '@features/auth/ui/authLogic.js'
+import { authNavLinkView, copyText } from '@features/auth/ui/authLogic.js'
 import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import { openModal } from '@features/accounts/ui/modal.js'
 import HelpButton from '@shared/ui/HelpButton.jsx'
@@ -16,7 +16,7 @@ import ScreenshotView from './ScreenshotView.jsx'
 import HideDialog from './HideDialog.jsx'
 import OwnerTools from './OwnerTools.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
-import { applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, likeErrorText, likeCountText, optimisticLike, publishedText, screenshotChanged, shouldPollRecapture, stateBadgeClass, stateLabel, viewCountText } from './logic.js'
+import { applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, likeErrorText, likeCountText, listingUrl, optimisticLike, publishedText, screenshotChanged, shouldPollRecapture, stateBadgeClass, stateLabel, viewCountText } from './logic.js'
 import ReportDialog from './ReportDialog.jsx'
 
 const NOT_FOUND_TEXT = '공개된 서비스가 없습니다. 주인이 공개를 껐거나 신고로 가려졌을 수 있습니다.'
@@ -49,6 +49,8 @@ function GalleryDetailInner({ g_l_id }) {
   const [hideTarget, setHideTarget] = useState(null)
   // 화면 다시 찍기를 기다리는 중이면 { before(처음 화면 주소), tries } - 아니면 null
   const [recap, setRecap] = useState(null)
+  // 링크 복사 결과 - ok(복사함) · fail(클립보드를 못 써서 선택 가능한 입력칸을 보임) · null
+  const [linkCopy, setLinkCopy] = useState(null)
   const likeRef = useRef(false)
   const alive = useRef(true)
   const loadSeq = useRef(0)
@@ -109,6 +111,14 @@ function GalleryDetailInner({ g_l_id }) {
     }, RECAPTURE_POLL_MS)
     return () => clearTimeout(timer)
   }, [recap, detail])
+
+  // 링크 복사 - 이 주소의 절대 경로를 클립보드에 넣고, 못 하면 선택 가능한 입력칸을 보인다
+  const copyLink = async () => {
+    const url = listingUrl(window.location.origin, g_l_id)
+    if (!url) return
+    const ok = await copyText(url, typeof navigator === 'undefined' ? undefined : navigator.clipboard)
+    if (alive.current) setLinkCopy(ok ? 'ok' : 'fail')
+  }
 
   // 좋아요 - 먼저 화면에 반영하고 서버가 거절하면 되돌린다. 연타는 한 번만
   const like = async () => {
@@ -262,8 +272,16 @@ function GalleryDetailInner({ g_l_id }) {
           {canOpen(detail) && (
             <a className="link-button" href={detail.url} target="_blank" rel="noopener noreferrer nofollow" aria-label={`${detail.title} 열기 (새 탭)`}>열기</a>
           )}
+          <button type="button" onClick={() => { copyLink() }}>링크 복사</button>
           {canReportListing(detail, signedIn) && <button type="button" onClick={() => askReport({ kind: 'listing' })} disabled={busy}>이 서비스 신고</button>}
         </div>
+        {linkCopy === 'ok' && <p className="notice ok gallery-link-note" role="status">링크를 복사했습니다.</p>}
+        {linkCopy === 'fail' && (
+          <div className="gallery-link-note" role="status">
+            <p className="small muted">자동으로 복사하지 못했습니다. 아래 주소를 직접 선택해 복사해 주세요.</p>
+            <input type="text" readOnly className="gallery-link-input" aria-label="갤러리 링크" value={listingUrl(window.location.origin, g_l_id) ?? ''} onFocus={(e) => e.target.select()} />
+          </div>
+        )}
       </section>
 
       {canOwnerEdit(detail, signedIn) && (

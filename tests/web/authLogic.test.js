@@ -559,3 +559,46 @@ test('nick helpers: validate, send value, error text', () => {
   assert.equal(logic.nickErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
   assert.match(logic.nickErrorText({ status: 500, message: 'x' }), /저장하지 못했습니다/)
 })
+
+test('exportFileName: deploy-wizard-export-YYYYMMDD.json', () => {
+  assert.equal(logic.exportFileName(new Date(2026, 11, 5)), 'deploy-wizard-export-20261205.json')
+  assert.match(logic.exportFileName(), /^deploy-wizard-export-\d{8}\.json$/)
+})
+
+test('exportErrorText: 429 keeps the server wording, others are generic', () => {
+  assert.equal(logic.exportErrorText({ status: 429, message: '내 데이터 내려받기는 1분에 한 번만 할 수 있습니다. 30초 뒤에 다시 시도해 주세요' }), '내 데이터 내려받기는 1분에 한 번만 할 수 있습니다. 30초 뒤에 다시 시도해 주세요')
+  assert.match(logic.exportErrorText({ status: 429, message: '요청 실패 (429)' }), /1분에 한 번/)
+  assert.equal(logic.exportErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
+  assert.match(logic.exportErrorText({ status: 500, message: 'x' }), /내려받지 못했습니다/)
+})
+
+test('sessions: title, detail, read and revoke results', () => {
+  assert.equal(logic.sessionTitle({ device: ' Chrome · Windows ' }), 'Chrome · Windows')
+  assert.equal(logic.sessionTitle({ device: '' }), '알 수 없는 기기')
+  assert.equal(logic.sessionTitle(null), '알 수 없는 기기')
+  assert.equal(logic.sessionDetail({ platform: 'web', last_used_at: 'x' }, () => '12월 1일 09:00'), '웹 · 마지막 사용 12월 1일 09:00')
+  assert.equal(logic.sessionDetail({ platform: 'zzz' }, () => ''), '')
+  assert.equal(logic.readSessions([{ id: 'a' }, { id: 5 }, null]).length, 1)
+  assert.deepEqual(logic.readSessions({}), [])
+  assert.equal(logic.sessionRevokeResult({ status: 404 }).refresh, true)
+  assert.equal(logic.sessionRevokeResult({ status: 500 }).refresh, false)
+  assert.equal(logic.sessionRevokeResult({ status: 0 }).text, NETWORK_ERROR_TEXT)
+})
+
+test('authApi: export asks for a blob, sessions use the me endpoints', async () => {
+  const calls = []
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, init) => {
+    calls.push([url, init?.method])
+    return { ok: true, status: 200, json: async () => [], blob: async () => 'BLOB' }
+  }
+  try {
+    assert.equal(await authApi.exportMe(), 'BLOB')
+    await authApi.listSessions()
+    await authApi.deleteSession('a/b')
+  } finally {
+    globalThis.fetch = original
+  }
+  assert.deepEqual(calls.map((c) => c[0]), ['/api/me/export', '/api/me/sessions', '/api/me/sessions/a%2Fb'])
+  assert.equal(calls[2][1], 'DELETE')
+})

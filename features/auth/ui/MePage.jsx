@@ -4,7 +4,7 @@ import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './AuthProvider.jsx'
 import MeGuard from './MeGuard.jsx'
 import { authApi } from './api.js'
-import { NICK_MAX, logoutFailedFromState, nickErrorText, nickToSend, retryLogoutDisabled, safePictureUrl, validateNick } from './authLogic.js'
+import { NICK_MAX, exportErrorText, exportFileName, logoutFailedFromState, nickErrorText, nickToSend, retryLogoutDisabled, safePictureUrl, validateNick } from './authLogic.js'
 import { useLogout } from './useLogout.js'
 
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
@@ -12,12 +12,16 @@ const LOGOUT_RETRY_FAILED_TEXT = '다시 로그아웃하지 못했습니다. 연
 
 // 내 정보의 메뉴 - 누르면 그 화면으로 간다
 const ME_MENU = [
+  { to: '/gallery?scope=mine', label: '내 갤러리 글' },
+  { to: '/me/gallery-stats', label: '갤러리 통계' },
+  { exportRow: true },
   { to: '/notification-settings', label: '알림 설정' },
+  { to: '/me/sessions', label: '로그인 기기' },
   { to: '/me/tokens', label: '개인 토큰 (MCP)' },
   { to: '/me/delete', label: '계정 삭제' },
 ]
 
-// 내 정보 (S-15) - 프로필과 메뉴(알림 설정·개인 토큰·계정 삭제). 상단 바 로그아웃이 서버에서 못 끝났으면 실패 화면을 세션 없이도 보인다
+// 내 정보 (S-15) - 프로필과 메뉴(갤러리 글·통계·데이터 내려받기·알림 설정·로그인 기기·개인 토큰·계정 삭제). 상단 바 로그아웃이 서버에서 못 끝났으면 실패 화면을 세션 없이도 보인다
 export default function MePage() {
   const { config, status, user } = useAuth()
   const location = useLocation()
@@ -75,12 +79,12 @@ function MeMenu({ user }) {
 
       <nav className="card me-menu" aria-label="내 정보 메뉴">
         <NickRow />
-        {ME_MENU.map((item) => (
+        {ME_MENU.map((item) => (item.exportRow ? <ExportRow key="export" /> : (
           <Link key={item.to} className="me-menu-item" to={item.to}>
             <span>{item.label}</span>
             <span className="me-menu-arrow" aria-hidden="true">›</span>
           </Link>
-        ))}
+        )))}
       </nav>
     </>
   )
@@ -177,6 +181,61 @@ function NickRow() {
               </div>
             </form>
           )}
+          {notice && <p className="notice ok" role="status">{notice}</p>}
+          {error && <p className="notice err" role="alert">{error}</p>}
+        </div>
+      )}
+    </>
+  )
+}
+
+// 메뉴 줄 `내 데이터 내려받기` - 누르면 JSON 파일을 받아 저장한다 (토큰이 필요해 링크가 아니라 요청 뒤 Blob 으로). 분당 1회 제한의 429 는 서버 문구 그대로 줄 아래에 보인다
+function ExportRow() {
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const alive = useRef(true)
+  const sending = useRef(false)
+
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  // 파일을 받아 이 브라우저의 다운로드로 저장한다 - 한 번에 하나만
+  const download = async () => {
+    if (sending.current) return
+    sending.current = true
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const blob = await authApi.exportMe()
+      const url = URL.createObjectURL(blob)
+      const link = document.createElement('a')
+      link.href = url
+      link.download = exportFileName()
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 1000)
+      if (alive.current) setNotice('내 데이터를 내려받았습니다.')
+    } catch (e) {
+      if (alive.current) setError(exportErrorText(e))
+    } finally {
+      sending.current = false
+      if (alive.current) setBusy(false)
+    }
+  }
+
+  return (
+    <>
+      <button type="button" className="me-menu-item me-nick-row" onClick={() => { download() }} disabled={busy}>
+        <span>내 데이터 내려받기</span>
+        <span className="me-nick-current muted small">{busy ? '받는 중…' : 'JSON 파일'}</span>
+      </button>
+      {(notice || error) && (
+        <div className="me-nick">
           {notice && <p className="notice ok" role="status">{notice}</p>}
           {error && <p className="notice err" role="alert">{error}</p>}
         </div>

@@ -476,3 +476,77 @@ test('galleryApi: sort, search, offset, like and recapture paths', async () => {
   ])
   await assert.rejects(() => galleryApi.like('x'), /번호/)
 })
+
+test('scope and filters: allowed values only, login-only tabs fall back to all', () => {
+  assert.equal(social.normalizeScope('mine', true), 'mine')
+  assert.equal(social.normalizeScope('liked', true), 'liked')
+  assert.equal(social.normalizeScope('mine', false), 'all')
+  assert.equal(social.normalizeScope('all', false), 'all')
+  assert.equal(social.normalizeScope('x'), 'all')
+  assert.equal(social.normalizeLanguage('python'), 'python')
+  assert.equal(social.normalizeLanguage('cobol'), '')
+  assert.equal(social.normalizeState('stopped'), 'stopped')
+  assert.equal(social.normalizeState('weird'), '')
+  assert.equal(social.scopeFromSearch('?scope=mine'), 'mine')
+  assert.equal(social.scopeFromSearch('?scope=zzz'), 'all')
+  assert.equal(social.scopeFromSearch(undefined), 'all')
+})
+
+test('listQuery: scope/language/state go together with sort, q and paging, defaults are omitted', () => {
+  assert.equal(social.listQuery({}), '')
+  assert.equal(social.listQuery({ scope: 'all', language: '', state: '' }), '')
+  const params = new URLSearchParams(social.listQuery({ scope: 'mine', language: 'go', state: 'running', sort: 'likes', q: ' abc ', offset: 20 }))
+  assert.equal(params.get('scope'), 'mine')
+  assert.equal(params.get('language'), 'go')
+  assert.equal(params.get('state'), 'running')
+  assert.equal(params.get('sort'), 'likes')
+  assert.equal(params.get('q'), 'abc')
+  assert.equal(params.get('offset'), '20')
+  assert.equal(social.listQuery({ scope: 'bad', language: 'bad', state: 'bad' }), '')
+})
+
+test('emptyListText: per tab, filters and search are not errors', () => {
+  assert.match(social.emptyListText('', { scope: 'mine' }), /공개한 서비스가 없습니다/)
+  assert.match(social.emptyListText('', { scope: 'liked' }), /좋아요한 서비스가 없습니다/)
+  assert.equal(social.emptyListText('', { scope: 'liked', language: 'go' }), '조건에 맞는 서비스가 없습니다.')
+  assert.equal(social.emptyListText('x', { scope: 'mine' }), '검색 결과가 없습니다.')
+  assert.equal(social.emptyListText('', {}), '아직 공개된 서비스가 없습니다.')
+})
+
+test('hidden badge only in the mine tab', () => {
+  assert.equal(social.isHiddenCard({ hidden: true }, 'mine'), true)
+  assert.equal(social.isHiddenCard({ hidden: true }, 'all'), false)
+  assert.equal(social.isHiddenCard({ hidden: false }, 'mine'), false)
+  assert.equal(social.isHiddenCard(null, 'mine'), false)
+})
+
+test('listingUrl: absolute /gallery/{id}, rejects bad origin or id', () => {
+  assert.equal(social.listingUrl('https://wizard.example.com', 7), 'https://wizard.example.com/gallery/7')
+  assert.equal(social.listingUrl('http://localhost:5173/', '12'), 'http://localhost:5173/gallery/12')
+  assert.equal(social.listingUrl('https://a.com', 'abc'), null)
+  assert.equal(social.listingUrl('javascript:alert(1)', 1), null)
+  assert.equal(social.listingUrl(undefined, 1), null)
+})
+
+test('stats text and response reading', () => {
+  assert.equal(social.statsTotalText({ listings: 2, like_count: 5, view_count: 30, feedback_count: 1 }), '공개 글 2개 · 좋아요 5 · 접속 30 · 의견 1')
+  assert.equal(social.statsTotalText(null), '공개 글 0개 · 좋아요 0 · 접속 0 · 의견 0')
+  assert.equal(social.statsRowText({ like_count: 3, view_count: 'x', feedback_count: 2 }), '좋아요 3 · 접속 0 · 의견 2')
+  const read = social.readStats({ items: [{ g_l_id: 3, title: 't' }, { g_l_id: 'x' }], total: { listings: 1 } })
+  assert.equal(read.items.length, 1)
+  assert.deepEqual(social.readStats(null), { items: [], total: {} })
+})
+
+test('galleryApi.list sends scope/language/state and stats hits the me endpoint', async () => {
+  const urls = []
+  const original = globalThis.fetch
+  globalThis.fetch = async (url) => { urls.push(url); return { ok: true, status: 200, json: async () => [] } }
+  try {
+    await galleryApi.list(undefined, { scope: 'liked', language: 'python', state: 'stopped' })
+    await galleryApi.stats()
+  } finally {
+    globalThis.fetch = original
+  }
+  assert.equal(urls[0], '/api/gallery?scope=liked&language=python&state=stopped')
+  assert.equal(urls[1], '/api/me/gallery/stats')
+})

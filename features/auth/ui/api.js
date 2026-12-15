@@ -12,6 +12,10 @@ export const authApi = {
   // 갤러리 별명 - 비우면(null) 자동 별명으로 되돌린다
   getNick: () => request('/api/me/nick'),
   putNick: (nick) => request('/api/me/nick', { method: 'PUT', body: { nick } }),
+  // 내 데이터 내려받기 - 로그인 토큰을 붙여 받아야 해서 링크가 아니라 Blob 으로 받는다
+  exportMe: () => request('/api/me/export', { asBlob: true }),
+  listSessions: () => request('/api/me/sessions'),
+  deleteSession: (id) => request(`/api/me/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
   deleteMe: () => request('/api/me', { method: 'DELETE', body: { confirm: true } }),
 
   listTokens: () => request('/api/auth/tokens'),

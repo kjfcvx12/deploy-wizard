@@ -729,6 +729,19 @@ dialog p { overflow-wrap: anywhere; }
 .gallery-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
 .gallery-search { flex: 1 1 200px; min-width: 0; }
 .gallery-sort { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.gallery-tabs { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.gallery-tab { min-width: 0; overflow-wrap: anywhere; }
+.gallery-tab.on { background: var(--info-bg); color: var(--accent); border-color: var(--accent); font-weight: 600; }
+.gallery-link-note { margin-top: 8px; }
+.gallery-link-input { display: block; width: 100%; margin-top: 4px; }
+.stats-total { margin-bottom: 12px; }
+.stats-total-text { margin: 0; font-weight: 700; overflow-wrap: anywhere; }
+.stats-row .gallery-title { margin: 0 0 6px; }
+.session-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.session-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 12px; }
+.session-info { flex: 1 1 200px; min-width: 0; }
+.session-title { font-weight: 700; overflow-wrap: anywhere; }
+.session-confirm { gap: 8px; }
 .gallery-social { align-items: center; margin-bottom: 8px; }
 .gallery-social > * { min-width: 0; overflow-wrap: anywhere; }
 .gallery-like { position: relative; z-index: 1; padding: 3px 12px; }
@@ -765,6 +778,6 @@ dialog p { overflow-wrap: anywhere; }
   .gallery-meta .gallery-open, .gallery-actions .link-button { min-height: 40px; width: auto; }
   .gallery-actions button, .fb-actions button { min-height: 40px; }
   .fb-replies { padding-left: 10px; }
-  .gallery-like, .gallery-search, .gallery-sort, .me-nick button { min-height: 40px; }
+  .gallery-like, .gallery-search, .gallery-sort, .me-nick button, .gallery-tab, .session-row button { min-height: 40px; }
   .fb-kind { min-height: 40px; }
 }

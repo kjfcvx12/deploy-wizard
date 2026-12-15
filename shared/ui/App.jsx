@@ -19,6 +19,8 @@ import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import { topbarNavVisible } from '@features/auth/ui/authLogic.js'
 import GalleryListPage from '@features/gallery/ui/GalleryListPage.jsx'
 import GalleryDetailPage from '@features/gallery/ui/GalleryDetailPage.jsx'
+import MyStatsPage from '@features/gallery/ui/MyStatsPage.jsx'
+import MeSessionsPage from '@features/auth/ui/MeSessionsPage.jsx'
 import ErrorCatalogPage from '@features/explains/ui/ErrorCatalogPage.jsx'
 import ConnectGuidePage from '@features/accounts/ui/ConnectGuidePage.jsx'
 
@@ -79,6 +81,8 @@ export default function App() {
       <Route path="/gallery" element={<Shell><GalleryListPage /></Shell>} />
       <Route path="/gallery/:g_l_id" element={<Shell><GalleryDetailPage /></Shell>} />
       <Route path="/me" element={<Shell><MePage /></Shell>} />
+      <Route path="/me/gallery-stats" element={<Shell><MyStatsPage /></Shell>} />
+      <Route path="/me/sessions" element={<Shell><MeSessionsPage /></Shell>} />
       <Route path="/me/tokens" element={<Shell><MeTokensPage /></Shell>} />
       <Route path="/me/delete" element={<Shell><MeDeletePage /></Shell>} />
       <Route path="*" element={<RequireAuth><Shell><ShellRoutes /></Shell></RequireAuth>} />

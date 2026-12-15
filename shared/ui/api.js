@@ -44,7 +44,7 @@ function isNoRetryPath(path) {
 
 // 한 번 보낸다 - 토큰이 있으면 Authorization 을 붙이고, 연결 자체가 안 되면 한국어 안내와 status 0
 async function send(path, options, token) {
-  const { headers, body, auth, ...rest } = options
+  const { headers, body, auth, asBlob, ...rest } = options
   // 이미지 같은 원본 바이트(Blob)는 그대로 보내고 JSON 머리글을 붙이지 않는다 - 종류는 호출하는 쪽 headers 가 정한다
   const raw = typeof Blob !== 'undefined' && body instanceof Blob
   const merged = raw ? {} : { 'Content-Type': 'application/json' }
@@ -64,8 +64,10 @@ async function send(path, options, token) {
 }
 
 // 응답을 읽는다 - 에러는 FastAPI의 detail(한국어)을 그대로 던진다
-async function read(response) {
+async function read(response, asBlob = false) {
   if (response.status === 204) return null
+  // 파일 내려받기(asBlob)는 성공하면 본문 그대로 Blob, 실패하면 아래 오류 읽기를 탄다
+  if (asBlob && response.ok) return response.blob()
 
   const data = await response.json().catch(() => null)
 
@@ -87,7 +89,7 @@ export async function request(path, options = {}) {
   const sentToken = useAuth ? getAccessToken() : null
   const response = await send(path, options, sentToken)
 
-  if (response.status !== 401 || !useAuth || isNoRetryPath(path)) return read(response)
+  if (response.status !== 401 || !useAuth || isNoRetryPath(path)) return read(response, options.asBlob)
 
   // 원래 401 오류 - 갱신이 안 되면 이것을 던진다
   const original = await read(response).then(() => null, (e) => e)
@@ -101,5 +103,5 @@ export async function request(path, options = {}) {
   const current = getAccessToken()
   const refreshed = current && current !== sentToken ? true : await refreshSession()
   if (!refreshed) throw original
-  return read(await send(path, options, getAccessToken()))
+  return read(await send(path, options, getAccessToken()), options.asBlob)
 }

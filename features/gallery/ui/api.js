@@ -14,12 +14,13 @@ function checkedId(value) {
 const reasonOrNull = (reason) => (typeof reason === 'string' && reason.trim() ? reason.trim() : null)
 
 // features/gallery/router.py 와 1:1 (공개 목록·상세는 토큰이 없어도 열린다)
-// after = 최신순 커서(g_l_id), opts = { sort, q, offset } (좋아요·접속자순은 offset 으로 이어 받는다)
+// after = 최신순 커서(g_l_id), opts = { sort, q, offset, scope, language, state } (좋아요·접속자순은 offset 으로 이어 받는다)
 export const galleryList = async (after, opts = {}) => {
   const hasAfter = after !== undefined && after !== null
   const query = listQuery({ after: hasAfter ? checkedId(after) : undefined, ...opts })
   return request(query ? `/api/gallery?${query}` : '/api/gallery')
 }
+export const galleryStats = async () => request('/api/me/gallery/stats')
 export const galleryLike = async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/like`, { method: 'POST' })
 export const galleryRecapture = async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/recapture`, { method: 'POST' })
 export const galleryDetail = async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}`)
@@ -40,6 +41,7 @@ export const feedbackHide = async (f_id) => request(`/api/feedbacks/${checkedId(
 // 한데 묶어 쓰는 쪽을 위한 객체
 export const galleryApi = {
   list: galleryList,
+  stats: galleryStats,
   like: galleryLike,
   recapture: galleryRecapture,
   detail: galleryDetail,

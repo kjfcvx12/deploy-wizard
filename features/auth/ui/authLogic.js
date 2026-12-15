@@ -351,3 +351,36 @@ export function nickErrorText(error) {
   if (error?.status === 400 && message) return message
   return '별명을 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
 }
+
+// 내 데이터 내려받기 파일 이름 - deploy-wizard-export-YYYYMMDD.json (이 기기의 오늘 날짜)
+export function exportFileName(now = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0')
+  return `deploy-wizard-export-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}.json`
+}
+
+// 내려받기 오류 문구 - 429 는 서버가 준 남은 초 문구 그대로(분당 1회), 연결 실패는 공통 안내, 그 밖은 기본
+export function exportErrorText(error) {
+  if (error?.status === 0) return NETWORK_ERROR_TEXT
+  const message = typeof error?.message === 'string' ? error.message.trim() : ''
+  if (error?.status === 429) return message && !/^요청 실패 \(\d+\)$/.test(message) ? message : '내려받기는 1분에 한 번만 할 수 있습니다. 잠시 뒤 다시 시도해 주세요'
+  return '내 데이터를 내려받지 못했습니다. 잠시 뒤 다시 시도해 주세요'
+}
+
+// 로그인 기기 줄 글 - 기기 이름(없으면 "알 수 없는 기기")과 플랫폼·마지막 사용 시각
+const PLATFORM_LABEL = Object.freeze({ web: '웹', android: '안드로이드', ios: 'iOS' })
+export const sessionTitle = (item) => (typeof item?.device === 'string' && item.device.trim() ? item.device.trim() : '알 수 없는 기기')
+export function sessionDetail(item, formatTime) {
+  const platform = PLATFORM_LABEL[item?.platform] ?? ''
+  const time = typeof formatTime === 'function' ? formatTime(item?.last_used_at) : ''
+  return [platform, time ? `마지막 사용 ${time}` : ''].filter(Boolean).join(' · ')
+}
+
+// 기기 끊기 오류 - 404(이미 없어짐)는 목록을 새로 받으라는 뜻이라 refresh 로 알린다
+export function sessionRevokeResult(error) {
+  if (error?.status === 404) return { refresh: true, text: '이미 끊어졌거나 없는 기기입니다. 목록을 새로 불러옵니다.' }
+  if (error?.status === 0) return { refresh: false, text: NETWORK_ERROR_TEXT }
+  return { refresh: false, text: '기기를 끊지 못했습니다. 잠시 뒤 다시 시도해 주세요' }
+}
+
+// 응답을 기기 목록으로 - 번호(문자열)가 없는 줄은 버린다
+export const readSessions = (data) => (Array.isArray(data) ? data.filter((item) => typeof item?.id === 'string' && item.id !== '') : [])
