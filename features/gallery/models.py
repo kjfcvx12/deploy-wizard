@@ -27,6 +27,9 @@ class Gallery_Listing(Base):
     title: Mapped[str] = mapped_column(String(60), nullable=False)
     description: Mapped[str] = mapped_column(String(200), nullable=False)
 
+    # 홈페이지 화면 파일 이름 (gallery_dir 안, 서버가 정한 "<g_l_id>.png|webp" 만) - 비면 화면 없음. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    screenshot_path: Mapped[Optional[str]] = mapped_column(String(60))
+
     # 신고가 쌓이거나 운영자가 숨긴 때 - 비면 정상
     hidden_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
 

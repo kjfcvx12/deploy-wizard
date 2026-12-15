@@ -1,3 +1,4 @@
+import asyncio
 import math
 from datetime import datetime, timedelta, timezone
 
@@ -5,7 +6,7 @@ from fastapi import Depends, HTTPException, Request, status
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from shared.database import get_db
+from shared.database import get_db, AsyncSessionLocal
 from shared.masking import mask_text
 from shared.settings import settings
 
@@ -17,6 +18,7 @@ from features.gallery.crud import Gallery_Crud
 from features.gallery.labels import gallery_label_build
 from features.gallery.limiter import GALLERY_PUBLIC_LIMITER
 from features.gallery.models import Gallery_Listing, Feedback
+from features.gallery import screenshot
 from features.gallery.prefill import readme_prefill
 from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Prefill_Draft, Feedback_Create, Report_Create,
                                      GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
@@ -368,6 +370,36 @@ class Gallery_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"공개 켜기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 게시 뒤 자동 캡처 (백그라운드) - 꺼져 있거나 목록·화면이 이미 있거나 주소가 안 맞으면 아무것도 하지 않는다. 어떤 실패도 밖으로 내지 않는다 (게시는 이미 성공했다)
+    @staticmethod
+    async def services_gallery_screenshot_auto(d_id:int) -> None:
+        if not settings.screenshot_enabled:
+            return None
+
+        try:
+            async with AsyncSessionLocal() as db:
+                db_listing=await Gallery_Crud.crud_listing_get_by_d_id(db, d_id)
+                info=(await Deploy_Service.services_deploy_gallery_info(db, [d_id])).get(d_id)
+
+                if db_listing is None or db_listing.screenshot_path or db_listing.hidden_at is not None or info is None:
+                    return None
+
+                url=Gallery_Service.services_gallery_url(info, "running") if info["status"] == "running" else None
+                if url is None:
+                    return None
+
+                file_name=f"{db_listing.g_l_id}.png"
+                out_path=settings.gallery_path / file_name
+                ok=await asyncio.to_thread(screenshot.screenshot_capture, url, out_path)
+
+                if ok:
+                    await Gallery_Crud.crud_listing_update(db, db_listing, {"screenshot_path": file_name})
+                    await db.commit()
+
+        except Exception:
+            return None
 
 
     # 공개 끄기 - 목록 줄과 달린 의견·신고가 함께 지워진다

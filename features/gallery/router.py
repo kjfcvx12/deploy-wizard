@@ -1,4 +1,4 @@
-from fastapi import APIRouter, Depends, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, Query, status
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -40,8 +40,10 @@ async def router_gallery_mine(d_id:int, db:AsyncSession=Depends(get_db), user:Cu
 
 # PUT 공개 켜기·수정 (주인)
 @router.put('/deploys/{d_id}/gallery', response_model=Gallery_Mine)
-async def router_gallery_publish(d_id:int, body:Gallery_Publish, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
-    return await Gallery_Service.services_gallery_publish(db, d_id, Gallery_Service.services_gallery_owner_id(user), body)
+async def router_gallery_publish(d_id:int, body:Gallery_Publish, background:BackgroundTasks, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
+    mine=await Gallery_Service.services_gallery_publish(db, d_id, Gallery_Service.services_gallery_owner_id(user), body)
+    background.add_task(Gallery_Service.services_gallery_screenshot_auto, d_id)
+    return mine
 
 
 # DELETE 공개 끄기 (주인)
