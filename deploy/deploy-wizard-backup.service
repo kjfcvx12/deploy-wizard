@@ -1,0 +1,10 @@
+# 배포 마법사 DB 백업 (한 번 실행)
+[Unit]
+Description=Deploy Wizard DB backup
+
+[Service]
+Type=oneshot
+User=dwizard
+Group=dwizard
+EnvironmentFile=/etc/deploy-wizard/backup.env
+ExecStart=/usr/local/bin/backup-db.sh

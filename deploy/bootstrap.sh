@@ -71,6 +71,8 @@ chown -R dwizard:dwizard "$APP_DIR"
 cp "$APP_DIR/deploy/Caddyfile" /etc/caddy/Caddyfile
 cp "$APP_DIR/deploy/deploy-wizard.service" /etc/systemd/system/deploy-wizard.service
 install -m 755 "$APP_DIR/deploy/duckdns-update.sh" /usr/local/bin/duckdns-update.sh
+install -m 755 "$APP_DIR/deploy/backup-db.sh" /usr/local/bin/backup-db.sh
+cp "$APP_DIR/deploy/deploy-wizard-backup.service" "$APP_DIR/deploy/deploy-wizard-backup.timer" /etc/systemd/system/
 
 cat > /etc/systemd/system/duckdns-update.service <<'UNIT'
 [Unit]
@@ -100,5 +102,12 @@ if [ -f "$CONF_DIR/duckdns.token" ]; then
   systemctl enable --now duckdns-update.timer
 else
   echo "토큰 파일($CONF_DIR/duckdns.token, 0600)을 둔 뒤 'systemctl enable --now duckdns-update.timer' 를 실행하세요"
+fi
+# DB 백업 타이머는 버킷 이름 파일(BACKUP_BUCKET=...)이 있을 때만 켠다 (스택 출력 BackupBucketName)
+if [ -f "$CONF_DIR/backup.env" ]; then
+  chmod 600 "$CONF_DIR/backup.env"
+  systemctl enable --now deploy-wizard-backup.timer
+else
+  echo "$CONF_DIR/backup.env 에 BACKUP_BUCKET=<스택 출력 BackupBucketName> 을 적은 뒤 'systemctl enable --now deploy-wizard-backup.timer' 를 실행하세요"
 fi
 echo "다음: $APP_DIR/.env 를 작성하고 check_prod_ready.py 통과 후 'systemctl start caddy deploy-wizard'"
