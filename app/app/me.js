@@ -19,6 +19,7 @@ const PHOTO_SIZE = 48
 // 내 정보의 메뉴 - 누르면 그 화면으로 간다 (웹과 달리 개인 토큰 화면은 없다 - 결정 D-S4)
 const ME_MENU = [
   { to: '/notification-settings', label: '알림 설정', danger: false },
+  { to: '/errors', label: '배포 오류 모음', danger: false },
   { to: '/delete-account', label: '계정 삭제', danger: true },
 ]
 

@@ -204,6 +204,11 @@ export const adviceApi = {
   }),
 }
 
+// features/explains/router.py 와 1:1 (웹 features/explains/ui/api.js 와 같은 주소)
+export const explainApi = {
+  catalog: () => request('/api/explains/catalog'),
+}
+
 // features/accounts/router.py 와 1:1 (웹 features/accounts/ui/api.js 와 같은 주소·본문)
 export const accountApi = {
   // 연결 블록 - AWS 계정 하나 + GitHub 설치 하나

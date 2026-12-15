@@ -82,6 +82,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `/delete-account` | 계정 삭제 (S-16, 로그인 화면 계획): 확인 창 뒤 삭제, 409 면 살아 있는 서비스 버튼, 성공하면 결과와 남은 ECR 저장소 목록, 남은 DB 자원 줄 목록과 안내 (`leftover_database_resources`) | `/me` 의 `계정 삭제` 카드 |
 | `/gallery` | 갤러리 목록 (M11, 로그인 없이 열림 - 로그인이 필요한 서버에서도 `authRoute` 가 통과시킨다): 카드(제목·소개·언어·상태 배지·`의견 N개`), 운영 중 + https 일 때만 `열기`(`Linking.openURL`), 카드를 누르면 상세, `더 보기`(`after` = 마지막 `g_l_id`, 한 쪽 20장을 꽉 채웠을 때만), 아래로 당겨 새로고침. 목록은 자기 상자 안에서 스크롤한다. 머리 오른쪽 `?`(갤러리). 들어가는 곳: 목록 보조 줄의 `갤러리` 칩, 로그인 화면의 `갤러리 둘러보기` | `/gallery` |
 | `/gallery/[g_l_id]` | 갤러리 상세 (M11): 위 고정(제목·소개·상태·`열기`·`이 서비스 신고`는 로그인한 비주인만) / 가운데 `의견` 상자(안에서만 스크롤, 주인 답글은 한 단계 들여쓰기, 숨겨진 의견은 흐리게 `숨겨진 의견`) / 아래 고정(의견 쓰기: 종류 `댓글`·`개선 제안` + 본문 `n/500`, 로그아웃이면 `로그인` 버튼 -> `/login`). 의견마다 `신고`(사유 팝업, 비우면 null)·주인 전용 `숨기기`·`답글`. 번호가 바뀌면 화면을 key 로 새로 만들어 옛 응답이 새 화면을 덮지 못한다. 404 와 올바르지 않은 번호는 한국어 안내 + `돌아가기`. 본문은 `Text` 로만 그린다(HTML·링크 없음) | `/gallery/:g_l_id` |
+| `/errors` | 배포 오류 모음 (웹 `/errors` 와 같은 목록): `GET /api/explains/catalog`(로그인 필요)를 받아 요약 목록 + 검색 입력 하나. 요약을 누르면 원인·조치가 펼쳐진다(`accessibilityHint` 에도 안내). 목록은 자기 안에서 스크롤, 긴 글은 `Text` 로 어절 줄바꿈. 불러오는 중·실패(`목록을 불러오지 못했습니다` + `다시 시도`)·빈 목록·검색 결과 없음 문구. 규칙이 늘면 서버만 고쳐도 목록이 늘어난다(앱 새 빌드 불필요). 들어가는 곳: 내 정보 메뉴의 `배포 오류 모음`. 기기 확인은 하지 못했다(jest·`expo export` 만) | `/errors` |
 
 목록 머리줄에는 알림 종(`🔔`, 안 읽은 수 배지 `99+` 까지)과 `＋ 새 배포` 가 있고, 그 밑 줄에 `계정 연결`·`알림 설정` 칩이 있다. 끝나지 않은 인시던트가 있는 배포는 목록 위에 `{레포}에 문제가 있습니다 · 자동 복구 중` (자동 복구가 꺼져 있거나 인시던트가 `needs_action` 이면 `확인이 필요합니다`) 배너가 한 줄씩 나오고 누르면 인시던트 화면으로 간다. `running` 카드에는 헬스 점이 붙는다. 배포 상세에는 인시던트 카드가 있다. 목록은 화면에 다시 올 때마다 새로 읽는다. `/new` 는 `계정 연결` 에서 `선택`한 블록(없으면 쓸 수 있는 블록이 하나뿐일 때 그것)을 미리 고르고, 쓸 수 있는 연결이 없으면 `계정 연결 열기` 안내를 보여 준다. `계정 연결` 에 다녀와 다시 보이면 연결 목록을 다시 읽는다 (직접 고른 선택은 덮지 않고, 고른 블록이 사라지거나 쓸 수 없게 되면 선택과 분석 결과를 비운다).
 
@@ -187,6 +188,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `src/gallery/logic.js`, `src/gallery/api.js` | `features/gallery/ui/logic.js`, `constants.js`, `api.js` (`publishCardState`·`unpublishConfirmText`·`publishFormChanged`·`showsPublishCard` 포함) - `src/__tests__/galleryLogic.test.js` 가 웹 `tests/web/galleryLogic.test.js` 와 같은 경우·같은 기대값을 겨룬다 |
 | `app/gallery/index.js`, `app/gallery/[g_l_id].js`, `components/gallery/*` (`FeedbackForm`, `FeedbackItem`, `ReportModal`, `StateBadge`) | `GalleryListPage.jsx`, `GalleryDetailPage.jsx`, `FeedbackForm.jsx`, `FeedbackItem.jsx`, `ReportDialog.jsx` |
 | `src/gallery/PublishCard.js`, `components/gallery/PublishForm.js` | `PublishCard.jsx`, `UnpublishDialog.jsx` (확인 창은 `confirmAction`, 켜기·수정 폼은 팝업) |
+| `src/errorCatalog/logic.js`, `app/errors.js`, `components/errors/ErrorCatalog.js` | `features/explains/ui/logic.js`(`filterCatalog`), `ErrorCatalogPage.jsx` - `src/__tests__/ErrorCatalog.test.js` 가 웹 `tests/web/errorCatalog.test.js` 와 같은 경우를 겨룬다 |
 | `helpTopics.js` 의 `GALLERY_LIST_HELP`, `GALLERY_DETAIL_HELP`, `PUBLISH_HELP` | `features/gallery/ui/helpTopics.js` 의 `list`, `detail`, `publish` |
 
 상태 값은 `CLAUDE.md` 의 "Status values" 와 같아야 한다 (바꾸면 모델 주석, `pipeline.py`, 웹 `constants.js`, 앱 `src/constants.js`).
