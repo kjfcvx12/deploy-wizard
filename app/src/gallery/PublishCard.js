@@ -11,7 +11,8 @@ import { confirmAction } from '../confirm'
 import { PUBLISH_HELP } from '../helpTopics'
 import { spacing, useColors, wrapAnywhere } from '../theme'
 import { galleryApi } from './api'
-import { errorText, feedbackCountText, listingPath, publishCardState, publishFormChanged, showLoginButton, unpublishConfirmText, validatePublish } from './logic'
+import ScreenshotImage from '../components/gallery/ScreenshotImage'
+import { SCREENSHOT_POLL_MS, errorText, feedbackCountText, listingPath, prefillToForm, publishCardState, publishFormChanged, shouldApplyPrefill, shouldPollScreenshot, showLoginButton, unpublishConfirmText, validatePublish } from './logic'
 
 // 배포 상세의 갤러리 공개 카드 - 공개 켜기·수정·끄기. 로그인하지 않았으면 서버를 부르지 않는다
 // 카드는 한 줄 요약과 버튼만 두고, 제목·소개 입력은 팝업(PublishForm)으로 연다. 부모가 배포 번호를 key 로 걸어 번호가 바뀌면 새로 만든다
@@ -34,6 +35,12 @@ export default function PublishCard({ deploy, onChanged }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // 게시 직후 자동 캡처를 기다리며 다시 받은 횟수 - null 이면 기다리지 않는다
+  const [pollTries, setPollTries] = useState(null)
+  // 폼에 지금 적힌 글과 초안을 이미 받았는지 - 늦게 온 초안이 적던 글을 덮지 않게
+  const typed = useRef({ title: '', description: '' })
+  typed.current = { title, description }
+  const prefilled = useRef(false)
   const alive = useRef(true)
   const sending = useRef(false)
   // 가장 최근에 시작한 읽기 번호 - 늦게 도착한 옛 응답이 새 상태를 덮어쓰지 않게
@@ -79,6 +86,28 @@ export default function PublishCard({ deploy, onChanged }) {
   }, [deploy.status, signedIn, load])
 
   const view = publishCardState({ deployStatus: deploy.status, mine, signedIn })
+
+  // 공개 폼이 처음 열릴 수 있게 되면 README 초안을 받아 채운다 - 받지 못하면 빈 채로 두고 오류도 띄우지 않는다
+  useEffect(() => {
+    if (!view.canPublish || prefilled.current) return
+    prefilled.current = true
+    Promise.resolve().then(() => galleryApi.prefill(d_id)).then((draft) => {
+      if (!draft || !alive.current || !shouldApplyPrefill(typed.current)) return
+      const values = prefillToForm(draft)
+      setTitle(values.title)
+      setDescription(values.description)
+    }).catch(() => {})
+  }, [view.canPublish, d_id])
+
+  // 게시 뒤 자동 캡처가 끝났는지 몇 번 다시 받아 본다 (약 30초) - 화면이 오거나 횟수를 넘기면 멈춘다
+  useEffect(() => {
+    if (pollTries === null || !shouldPollScreenshot(mine, pollTries)) return undefined
+    const timer = setTimeout(() => {
+      setPollTries((n) => (n === null ? n : n + 1))
+      if (signedInRef.current) load()
+    }, SCREENSHOT_POLL_MS)
+    return () => clearTimeout(timer)
+  }, [pollTries, mine, load])
   // 팝업은 지금 상태에서 쓸 수 있을 때만 그린다 (숨김·삭제로 바뀌면 열려 있어도 사라진다)
   const formOpen = open && (view.canPublish || view.canEdit)
 
@@ -143,6 +172,7 @@ export default function PublishCard({ deploy, onChanged }) {
         setTitle('')
         setDescription('')
         setNotice(wasPublic ? '수정했습니다.' : '갤러리에 공개했습니다.')
+        if (!wasPublic) setPollTries(0)
       },
     )
   }
@@ -158,6 +188,7 @@ export default function PublishCard({ deploy, onChanged }) {
       onConfirm: () => {
         run(() => galleryApi.unpublish(d_id), () => {
           setOpen(false)
+          prefilled.current = false
           setNotice('공개를 껐습니다.')
         })
       },
@@ -203,6 +234,7 @@ export default function PublishCard({ deploy, onChanged }) {
             </View>
             <Text style={[styles.title, wrapAnywhere, { color: colors.text }]}>{mine.title}</Text>
             <Text style={[styles.desc, wrapAnywhere, { color: colors.text }]}>{mine.description}</Text>
+            <ScreenshotImage url={mine.screenshot_url} title={mine.title} height={96} />
           </View>
         )}
 

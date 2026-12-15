@@ -51,6 +51,16 @@ describe('갤러리 목록 화면', () => {
     expect(screen.getByRole('button', { name: '서비스 3 열기' })).toBeTruthy()
   })
 
+  test('카드에 화면 이미지와 열기 링크가 함께 보이고, 화면이 없으면 "화면 없음"', async () => {
+    galleryApi.list.mockResolvedValue([card(3, { screenshot_url: '/api/gallery/3/screenshot?v=9' }), card(2, { screenshot_url: null })])
+    await render(<GalleryList />)
+    const image = await screen.findByTestId('screenshot-image')
+    expect(image.props.source.uri).toMatch(/\/api\/gallery\/3\/screenshot\?v=9$/)
+    expect(image.props.accessibilityLabel).toBe('서비스 3 화면')
+    expect(screen.getAllByText('화면 없음')).toHaveLength(1)
+    expect(screen.getByRole('button', { name: '서비스 3 열기' })).toBeTruthy()
+  })
+
   test('[열기]는 Linking.openURL, 카드를 누르면 상세 경로로', async () => {
     galleryApi.list.mockResolvedValue([card(3)])
     await render(<GalleryList />)

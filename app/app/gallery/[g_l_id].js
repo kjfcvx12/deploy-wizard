@@ -8,6 +8,7 @@ import FitScreen from '../../src/components/FitScreen'
 import FeedbackForm from '../../src/components/gallery/FeedbackForm'
 import FeedbackItem from '../../src/components/gallery/FeedbackItem'
 import ReportModal from '../../src/components/gallery/ReportModal'
+import ScreenshotImage from '../../src/components/gallery/ScreenshotImage'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Card, Notice } from '../../src/components/ui'
 import { confirmAction } from '../../src/confirm'
@@ -238,6 +239,7 @@ function GalleryDetail({ g_l_id }) {
           <Card style={styles.tight}>
             <Text accessibilityRole="header" style={[styles.title, wrapAnywhere, { color: colors.text }]}>{detail.title}</Text>
             <Text style={[styles.desc, wrapAnywhere, { color: colors.text }]}>{detail.description}</Text>
+            <ScreenshotImage url={detail.screenshot_url} title={detail.title} height={96} />
             <View style={styles.meta}>
               <StateBadge state={detail.state} />
               {!!detail.language && <Text style={[styles.metaText, { color: colors.muted }]}>{detail.language}</Text>}

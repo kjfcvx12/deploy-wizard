@@ -150,7 +150,7 @@ export default function PublishCard({ deploy }) {
         setEditing(false)
         setTitle('')
         setDescription('')
-        setNotice(wasPublic ? '수정했습니다.' : '갤러리에 공개했습니다. 서비스 화면을 가져오는 중입니다.')
+        setNotice(wasPublic ? '수정했습니다.' : '갤러리에 공개했습니다.')
         if (!wasPublic) setPollTries(0)
       },
     )

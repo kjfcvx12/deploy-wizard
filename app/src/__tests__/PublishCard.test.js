@@ -5,7 +5,7 @@ import PublishCard from '../gallery/PublishCard'
 
 const mockPush = jest.fn()
 jest.mock('expo-router', () => ({ useRouter: () => ({ push: mockPush }) }))
-jest.mock('../gallery/api', () => ({ galleryApi: { mine: jest.fn(), publish: jest.fn(), unpublish: jest.fn() } }))
+jest.mock('../gallery/api', () => ({ galleryApi: { mine: jest.fn(), publish: jest.fn(), unpublish: jest.fn(), prefill: jest.fn() } }))
 const mockAuth = { status: 'signed_in', config: { login_available: true } }
 jest.mock('../auth/AuthProvider', () => ({ useAuth: () => mockAuth }))
 
@@ -118,6 +118,31 @@ describe('PublishCard', () => {
     expect(screen.queryByLabelText('공개 제목')).toBeNull()
     expect(screen.getByRole('button', { name: '갤러리에서 보기' })).toBeTruthy()
     expect(onChanged).toHaveBeenCalledTimes(1)
+  })
+
+  test('켜기 폼은 초안으로 채워지고, 받지 못하면 빈 채로 둔다', async () => {
+    galleryApi.mine.mockResolvedValue(MINE_OFF)
+    galleryApi.prefill.mockResolvedValue({ title: '초안 제목', description: '초안 소개' })
+    await render(<PublishCard deploy={deploy()} />)
+    await fireEvent.press(await screen.findByRole('button', { name: '갤러리에 공개' }))
+    await waitFor(() => expect(screen.getByLabelText('공개 제목').props.value).toBe('초안 제목'))
+    expect(screen.getByLabelText('공개 소개').props.value).toBe('초안 소개')
+    expect(galleryApi.prefill).toHaveBeenCalledWith(7)
+  })
+
+  test('초안을 받지 못해도 오류 없이 빈 폼이 열린다', async () => {
+    galleryApi.mine.mockResolvedValue(MINE_OFF)
+    galleryApi.prefill.mockRejectedValue(new Error('x'))
+    await render(<PublishCard deploy={deploy()} />)
+    await fireEvent.press(await screen.findByRole('button', { name: '갤러리에 공개' }))
+    expect(screen.getByLabelText('공개 제목').props.value).toBe('')
+    expect(screen.queryByText('x')).toBeNull()
+  })
+
+  test('공개 중이면 화면 이미지 자리가 보이고, 없으면 "화면 없음"', async () => {
+    galleryApi.mine.mockResolvedValue({ ...MINE_ON, screenshot_url: null })
+    await render(<PublishCard deploy={deploy()} />)
+    expect(await screen.findByText('화면 없음')).toBeTruthy()
   })
 
   test('켜기 이중 전송 방지: 요청 중에 또 눌러도 한 번만 보낸다', async () => {

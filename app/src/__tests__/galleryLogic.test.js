@@ -2,6 +2,7 @@ import {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath, isValidId, reportedText, middleBoxMax, MIDDLE_MIN, GROUP_GAP,
+  prefillToForm, shouldApplyPrefill, screenshotUri, shouldPollScreenshot,
   publishCardState, unpublishConfirmText, publishFormChanged, showsPublishCard, hideConfirmText, HIDE_CONFIRM_TITLE,
 } from '../gallery/logic'
 
@@ -297,5 +298,34 @@ describe('공개 카드 logic (웹 publishCardState 등과 같은 의미)', () =
     for (const status of ['queued', 'cloning', 'analyzing', 'generating', 'building', 'pushing', 'provisioning_db', 'deploying', 'deleting', 'deleted', undefined]) {
       expect(showsPublishCard(status)).toBe(false)
     }
+  })
+})
+
+describe('갤러리 초안·화면 logic (웹과 같은 경우)', () => {
+  test('prefillToForm: 빈 값은 빈 글, 긴 값은 상한까지', () => {
+    expect(prefillToForm({ title: '  제목 ', description: '' })).toEqual({ title: '제목', description: '' })
+    expect(prefillToForm(null)).toEqual({ title: '', description: '' })
+    const long = prefillToForm({ title: '가'.repeat(100), description: '나'.repeat(500) })
+    expect([...long.title]).toHaveLength(60)
+    expect([...long.description]).toHaveLength(200)
+  })
+
+  test('shouldApplyPrefill: 폼이 비어 있을 때만', () => {
+    expect(shouldApplyPrefill({ title: '', description: ' ' })).toBe(true)
+    expect(shouldApplyPrefill({ title: '내 글', description: '' })).toBe(false)
+  })
+
+  test('screenshotUri: 같은 서버 상대 경로만 base 에 붙이고 나머지는 null', () => {
+    expect(screenshotUri('/api/gallery/3/screenshot?v=17', 'https://a.example/')).toBe('https://a.example/api/gallery/3/screenshot?v=17')
+    expect(screenshotUri('https://evil.example/x.png', 'https://a.example')).toBeNull()
+    expect(screenshotUri('javascript:alert(1)', 'https://a.example')).toBeNull()
+    expect(screenshotUri(null, 'https://a.example')).toBeNull()
+  })
+
+  test('shouldPollScreenshot: 공개 중이고 화면이 없고 횟수가 남았을 때만', () => {
+    expect(shouldPollScreenshot({ is_public: true, screenshot_url: null }, 0)).toBe(true)
+    expect(shouldPollScreenshot({ is_public: true, screenshot_url: null }, 10)).toBe(false)
+    expect(shouldPollScreenshot({ is_public: true, screenshot_url: '/api/gallery/1/screenshot?v=1' }, 1)).toBe(false)
+    expect(shouldPollScreenshot({ is_public: true, hidden: true, screenshot_url: null }, 1)).toBe(false)
   })
 })

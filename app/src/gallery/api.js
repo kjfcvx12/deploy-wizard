@@ -17,6 +17,7 @@ export const galleryApi = {
   detail: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}`),
   mine: async (d_id) => request(`/api/deploys/${checkedId(d_id)}/gallery`),
   publish: async (d_id, { title, description }) => request(`/api/deploys/${checkedId(d_id)}/gallery`, { method: 'PUT', body: { title, description } }),
+  prefill: async (d_id) => request(`/api/gallery/prefill/${checkedId(d_id)}`),
   unpublish: async (d_id) => request(`/api/deploys/${checkedId(d_id)}/gallery`, { method: 'DELETE' }),
   feedbackCreate: async (g_l_id, { kind, body, parent_id }) => request(`/api/gallery/${checkedId(g_l_id)}/feedbacks`, {
     method: 'POST',

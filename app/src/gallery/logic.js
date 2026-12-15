@@ -172,3 +172,25 @@ export const publishFormChanged = (mine, { title, description } = {}) => (
 const PUBLISH_CARD_STATUSES = ['running', 'stopped', 'failed', 'needs_input']
 
 export const showsPublishCard = (status) => PUBLISH_CARD_STATUSES.includes(status)
+
+// 게시 뒤 자동 캡처를 기다리며 다시 받는 간격·횟수(약 30초) - 웹 constants.js 와 같다
+export const SCREENSHOT_POLL_MS = 3000
+export const SCREENSHOT_POLL_MAX = 10
+
+// 서버가 준 초안을 폼 값으로 - 글이 아니면 빈 글, 앞뒤 공백을 떼고 상한까지만
+export function prefillToForm(draft) {
+  const clip = (value, max) => (typeof value === 'string' ? [...value.trim()].slice(0, max).join('') : '')
+  return { title: clip(draft?.title, TITLE_MAX), description: clip(draft?.description, DESCRIPTION_MAX) }
+}
+
+// 폼에 초안을 채울지 - 사용자가 아직 아무것도 쓰지 않았을 때만
+export const shouldApplyPrefill = ({ title, description } = {}) => trimmedLength(title) === 0 && trimmedLength(description) === 0
+
+// 화면 이미지의 전체 주소 - 서버가 준 같은 서버의 /api/gallery/<번호>/screenshot[?v=…] 만 base 에 붙인다. 그 밖은 null
+export function screenshotUri(url, base) {
+  const ok = typeof url === 'string' && /^\/api\/gallery\/\d+\/screenshot(\?v=\d+)?$/.test(url)
+  return ok ? `${String(base ?? '').replace(/\/+$/, '')}${url}` : null
+}
+
+// 게시 뒤 자동 캡처가 끝났는지 다시 받아 볼지 - 공개 중이고 화면이 아직 없고 횟수가 남았을 때
+export const shouldPollScreenshot = (mine, tries) => mine?.is_public === true && mine.hidden !== true && screenshotUri(mine.screenshot_url, '') === null && tries < SCREENSHOT_POLL_MAX

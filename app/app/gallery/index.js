@@ -4,6 +4,7 @@ import { Text } from '../../src/components/Text'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
 import { Stack, useRouter } from 'expo-router'
 import HelpButton from '../../src/components/common/HelpButton'
+import ScreenshotImage from '../../src/components/gallery/ScreenshotImage'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Notice } from '../../src/components/ui'
 import { galleryApi } from '../../src/gallery/api'
@@ -26,6 +27,7 @@ function GalleryCard({ card, onPress, onOpen }) {
         onPress={onPress}
         style={({ pressed }) => [styles.cardMain, { opacity: pressed ? 0.7 : 1 }]}
       >
+        <ScreenshotImage url={card.screenshot_url} title={card.title} />
         <Text style={[styles.title, wrapAnywhere, { color: colors.text }]}>{card.title}</Text>
         <Text style={[styles.desc, wrapAnywhere, { color: colors.text }]}>{card.description}</Text>
         <View style={styles.meta}>

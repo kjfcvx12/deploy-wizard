@@ -168,6 +168,11 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 
 확인 못 한 것: 실제 기기·에뮬레이터·웹 번들에서의 배치, 실제 서버와의 왕복. jest(`fullstack.test.js`, `NewDeploy.test.js`)만 돌렸다.
 
+## 갤러리 초안·화면 이미지 (M11 미리 채우기, 2026-12-16)
+
+- 공개 폼은 처음 열릴 때 `GET /api/gallery/prefill/{d_id}` 초안으로 제목·소개를 채운다(`prefillToForm`, 이미 적은 글은 덮지 않고 받지 못하면 빈 채로 둔다). 목록 카드(제목 위)·상세(소개 아래, 높이 96)·공개 카드(공개 중)에 `ScreenshotImage`(16:10 고정, 왜곡 없이 `cover`, 없으면 `화면 없음`)가 서버의 `screenshot_url` 을 `BASE_URL` 에 붙여 보이고, 운영 중이면 `열기` 링크가 함께 있다. 게시 직후 자동 캡처를 3초 간격 최대 10번 다시 받아 기다린다.
+- **앱에는 [화면 직접 올리기]가 없다.** 이미지 선택기(`expo-image-picker`)가 필요한데, 그 의존성을 넣으면 네이티브 모듈이 바뀌어 EAS 빌드를 다시 해야 한다(현재 설치본에는 OTA 로 못 넣는다). 직접 올리기는 웹에서만 된다. 기기(실제 폰)에서의 이미지 표시는 확인하지 못했다.
+
 ## 웹과 겹치는 파일
 
 문구와 상수는 웹 파일을 보고 옮겨 적은 것이라, 한쪽을 바꾸면 반대쪽도 같이 바꿔야 한다 (앱은 `app/` 밖의 파일을 가져오지 않는다).
@@ -187,6 +192,7 @@ src/components/FooterSlot.js     설정 화면 맨 아래 안내 자리 (아래 
 | `src/api.js` 의 `accountApi` | `features/accounts/ui/api.js` |
 | `src/gallery/logic.js`, `src/gallery/api.js` | `features/gallery/ui/logic.js`, `constants.js`, `api.js` (`publishCardState`·`unpublishConfirmText`·`publishFormChanged`·`showsPublishCard` 포함) - `src/__tests__/galleryLogic.test.js` 가 웹 `tests/web/galleryLogic.test.js` 와 같은 경우·같은 기대값을 겨룬다 |
 | `app/gallery/index.js`, `app/gallery/[g_l_id].js`, `components/gallery/*` (`FeedbackForm`, `FeedbackItem`, `ReportModal`, `StateBadge`) | `GalleryListPage.jsx`, `GalleryDetailPage.jsx`, `FeedbackForm.jsx`, `FeedbackItem.jsx`, `ReportDialog.jsx` |
+| `components/gallery/ScreenshotImage.js` | `features/gallery/ui/ScreenshotView.jsx` |
 | `src/gallery/PublishCard.js`, `components/gallery/PublishForm.js` | `PublishCard.jsx`, `UnpublishDialog.jsx` (확인 창은 `confirmAction`, 켜기·수정 폼은 팝업) |
 | `src/errorCatalog/logic.js`, `app/errors.js`, `components/errors/ErrorCatalog.js` | `features/explains/ui/logic.js`(`filterCatalog`), `ErrorCatalogPage.jsx` - `src/__tests__/ErrorCatalog.test.js` 가 웹 `tests/web/errorCatalog.test.js` 와 같은 경우를 겨룬다 |
 | `helpTopics.js` 의 `GALLERY_LIST_HELP`, `GALLERY_DETAIL_HELP`, `PUBLISH_HELP` | `features/gallery/ui/helpTopics.js` 의 `list`, `detail`, `publish` |
