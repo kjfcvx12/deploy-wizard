@@ -52,6 +52,8 @@ class Gallery_Card(BaseModel):
     like_count: int = 0
     view_count: int = 0
     liked_by_me: bool = False
+    # 신고로 숨겨진 글 - 내 글 탭(scope=mine)에서만 true 가 나온다
+    hidden: bool = False
 
 
 # 의견 한 건 - 작성자는 표시 이름만, 답글은 replies 로 묶는다
@@ -116,3 +118,28 @@ class Report_Create(BaseModel):
             return None
 
         return gallery_text_check(value, "신고 이유", GALLERY_REASON_MAX)
+
+
+
+# 내 글 한 줄의 통계 - 카드의 수와 같은 값
+class Gallery_Stat_Item(BaseModel):
+    g_l_id: int
+    title: str
+    like_count: int = 0
+    view_count: int = 0
+    feedback_count: int = 0
+    hidden: bool = False
+
+
+# 내 글 합계
+class Gallery_Stat_Total(BaseModel):
+    listings: int = 0
+    like_count: int = 0
+    view_count: int = 0
+    feedback_count: int = 0
+
+
+# 내 글 통계 - 글별 + 합계
+class Gallery_Stats(BaseModel):
+    items: list[Gallery_Stat_Item] = []
+    total: Gallery_Stat_Total = Gallery_Stat_Total()

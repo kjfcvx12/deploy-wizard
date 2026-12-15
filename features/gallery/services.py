@@ -24,6 +24,7 @@ from features.gallery.models import Gallery_Listing, Feedback
 from features.gallery import screenshot
 from features.gallery.prefill import readme_prefill
 from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Prefill_Draft, Feedback_Create, Report_Create,
+                                     Gallery_Stats, Gallery_Stat_Item, Gallery_Stat_Total,
                                      GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
 
 
@@ -40,6 +41,10 @@ GALLERY_DEAD_STATUSES=("deleting", "deleted")
 MESSAGE_NOT_PUBLISHABLE="실행 중인 서비스만 공개할 수 있습니다. 서비스가 실행 중이고 주소가 있을 때 다시 시도해 주세요"
 MESSAGE_LIKE_OWN="내 서비스에는 좋아요를 누를 수 없습니다"
 MESSAGE_SORT_INVALID="정렬은 latest, likes, views 중 하나여야 합니다"
+MESSAGE_SCOPE_INVALID="탭은 all, mine, liked 중 하나여야 합니다"
+MESSAGE_LANGUAGE_INVALID="언어는 python, node, java, go, php, ruby, rust 중 하나여야 합니다"
+MESSAGE_STATE_INVALID="상태는 running, stopped, unresponsive 중 하나여야 합니다"
+MESSAGE_SCOPE_LOGIN="내 글과 좋아요한 글은 로그인한 뒤에 볼 수 있습니다"
 MESSAGE_RECAPTURE_OFF="이 서버는 자동 화면 찍기가 꺼져 있습니다. 화면을 직접 올려 주세요"
 MESSAGE_RECAPTURE_NOT_RUNNING="서비스가 실행 중일 때만 화면을 다시 찍을 수 있습니다. 실행 중이 된 뒤에 다시 시도해 주세요"
 MESSAGE_RECAPTURE_STARTED="화면을 다시 찍고 있습니다. 잠시 뒤 새로고침해 주세요"
@@ -73,6 +78,13 @@ GALLERY_ADMIN_TOP=10
 
 # 정렬 허용 목록 - 최신·좋아요·접속자
 GALLERY_SORTS=("latest", "likes", "views")
+
+# 목록 탭 - 전체·내 글·좋아요한 글 (내 글·좋아요한 글은 로그인 필요)
+GALLERY_SCOPES=("all", "mine", "liked")
+
+# 언어·상태 필터 허용 값 - 레포 판별이 내는 언어와 카드 상태
+GALLERY_LANGUAGES=("python", "node", "java", "go", "php", "ruby", "rust")
+GALLERY_STATES=("running", "stopped", "unresponsive")
 
 # 검색어 최대 길이
 GALLERY_QUERY_MAX=60
@@ -123,7 +135,7 @@ class Gallery_Service:
     def services_gallery_card(db_listing:Gallery_Listing, info:dict, state:str, feedback_count:int, social:dict | None=None) -> Gallery_Card:
         return Gallery_Card(**(social or {}), g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description, language=info["language"],
                             url=Gallery_Service.services_gallery_url(info, state), state=state,
-                            published_at=db_listing.published_at, feedback_count=feedback_count,
+                            published_at=db_listing.published_at, feedback_count=feedback_count, hidden=db_listing.hidden_at is not None,
                             screenshot_url=Gallery_Service.services_gallery_screenshot_url(db_listing))
 
 
@@ -326,10 +338,23 @@ class Gallery_Service:
 
 
     # 공개 목록 - 최대 20장. 숨김·죽은 배포를 거르고, 모자라면 다음 묶음을 더 읽어 채운다. latest 는 after 커서, likes·views 는 이미 받은 카드 수(offset)만큼 건너뛴다
+    # scope=mine 은 내 글(숨김 포함, 카드 hidden=true), liked 는 내가 좋아요 한 글(숨김·내려간 글은 빠진다). language·state 는 거른 뒤의 카드만 센다
     @staticmethod
-    async def services_gallery_list(db:AsyncSession, after:int | None, viewer_u_id:int | None=None, sort:str="latest", q:str | None=None, offset:int=0) -> list[Gallery_Card]:
+    async def services_gallery_list(db:AsyncSession, after:int | None, viewer_u_id:int | None=None, sort:str="latest", q:str | None=None, offset:int=0,
+                                    scope:str="all", language:str | None=None, state_filter:str | None=None) -> list[Gallery_Card]:
         if sort not in GALLERY_SORTS:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_SORT_INVALID)
+        if scope not in GALLERY_SCOPES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_SCOPE_INVALID)
+        if language is not None and language not in GALLERY_LANGUAGES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_LANGUAGE_INVALID)
+        if state_filter is not None and state_filter not in GALLERY_STATES:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_STATE_INVALID)
+        if scope != "all" and viewer_u_id is None:
+            raise Auth_Service.services_auth_unauthorized()
+
+        owner_u_id=viewer_u_id if scope == "mine" else None
+        liked_u_id=viewer_u_id if scope == "liked" else None
 
         q=(q or "").strip()[:GALLERY_QUERY_MAX] or None
         picked=[]
@@ -340,7 +365,7 @@ class Gallery_Service:
 
         try:
             while len(picked) < GALLERY_PAGE_SIZE:
-                rows=await Gallery_Crud.crud_listing_list(db, cursor, GALLERY_BATCH_SIZE, q, sort, scanned)
+                rows=await Gallery_Crud.crud_listing_list(db, cursor, GALLERY_BATCH_SIZE, q, sort, scanned, owner_u_id, liked_u_id)
 
                 if not rows:
                     break
@@ -351,6 +376,10 @@ class Gallery_Service:
                     state=Gallery_Service.services_gallery_state(infos.get(row.d_id))
 
                     if state is None:
+                        continue
+                    if language is not None and infos[row.d_id]["language"] != language:
+                        continue
+                    if state_filter is not None and state != state_filter:
                         continue
                     if skipped < skip:
                         skipped+=1
@@ -494,6 +523,31 @@ class Gallery_Service:
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"공개 상태 조회 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 내 글 통계 - 글별 좋아요·접속자·의견 수와 합계 (카드와 같은 값, 숨김 포함, 내려간 배포의 글은 목록처럼 뺀다)
+    @staticmethod
+    async def services_gallery_stats(db:AsyncSession, u_id:int) -> Gallery_Stats:
+        try:
+            rows=await Gallery_Crud.crud_listing_list_by_owner(db, u_id)
+            infos=await Deploy_Service.services_deploy_gallery_info(db, [row.d_id for row in rows])
+            rows=[row for row in rows if Gallery_Service.services_gallery_state(infos.get(row.d_id)) is not None]
+            g_l_ids=[row.g_l_id for row in rows]
+            likes=await Gallery_Crud.crud_like_counts(db, g_l_ids)
+            views=await Gallery_Crud.crud_view_counts(db, g_l_ids)
+            feedbacks=await Gallery_Service.services_gallery_counts(db, g_l_ids)
+            items=[Gallery_Stat_Item(g_l_id=row.g_l_id, title=row.title, like_count=likes[row.g_l_id], view_count=views[row.g_l_id],
+                                     feedback_count=feedbacks[row.g_l_id], hidden=row.hidden_at is not None) for row in rows]
+            total=Gallery_Stat_Total(listings=len(items), like_count=sum(i.like_count for i in items), view_count=sum(i.view_count for i in items),
+                                     feedback_count=sum(i.feedback_count for i in items))
+            return Gallery_Stats(items=items, total=total)
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"내 글 통계 조회 실패 :{mask_text(str(e))[:200]}")
 
 
     # 게시 폼 초안 - 리드미가 있으면 제목=앱 이름, 설명=첫 글 문단, 없으면 저장소 이름. 내 배포가 아니면 404

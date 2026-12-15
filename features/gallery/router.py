@@ -8,7 +8,7 @@ from shared.database import get_db
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 
-from features.gallery.scheme import Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Mine, Prefill_Draft, Gallery_Feedback_Read, Feedback_Create, Report_Create
+from features.gallery.scheme import Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Mine, Gallery_Stats, Prefill_Draft, Gallery_Feedback_Read, Feedback_Create, Report_Create
 from features.gallery.screenshot import UPLOAD_MAX_BYTES
 from features.gallery.services import Gallery_Service
 
@@ -16,11 +16,18 @@ from features.gallery.services import Gallery_Service
 router=APIRouter(prefix='/api',tags=['Gallery'])
 
 
-# GET 공개 목록 (로그인 없이, 20장, IP당 분당 60회) - sort=latest|likes|views, q=제목·소개 검색(60자 이하), latest 는 after 커서, likes·views 는 offset(이미 받은 카드 수)
+# GET 공개 목록 (로그인 없이, 20장, IP당 분당 60회) - sort=latest|likes|views, q=제목·소개 검색(60자 이하), latest 는 after 커서, likes·views 는 offset(이미 받은 카드 수), scope=all|mine|liked(mine·liked 는 로그인), language·state 필터
 @router.get('/gallery', response_model=list[Gallery_Card], dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
 async def router_gallery_list(after:int|None=Query(None, ge=1), sort:str=Query("latest"), q:str|None=Query(None, max_length=60), offset:int=Query(0, ge=0),
+                              scope:str=Query("all"), language:str|None=Query(None), state:str|None=Query(None),
                               viewer_u_id:int|None=Depends(Gallery_Service.services_gallery_viewer), db:AsyncSession=Depends(get_db)):
-    return await Gallery_Service.services_gallery_list(db, after, viewer_u_id, sort, q, offset)
+    return await Gallery_Service.services_gallery_list(db, after, viewer_u_id, sort, q, offset, scope, language, state)
+
+
+# GET 내 글 통계 (로그인) - 글별 좋아요·접속자·의견 수와 합계
+@router.get('/me/gallery/stats', response_model=Gallery_Stats)
+async def router_gallery_stats(db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
+    return await Gallery_Service.services_gallery_stats(db, Auth_Service.services_auth_require_user(user))
 
 
 # GET 게시 폼 초안 (주인) - 리드미로 미리 채운 제목·소개

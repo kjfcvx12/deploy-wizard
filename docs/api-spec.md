@@ -825,7 +825,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 
 | Method | Endpoint | 인증 | 설명 | 성공 |
 |--------|----------|------|------|------|
-| GET | `/api/gallery?sort=&q=&after=&offset=` | 없음 (선택 로그인) | 공개 카드 목록, 한 쪽 최대 20장. `sort`=`latest`(기본)·`likes`·`views`(그 밖은 400 `정렬은 latest, likes, views 중 하나여야 합니다`, 동점은 최신순). `q`=제목·소개 검색(앞뒤 공백 제거, 비면 전체, 60자 초과 422, 대소문자 무시, `%`·`_`·`\` 는 글자 그대로). `latest` 는 `after`=`g_l_id` 커서(1 이상, 아니면 422)보다 작은 번호만, `likes`·`views` 는 `offset`=이미 받은 카드 수(0 이상)만큼 건너뛴다. 끝이면 `[]`. `Authorization` 이 유효하면 `liked_by_me` 를 채운다 | 200 `Gallery_Card[]` |
+| GET | `/api/gallery?sort=&q=&after=&offset=&scope=&language=&state=` | 없음 (선택 로그인) | 공개 카드 목록, 한 쪽 최대 20장. `sort`=`latest`(기본)·`likes`·`views`(그 밖은 400 `정렬은 latest, likes, views 중 하나여야 합니다`, 동점은 최신순). `q`=제목·소개 검색(앞뒤 공백 제거, 비면 전체, 60자 초과 422, 대소문자 무시, `%`·`_`·`\` 는 글자 그대로). `latest` 는 `after`=`g_l_id` 커서(1 이상, 아니면 422)보다 작은 번호만, `likes`·`views` 는 `offset`=이미 받은 카드 수(0 이상)만큼 건너뛴다. 끝이면 `[]`. `Authorization` 이 유효하면 `liked_by_me` 를 채운다. **탭·필터**: `scope`=`all`(기본)·`mine`(내 글, 숨김 포함 - 카드 `hidden=true`)·`liked`(내가 좋아요 한 글, 숨김·내려간 글은 빠진다). `mine`·`liked` 는 로그인 필요(없으면 401), 그 밖의 값은 400. `language`=`python|node|java|go|php|ruby|rust`, `state`=`running|stopped|unresponsive` (없는 값 400). 정렬·검색·`after`/`offset` 과 함께 동작하고 결과가 없으면 `[]` | 200 `Gallery_Card[]` |
 | GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
 | GET | `/api/gallery/prefill/{d_id}` | 로그인(주인) | 게시 폼 초안 - 배포 때 저장한 리드미(`deploys.readme_excerpt`)로 규칙 요약(LLM 없음). 제목=첫 H1(없으면 저장소 이름, 60자 안), 소개=첫 글 문단(배지·이미지·링크·코드·표 제외, 200자 안, 없으면 `""`). 내 배포가 아니면 404 | 200 `Prefill_Draft {title, description}` |
 | GET | `/api/gallery/{g_l_id}/screenshot` | 없음 (공개) | 홈페이지 화면 이미지(`image/webp`·`image/png`, `nosniff`, 5분 캐시). 숨김·삭제·화면 없음은 404. 목록·상세와 같은 IP 상한 | 200 이미지 |
@@ -837,6 +837,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | POST | `/api/feedbacks/{f_id}/report` | 로그인 | 의견 신고, 본문 `{reason?}`(본문을 통째로 빼도 됨) | 200 `{ "counted": bool }` |
 | POST | `/api/gallery/{g_l_id}/like` | 로그인 | 좋아요 토글(사용자당 한 표, 다시 누르면 취소). 내 서비스는 409 `내 서비스에는 좋아요를 누를 수 없습니다`, 숨김·삭제·없음 404. 개인 토큰 403 | 200 `{ "liked": bool, "like_count": n }` |
 | POST | `/api/gallery/{g_l_id}/recapture` | 로그인(주인) | 화면 다시 찍기 - 바로 202 `{ "message": "…" }`, 캡처는 백그라운드(성공할 때만 화면 교체, 실패하면 이전 화면 유지). 주인 아님 403, 없음 404, 숨김 409, `SCREENSHOT_ENABLED` 꺼짐 409 `…직접 올려 주세요`, 서비스가 실행 중 아님 409, 같은 목록 1분 안 재시도 429 와 `Retry-After`(프로세스 메모리). 개인 토큰 403 | 202 |
+| GET | `/api/me/gallery/stats` | 로그인 | 내 갤러리 글 통계 - `{ "items": [{"g_l_id", "title", "like_count", "view_count", "feedback_count", "hidden"}], "total": {"listings", "like_count", "view_count", "feedback_count"} }`. 숨김 글도 `hidden=true` 로 포함, 수는 목록 카드와 같은 값 | 200 `Gallery_Stats` |
 | GET | `/api/me/nick` | 로그인 | 내 갤러리 별명. 정하지 않았으면 자동 별명(`익명-` + 5자, 사용자별 고정)이고 `is_custom=false` | 200 `{ "nick": "…", "is_custom": bool }` |
 | PUT | `/api/me/nick` | 로그인(개인 토큰 403) | 별명 수정, 본문 `{nick}`. 앞뒤 공백 제거 후 2~20자, 이메일·`@`·`://`·토큰 모양·줄바꿈은 400. `null`·빈 값이면 자동 별명으로 되돌린다 | 200 `{ "nick", "is_custom" }` |
 | POST | `/api/gallery/{g_l_id}/report` | 로그인 | 서비스(목록) 신고, 본문 `{reason?}` | 200 `{ "counted": bool }` |

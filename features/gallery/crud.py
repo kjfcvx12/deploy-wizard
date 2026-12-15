@@ -67,10 +67,19 @@ class Gallery_Crud:
         await db.flush()
 
 
-    # 공개 목록 - 숨김 제외, q 가 있으면 제목·소개에 들어간 것만(LIKE 기호는 글자 그대로), sort 는 latest|likes|views (동점은 최신순). latest 는 before 보다 작은 번호만, 그 밖은 start 줄부터
+    # 공개 목록 - 숨김 제외(owner_u_id 를 주면 그 사람 글만, 숨김 포함), liked_u_id 를 주면 그 사람이 좋아요 한 글만, q 가 있으면 제목·소개에 들어간 것만(LIKE 기호는 글자 그대로), sort 는 latest|likes|views (동점은 최신순). latest 는 before 보다 작은 번호만, 그 밖은 start 줄부터
     @staticmethod
-    async def crud_listing_list(db:AsyncSession, before:int|None, limit:int, q:str|None=None, sort:str="latest", start:int=0) -> list[Gallery_Listing]:
-        query=select(Gallery_Listing).where(Gallery_Listing.hidden_at.is_(None))
+    async def crud_listing_list(db:AsyncSession, before:int|None, limit:int, q:str|None=None, sort:str="latest", start:int=0,
+                                owner_u_id:int|None=None, liked_u_id:int|None=None) -> list[Gallery_Listing]:
+        query=select(Gallery_Listing)
+
+        if owner_u_id is not None:
+            query=query.where(Gallery_Listing.u_id == owner_u_id)
+        else:
+            query=query.where(Gallery_Listing.hidden_at.is_(None))
+
+        if liked_u_id is not None:
+            query=query.where(Gallery_Listing.g_l_id.in_(select(Gallery_Like.g_l_id).where(Gallery_Like.u_id == liked_u_id)))
 
         if q:
             query=query.where(or_(Gallery_Listing.title.icontains(q, autoescape=True), Gallery_Listing.description.icontains(q, autoescape=True)))
@@ -91,6 +100,27 @@ class Gallery_Crud:
             query=query.offset(start)
 
         result=await db.execute(query.order_by(*order).limit(limit))
+        return result.scalars().all()
+
+
+    # 사용자의 목록 전부 - 숨김 포함, 최신순 (내 글 통계용)
+    @staticmethod
+    async def crud_listing_list_by_owner(db:AsyncSession, u_id:int) -> list[Gallery_Listing]:
+        result=await db.execute(select(Gallery_Listing).where(Gallery_Listing.u_id == u_id).order_by(Gallery_Listing.g_l_id.desc()))
+        return result.scalars().all()
+
+
+    # 사용자가 누른 좋아요 줄 전부 - 번호 순 (내 데이터 내려받기용)
+    @staticmethod
+    async def crud_like_list_by_user(db:AsyncSession, u_id:int) -> list[Gallery_Like]:
+        result=await db.execute(select(Gallery_Like).where(Gallery_Like.u_id == u_id).order_by(Gallery_Like.g_k_id.asc()))
+        return result.scalars().all()
+
+
+    # 사용자가 쓴 의견 전부 - 번호 순 (내 데이터 내려받기용)
+    @staticmethod
+    async def crud_feedback_list_by_user(db:AsyncSession, u_id:int) -> list[Feedback]:
+        result=await db.execute(select(Feedback).where(Feedback.u_id == u_id).order_by(Feedback.f_id.asc()))
         return result.scalars().all()
 
 
