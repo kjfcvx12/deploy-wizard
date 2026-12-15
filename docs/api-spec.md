@@ -825,7 +825,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 
 | Method | Endpoint | 인증 | 설명 | 성공 |
 |--------|----------|------|------|------|
-| GET | `/api/gallery?after=` | 없음 (공개) | 공개 카드 목록, 최신순 한 쪽 최대 20장. `after`=`g_l_id` 커서(1 이상, 아니면 422) - 그보다 작은 번호만. 끝이면 `[]` | 200 `Gallery_Card[]` |
+| GET | `/api/gallery?sort=&q=&after=&offset=` | 없음 (선택 로그인) | 공개 카드 목록, 한 쪽 최대 20장. `sort`=`latest`(기본)·`likes`·`views`(그 밖은 400 `정렬은 latest, likes, views 중 하나여야 합니다`, 동점은 최신순). `q`=제목·소개 검색(앞뒤 공백 제거, 비면 전체, 60자 초과 422, 대소문자 무시, `%`·`_`·`\` 는 글자 그대로). `latest` 는 `after`=`g_l_id` 커서(1 이상, 아니면 422)보다 작은 번호만, `likes`·`views` 는 `offset`=이미 받은 카드 수(0 이상)만큼 건너뛴다. 끝이면 `[]`. `Authorization` 이 유효하면 `liked_by_me` 를 채운다 | 200 `Gallery_Card[]` |
 | GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
 | GET | `/api/gallery/prefill/{d_id}` | 로그인(주인) | 게시 폼 초안 - 배포 때 저장한 리드미(`deploys.readme_excerpt`)로 규칙 요약(LLM 없음). 제목=첫 H1(없으면 저장소 이름, 60자 안), 소개=첫 글 문단(배지·이미지·링크·코드·표 제외, 200자 안, 없으면 `""`). 내 배포가 아니면 404 | 200 `Prefill_Draft {title, description}` |
 | GET | `/api/gallery/{g_l_id}/screenshot` | 없음 (공개) | 홈페이지 화면 이미지(`image/webp`·`image/png`, `nosniff`, 5분 캐시). 숨김·삭제·화면 없음은 404. 목록·상세와 같은 IP 상한 | 200 이미지 |
@@ -835,6 +835,9 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |
 | POST | `/api/gallery/{g_l_id}/feedbacks` | 로그인 | 의견 쓰기, 본문 `{kind: "comment"\|"suggestion", body, parent_id?}`. `parent_id` 가 있으면 그 목록의 주인만(답글) | 201 `Gallery_Feedback_Read` |
 | POST | `/api/feedbacks/{f_id}/report` | 로그인 | 의견 신고, 본문 `{reason?}`(본문을 통째로 빼도 됨) | 200 `{ "counted": bool }` |
+| POST | `/api/gallery/{g_l_id}/like` | 로그인 | 좋아요 토글(사용자당 한 표, 다시 누르면 취소). 내 서비스는 409 `내 서비스에는 좋아요를 누를 수 없습니다`, 숨김·삭제·없음 404. 개인 토큰 403 | 200 `{ "liked": bool, "like_count": n }` |
+| GET | `/api/me/nick` | 로그인 | 내 갤러리 별명. 정하지 않았으면 자동 별명(`익명-` + 5자, 사용자별 고정)이고 `is_custom=false` | 200 `{ "nick": "…", "is_custom": bool }` |
+| PUT | `/api/me/nick` | 로그인(개인 토큰 403) | 별명 수정, 본문 `{nick}`. 앞뒤 공백 제거 후 2~20자, 이메일·`@`·`://`·토큰 모양·줄바꿈은 400. `null`·빈 값이면 자동 별명으로 되돌린다 | 200 `{ "nick", "is_custom" }` |
 | POST | `/api/gallery/{g_l_id}/report` | 로그인 | 서비스(목록) 신고, 본문 `{reason?}` | 200 `{ "counted": bool }` |
 | POST | `/api/feedbacks/{f_id}/hide` | 로그인(그 목록의 주인) | 의견·답글 숨기기 (되돌리기 없음) | 200 `{ "message": "의견을 숨겼습니다" }` |
 
@@ -859,19 +862,25 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 - **신고**(`/feedbacks/{f_id}/report`, `/gallery/{g_l_id}/report`): 사용자당 대상당 한 번. `reason` 은 없거나 `null` 이어도 되지만 적었다면 공백뿐은 422, 200자 초과 422, 저장 전에 마스킹한다. 처음 신고면 `{"counted": true}`, **같은 사용자의 두 번째 신고는 200 `{"counted": false}`** 로 세지 않는다. 서로 다른 신고자가 `settings.gallery_auto_hide_reports`(기본 3)명이 되면 의견은 `status='hidden'`, 서비스는 `hidden_at`=지금 (목록·상세에서 사라지고 주인의 `GET /api/deploys/{d_id}/gallery` 에 `hidden: true`). 주인이 자기 서비스를 신고하면 400 `내 서비스는 신고할 수 없습니다`.
 - **숨기기**(`/feedbacks/{f_id}/hide`): 그 목록의 주인만 - 남의 목록의 의견이면 403 `서비스 주인만 의견을 숨길 수 있습니다`. 이미 숨긴 의견에 또 해도 200. 부모를 숨기면 그 답글도 읽을 때 같이 가려진다(공개 화면·`feedback_count` 에서 빠짐). 주인 답글도 숨길 수 있다.
 
+- **접속자 수**: 공개 상세(`GET /api/gallery/{g_l_id}`)를 열 때 센다 - 사람 하루 1회. 사람 = 로그인 사용자(번호) 또는 비로그인 브라우저(클라이언트 키 + User-Agent). `gallery_views.viewer_hash` = sha256(`SECRET_KEY` + 사람 + 날짜(UTC)) 이고 원본 IP 는 저장하지 않는다. 주인 본인 열람은 세지 않고, 숨김·삭제는 404 라 세지 않는다. 같은 공개 상한(분당 60회) 안이다.
+- **좋아요**: `gallery_likes` 사용자당 목록당 unique, 연타해도 1표(동시 요청은 unique 로 막는다). 목록·상세 카드의 `like_count`·`view_count`·`liked_by_me`·`author_nick` 이 이 값이다. 게시자 별명(`author_nick`)은 `users.display_nick`(없으면 자동 별명).
+- 의견의 `author_label`(`주인`·`사용자 N`)은 기존 규칙 그대로이고, 별명은 새 필드 `author_nick` 으로 따로 준다. 상세의 `owner_deploy_id` 는 주인이 볼 때만 채워진다(상세에서 바로 `PUT /api/deploys/{d_id}/gallery` 로 고칠 때 쓴다).
+
 ### `Gallery_Card` (목록 한 장 - 키는 이것뿐. `screenshot_url` 은 화면 파일이 있을 때만 상대 경로(`?v=` 는 고친 시각), 없으면 `null` - 자동 캡처는 `SCREENSHOT_ENABLED` 가 켜진 서버만)
 ```json
 { "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
-  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000" }
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000",
+  "author_nick": "익명-3fa9c", "like_count": 4, "view_count": 31, "liked_by_me": false }
 ```
 `state` 는 `running|stopped|unresponsive`. `language` 는 없을 수 있다(null).
 
 ### `Gallery_Detail` = `Gallery_Card` + 의견
 ```json
 { "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
-  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000", "is_owner": false,
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000", "is_owner": false, "owner_deploy_id": null,
+  "author_nick": "익명-3fa9c", "like_count": 4, "view_count": 31, "liked_by_me": false,
   "feedbacks": [
-    { "f_id": 11, "kind": "suggestion", "body": "다크 모드가 있으면 좋겠어요", "author_label": "사용자 1", "created_at": "2026-12-12T09:30:00",
+    { "f_id": 11, "kind": "suggestion", "body": "다크 모드가 있으면 좋겠어요", "author_label": "사용자 1", "author_nick": "익명-b21d0", "created_at": "2026-12-12T09:30:00",
       "hidden": false, "mine": false,
       "replies": [ { "f_id": 12, "kind": "comment", "body": "고려해 볼게요", "author_label": "주인", "created_at": "2026-12-12T10:00:00",
                      "hidden": false, "mine": false, "replies": [] } ] } ] }

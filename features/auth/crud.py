@@ -16,6 +16,16 @@ class Auth_Crud:
         return result.scalars().first()
 
 
+    # 사용자 여러 명을 u_id 로 한 번에 찾기
+    @staticmethod
+    async def crud_user_list_by_u_ids(db:AsyncSession, u_ids:list[int]) -> list[User]:
+        if not u_ids:
+            return []
+
+        result=await db.execute(select(User).filter(User.u_id.in_(u_ids)))
+        return list(result.scalars().all())
+
+
     # 사용자를 google_sub 블라인드 인덱스로 찾기
     @staticmethod
     async def crud_user_get_by_google_sub_bidx(db:AsyncSession, google_sub_bidx:str) -> User | None:

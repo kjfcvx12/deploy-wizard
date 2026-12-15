@@ -222,7 +222,7 @@ def test_ensure_columns_adds_binding_and_flag(tmp_path):
         assert "deploys.aws_binding" in added and "users.server_aws_allowed" in added
         assert conn.execute(text("SELECT aws_binding FROM deploys")).scalar() is None
         assert conn.execute(text("SELECT server_aws_allowed FROM users")).scalar() == 0
-        assert ENSURE_COLUMNS["users"] == ["server_aws_allowed"]
+        assert ENSURE_COLUMNS["users"] == ["server_aws_allowed", "display_nick"]
         assert ensure_columns(conn) == []
 
     engine.dispose()

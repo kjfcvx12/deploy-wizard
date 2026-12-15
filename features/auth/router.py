@@ -6,7 +6,7 @@ from shared.database import get_db
 from shared.settings import settings
 
 from features.auth.scheme import (Auth_Config_Read, Auth_Google_Request, Auth_Refresh_Request, Auth_Token, User_Read, Current_User,
-                                  Api_Token_Create, Api_Token_Read, Api_Token_Issued, Auth_Delete_Read)
+                                  Api_Token_Create, Api_Token_Read, Api_Token_Issued, Auth_Delete_Read, Nick_Read, Nick_Update)
 from features.auth.services import Auth_Service, MESSAGE_PAT_DELETE
 
 
@@ -84,6 +84,18 @@ async def router_auth_logout(request:Request, response:Response, payload:Auth_Re
 @router.get('/me', response_model=User_Read)
 async def router_auth_me(user:Current_User=Depends(Auth_Service.services_auth_login_user), db:AsyncSession=Depends(get_db)):
     return await Auth_Service.services_auth_me(db, Auth_Service.services_auth_require_user(user))
+
+
+# GET 내 갤러리 별명 - 정하지 않았으면 자동 별명(is_custom=false)
+@router.get('/me/nick', response_model=Nick_Read)
+async def router_auth_nick_get(user:Current_User=Depends(Auth_Service.services_auth_login_user), db:AsyncSession=Depends(get_db)):
+    return await Auth_Service.services_auth_nick_get(db, Auth_Service.services_auth_require_user(user))
+
+
+# PUT 내 갤러리 별명 수정 (로그인) - null·빈 값이면 자동 별명으로 되돌린다
+@router.put('/me/nick', response_model=Nick_Read)
+async def router_auth_nick_set(payload:Nick_Update, user:Current_User=Depends(Auth_Service.services_auth_login_user), db:AsyncSession=Depends(get_db)):
+    return await Auth_Service.services_auth_nick_set(db, Auth_Service.services_auth_require_access(user), payload.nick)
 
 
 # POST 개인 토큰 발급 (MCP 용) - 원문은 이 응답에만. 로그인(액세스 토큰)으로만

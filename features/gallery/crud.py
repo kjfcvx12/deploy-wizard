@@ -4,7 +4,7 @@ from sqlalchemy import delete, func, or_
 from sqlalchemy.exc import IntegrityError
 from datetime import datetime
 
-from features.gallery.models import Gallery_Listing, Feedback, Feedback_Report, Listing_Report, Gallery_Block
+from features.gallery.models import Gallery_Listing, Feedback, Feedback_Report, Listing_Report, Gallery_Block, Gallery_Like, Gallery_View
 
 
 class Gallery_Crud:
@@ -48,6 +48,8 @@ class Gallery_Crud:
         if not g_l_ids:
             return 0, 0
 
+        await db.execute(delete(Gallery_Like).where(Gallery_Like.g_l_id.in_(g_l_ids)))
+        await db.execute(delete(Gallery_View).where(Gallery_View.g_l_id.in_(g_l_ids)))
         f_ids=select(Feedback.f_id).where(Feedback.g_l_id.in_(g_l_ids))
         reports=(await db.execute(delete(Feedback_Report).where(Feedback_Report.f_id.in_(f_ids)))).rowcount or 0
         reports+=(await db.execute(delete(Listing_Report).where(Listing_Report.g_l_id.in_(g_l_ids)))).rowcount or 0
@@ -65,16 +67,97 @@ class Gallery_Crud:
         await db.flush()
 
 
-    # 공개 목록 - 최신(g_l_id 큰 것)부터, before 보다 작은 것만, 숨김 제외
+    # 공개 목록 - 숨김 제외, q 가 있으면 제목·소개에 들어간 것만(LIKE 기호는 글자 그대로), sort 는 latest|likes|views (동점은 최신순). latest 는 before 보다 작은 번호만, 그 밖은 start 줄부터
     @staticmethod
-    async def crud_listing_list(db:AsyncSession, before:int|None, limit:int) -> list[Gallery_Listing]:
+    async def crud_listing_list(db:AsyncSession, before:int|None, limit:int, q:str|None=None, sort:str="latest", start:int=0) -> list[Gallery_Listing]:
         query=select(Gallery_Listing).where(Gallery_Listing.hidden_at.is_(None))
 
-        if before is not None:
-            query=query.where(Gallery_Listing.g_l_id < before)
+        if q:
+            query=query.where(or_(Gallery_Listing.title.icontains(q, autoescape=True), Gallery_Listing.description.icontains(q, autoescape=True)))
 
-        result=await db.execute(query.order_by(Gallery_Listing.g_l_id.desc()).limit(limit))
+        if sort == "latest":
+            if before is not None:
+                query=query.where(Gallery_Listing.g_l_id < before)
+
+            order=[Gallery_Listing.g_l_id.desc()]
+        else:
+            if sort == "likes":
+                counts=select(Gallery_Like.g_l_id.label("g_l_id"), func.count().label("n")).group_by(Gallery_Like.g_l_id).subquery()
+            else:
+                counts=select(Gallery_View.g_l_id.label("g_l_id"), func.count().label("n")).group_by(Gallery_View.g_l_id).subquery()
+
+            query=query.outerjoin(counts, counts.c.g_l_id == Gallery_Listing.g_l_id)
+            order=[func.coalesce(counts.c.n, 0).desc(), Gallery_Listing.g_l_id.desc()]
+            query=query.offset(start)
+
+        result=await db.execute(query.order_by(*order).limit(limit))
         return result.scalars().all()
+
+
+    # 목록들의 좋아요 수 - {g_l_id: 수}, 없으면 0
+    @staticmethod
+    async def crud_like_counts(db:AsyncSession, g_l_ids:list[int]) -> dict[int, int]:
+        counts={g_l_id: 0 for g_l_id in g_l_ids}
+
+        if g_l_ids:
+            result=await db.execute(select(Gallery_Like.g_l_id, func.count()).where(Gallery_Like.g_l_id.in_(g_l_ids)).group_by(Gallery_Like.g_l_id))
+            counts.update({g_l_id: n for g_l_id, n in result.all()})
+
+        return counts
+
+
+    # 사용자가 좋아요 한 목록 번호들 (g_l_ids 안에서)
+    @staticmethod
+    async def crud_like_mine(db:AsyncSession, u_id:int, g_l_ids:list[int]) -> set[int]:
+        if not g_l_ids:
+            return set()
+
+        result=await db.execute(select(Gallery_Like.g_l_id).where(Gallery_Like.u_id == u_id, Gallery_Like.g_l_id.in_(g_l_ids)))
+        return set(result.scalars().all())
+
+
+    # 좋아요 토글 - 있으면 지우고 False, 없으면 만들고 True (동시에 눌려 unique 에 걸리면 이미 눌린 것으로 True)
+    @staticmethod
+    async def crud_like_toggle(db:AsyncSession, g_l_id:int, u_id:int) -> bool:
+        result=await db.execute(delete(Gallery_Like).where(Gallery_Like.g_l_id == g_l_id, Gallery_Like.u_id == u_id))
+
+        if (result.rowcount or 0) > 0:
+            await db.flush()
+            return False
+
+        try:
+            async with db.begin_nested():
+                db.add(Gallery_Like(g_l_id=g_l_id, u_id=u_id))
+                await db.flush()
+        except IntegrityError:
+            pass
+
+        return True
+
+
+    # 목록들의 접속자 수 - {g_l_id: 수}, 없으면 0
+    @staticmethod
+    async def crud_view_counts(db:AsyncSession, g_l_ids:list[int]) -> dict[int, int]:
+        counts={g_l_id: 0 for g_l_id in g_l_ids}
+
+        if g_l_ids:
+            result=await db.execute(select(Gallery_View.g_l_id, func.count()).where(Gallery_View.g_l_id.in_(g_l_ids)).group_by(Gallery_View.g_l_id))
+            counts.update({g_l_id: n for g_l_id, n in result.all()})
+
+        return counts
+
+
+    # 접속 기록 - 같은 해시·같은 날이면 False (이미 셌음), 처음이면 True
+    @staticmethod
+    async def crud_view_record(db:AsyncSession, g_l_id:int, viewer_hash:str, day:str) -> bool:
+        try:
+            async with db.begin_nested():
+                db.add(Gallery_View(g_l_id=g_l_id, viewer_hash=viewer_hash, day=day))
+                await db.flush()
+        except IntegrityError:
+            return False
+
+        return True
 
 
     # 목록의 (목록 번호, 배포 번호) 전부 - 숨김 포함, 번호 순 (죽은 목록 청소용)
@@ -288,6 +371,7 @@ class Gallery_Crud:
         reports+=(await db.execute(delete(Feedback_Report).where(Feedback_Report.u_id == u_id))).rowcount or 0
         reports+=(await db.execute(delete(Listing_Report).where(Listing_Report.u_id == u_id))).rowcount or 0
 
+        await db.execute(delete(Gallery_Like).where(Gallery_Like.u_id == u_id))
         blocks=(await db.execute(delete(Gallery_Block).where(Gallery_Block.u_id == u_id))).rowcount or 0
         await db.flush()
         return {"listings": len(g_l_ids), "feedbacks": feedbacks, "reports": reports, "blocks": blocks}

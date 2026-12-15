@@ -48,6 +48,10 @@ class Gallery_Card(BaseModel):
     published_at: datetime
     feedback_count: int = 0
     screenshot_url: str | None = None
+    author_nick: str = ""
+    like_count: int = 0
+    view_count: int = 0
+    liked_by_me: bool = False
 
 
 # 의견 한 건 - 작성자는 표시 이름만, 답글은 replies 로 묶는다
@@ -56,6 +60,7 @@ class Gallery_Feedback_Read(BaseModel):
     kind: str
     body: str
     author_label: str
+    author_nick: str = ""
     created_at: datetime
     hidden: bool = False
     mine: bool = False
@@ -66,6 +71,8 @@ class Gallery_Feedback_Read(BaseModel):
 class Gallery_Detail(Gallery_Card):
     feedbacks: list[Gallery_Feedback_Read] = []
     is_owner: bool = False
+    # 주인이 볼 때만 채운다 - 상세에서 바로 고칠 때 쓰는 배포 번호
+    owner_deploy_id: int | None = None
 
 
 # 주인이 보는 내 공개 상태 (배포 상세용)

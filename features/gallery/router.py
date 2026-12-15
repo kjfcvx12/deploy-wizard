@@ -16,10 +16,11 @@ from features.gallery.services import Gallery_Service
 router=APIRouter(prefix='/api',tags=['Gallery'])
 
 
-# GET 공개 목록 (로그인 없이, after 보다 오래된 20장, IP당 분당 60회)
+# GET 공개 목록 (로그인 없이, 20장, IP당 분당 60회) - sort=latest|likes|views, q=제목·소개 검색(60자 이하), latest 는 after 커서, likes·views 는 offset(이미 받은 카드 수)
 @router.get('/gallery', response_model=list[Gallery_Card], dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
-async def router_gallery_list(after:int|None=Query(None, ge=1), db:AsyncSession=Depends(get_db)):
-    return await Gallery_Service.services_gallery_list(db, after)
+async def router_gallery_list(after:int|None=Query(None, ge=1), sort:str=Query("latest"), q:str|None=Query(None, max_length=60), offset:int=Query(0, ge=0),
+                              viewer_u_id:int|None=Depends(Gallery_Service.services_gallery_viewer), db:AsyncSession=Depends(get_db)):
+    return await Gallery_Service.services_gallery_list(db, after, viewer_u_id, sort, q, offset)
 
 
 # GET 게시 폼 초안 (주인) - 리드미로 미리 채운 제목·소개
@@ -30,8 +31,8 @@ async def router_gallery_prefill(d_id:int, db:AsyncSession=Depends(get_db), user
 
 # GET 공개 상세 (로그인 없이, 로그인했다면 내 의견 표시, 목록과 같은 상한)
 @router.get('/gallery/{g_l_id}', response_model=Gallery_Detail, dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
-async def router_gallery_detail(g_l_id:int, viewer_u_id:int|None=Depends(Gallery_Service.services_gallery_viewer), db:AsyncSession=Depends(get_db)):
-    return await Gallery_Service.services_gallery_detail(db, g_l_id, viewer_u_id)
+async def router_gallery_detail(g_l_id:int, request:Request, viewer_u_id:int|None=Depends(Gallery_Service.services_gallery_viewer), db:AsyncSession=Depends(get_db)):
+    return await Gallery_Service.services_gallery_detail(db, g_l_id, viewer_u_id, request)
 
 
 # GET 공개 화면 이미지 (로그인 없이, 공개 목록과 같은 상한) - 숨김·화면 없음은 404
@@ -68,6 +69,12 @@ async def router_gallery_publish(d_id:int, body:Gallery_Publish, background:Back
     mine=await Gallery_Service.services_gallery_publish(db, d_id, Gallery_Service.services_gallery_owner_id(user), body)
     background.add_task(Gallery_Service.services_gallery_screenshot_auto, d_id)
     return mine
+
+
+# POST 좋아요 토글 (로그인) - 본인 글은 409
+@router.post('/gallery/{g_l_id}/like')
+async def router_gallery_like(g_l_id:int, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
+    return await Gallery_Service.services_gallery_like_toggle(db, g_l_id, Gallery_Service.services_gallery_writer_id(user))
 
 
 # DELETE 공개 끄기 (주인)

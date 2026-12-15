@@ -16,7 +16,7 @@ from features.auth import google
 from features.auth.google import Google_Auth_Error
 from features.auth.crud import Auth_Crud
 from features.auth.models import User
-from features.auth.scheme import LOGIN_PLATFORMS, Auth_Config_Read, Auth_Token, User_Read, Current_User, Api_Token_Create, Api_Token_Read, Api_Token_Issued
+from features.auth.scheme import LOGIN_PLATFORMS, Auth_Config_Read, Auth_Token, User_Read, Current_User, Api_Token_Create, Api_Token_Read, Api_Token_Issued, Nick_Read
 
 # 로그인 (로그인 계획 Task 3) - Google id_token 으로 사용자를 찾거나 만들고, 액세스 JWT + 회전하는 리프레시 토큰을 준다
 # 토큰 원문·id_token·이메일은 로그·오류 문구에 싣지 않는다. 리프레시 토큰은 SHA-256 hex 만 저장한다
@@ -41,6 +41,10 @@ MESSAGE_EXPIRED="로그인이 만료되었습니다. 다시 로그인해 주세�
 MESSAGE_LOGIN_REQUIRED="로그인이 필요합니다"
 MESSAGE_NOT_ALLOWED="로그인이 허용된 계정이 아닙니다"
 MESSAGE_ORIGIN="허용되지 않은 출처입니다"
+NICK_MIN=2
+NICK_MAX=20
+MESSAGE_NICK_LENGTH=f"별명은 {NICK_MIN}~{NICK_MAX}자로 적어 주세요"
+MESSAGE_NICK_FORBIDDEN="별명에 이메일·주소·토큰처럼 보이는 글자는 쓸 수 없습니다"
 MESSAGE_PAT_MANAGE="개인 토큰으로는 개인 토큰을 관리할 수 없습니다. 로그인해서 관리해 주세요"
 MESSAGE_PAT_DELETE="개인 토큰으로는 계정을 삭제할 수 없습니다. 로그인한 앱이나 웹에서 삭제해 주세요"
 MESSAGE_PAT_NOT_FOUND="개인 토큰을 찾을 수 없습니다"
@@ -293,6 +297,60 @@ class Auth_Service:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail=MESSAGE_LOGIN_REQUIRED,
                                 headers={"WWW-Authenticate": "Bearer"})
         return User_Read.model_validate(db_user)
+
+
+    # 자동 별명 - 사용자별로 늘 같은 "익명-" + 해시 5자 (이메일·번호는 드러나지 않는다)
+    @staticmethod
+    def services_auth_nick_auto(u_id:int) -> str:
+        return "익명-" + blind_index("display_nick", str(u_id))[:5]
+
+
+    # 별명 검사 - 앞뒤 공백을 떼고 2~20자, 마스킹이 바뀌거나 @·://·제어문자가 있으면 거절
+    @staticmethod
+    def services_auth_nick_check(nick:str) -> str:
+        nick=nick.strip()
+
+        if len(nick) < NICK_MIN or len(nick) > NICK_MAX:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_NICK_LENGTH)
+        if mask_text(nick) != nick or "@" in nick or "://" in nick or any(ch.isspace() and ch != " " or ord(ch) < 32 for ch in nick):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_NICK_FORBIDDEN)
+
+        return nick
+
+
+    # 사용자들의 별명 - {u_id: 별명}. 정한 별명이 없거나 없는 사용자는 자동 별명 (다른 기능이 이 함수로만 읽는다)
+    @staticmethod
+    async def services_auth_nick_map(db:AsyncSession, u_ids:list[int]) -> dict[int, str]:
+        users={db_user.u_id: db_user for db_user in await Auth_Crud.crud_user_list_by_u_ids(db, list(set(u_ids)))}
+        return {u_id: (users[u_id].display_nick if u_id in users and users[u_id].display_nick else Auth_Service.services_auth_nick_auto(u_id)) for u_id in u_ids}
+
+
+    # 내 별명 읽기
+    @staticmethod
+    async def services_auth_nick_get(db:AsyncSession, u_id:int) -> Nick_Read:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        if db_user is None or db_user.status != "active":
+            raise Auth_Service.services_auth_unauthorized()
+
+        return Nick_Read(nick=db_user.display_nick or Auth_Service.services_auth_nick_auto(u_id), is_custom=bool(db_user.display_nick))
+
+
+    # 내 별명 고치기 - null·빈 값이면 자동 별명으로 되돌린다
+    @staticmethod
+    async def services_auth_nick_set(db:AsyncSession, u_id:int, nick:str | None) -> Nick_Read:
+        db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+        if db_user is None or db_user.status != "active":
+            raise Auth_Service.services_auth_unauthorized()
+
+        db_user.display_nick=Auth_Service.services_auth_nick_check(nick) if nick is not None and nick.strip() else None
+
+        try:
+            await db.commit()
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail=f"별명 저장 실패 :{mask_text(str(e))[:200]}")
+
+        return await Auth_Service.services_auth_nick_get(db, u_id)
 
 
     # 401 - 로그인이 필요하다 (Bearer 로 다시 보내라는 헤더를 붙인다)

@@ -1,4 +1,5 @@
 import asyncio
+import hashlib
 import math
 import re
 from pathlib import Path
@@ -37,6 +38,8 @@ GALLERY_BATCH_SIZE=40
 GALLERY_DEAD_STATUSES=("deleting", "deleted")
 
 MESSAGE_NOT_PUBLISHABLE="실행 중인 서비스만 공개할 수 있습니다. 서비스가 실행 중이고 주소가 있을 때 다시 시도해 주세요"
+MESSAGE_LIKE_OWN="내 서비스에는 좋아요를 누를 수 없습니다"
+MESSAGE_SORT_INVALID="정렬은 latest, likes, views 중 하나여야 합니다"
 MESSAGE_NOT_FOUND="공개된 서비스가 없습니다"
 MESSAGE_SCREENSHOT_OWNER_ONLY="서비스 주인만 화면을 올릴 수 있습니다"
 MESSAGE_SCREENSHOT_NONE="올라온 화면이 없습니다"
@@ -63,6 +66,12 @@ GALLERY_CLIENT_KEY_MAX=64
 
 # 운영자 개요에서 신고 많은 순으로 보여 주는 개수
 GALLERY_ADMIN_TOP=10
+
+# 정렬 허용 목록 - 최신·좋아요·접속자
+GALLERY_SORTS=("latest", "likes", "views")
+
+# 검색어 최대 길이
+GALLERY_QUERY_MAX=60
 
 # 의견 쓰기 상한의 창 - 하루, 한 목록에서 1분에 3개
 GALLERY_DAILY_WINDOW=timedelta(days=1)
@@ -103,8 +112,8 @@ class Gallery_Service:
 
     # 카드 한 장 만들기 - 공개 허용 필드만 담는다
     @staticmethod
-    def services_gallery_card(db_listing:Gallery_Listing, info:dict, state:str, feedback_count:int) -> Gallery_Card:
-        return Gallery_Card(g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description, language=info["language"],
+    def services_gallery_card(db_listing:Gallery_Listing, info:dict, state:str, feedback_count:int, social:dict | None=None) -> Gallery_Card:
+        return Gallery_Card(**(social or {}), g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description, language=info["language"],
                             url=Gallery_Service.services_gallery_url(info, state), state=state,
                             published_at=db_listing.published_at, feedback_count=feedback_count,
                             screenshot_url=Gallery_Service.services_gallery_screenshot_url(db_listing))
@@ -290,15 +299,40 @@ class Gallery_Service:
         return db_listing, info, state
 
 
-    # 공개 목록 - 최신순 최대 20장. 숨김·죽은 배포를 거르고, 모자라면 다음 묶음을 더 읽어 채운다
+    # 접속자 해시 - sha256(비밀 + (사용자 번호 또는 IP+브라우저) + 날짜). 원본 IP 는 어디에도 저장하지 않는다
     @staticmethod
-    async def services_gallery_list(db:AsyncSession, after:int | None) -> list[Gallery_Card]:
+    def services_gallery_viewer_hash(viewer_u_id:int | None, client_key:str, user_agent:str, day:str) -> str:
+        who=f"u:{viewer_u_id}" if viewer_u_id is not None else f"a:{client_key}|{user_agent}"
+        return hashlib.sha256(f"{settings.secret_key or ''}|{who}|{day}".encode("utf-8")).hexdigest()
+
+
+    # 카드에 붙는 게시자 별명·좋아요·접속자 값 - {g_l_id: {...}}. 별명은 auth services 로만 읽는다
+    @staticmethod
+    async def services_gallery_social(db:AsyncSession, listings:list[Gallery_Listing], viewer_u_id:int | None) -> dict[int, dict]:
+        g_l_ids=[row.g_l_id for row in listings]
+        nicks=await Auth_Service.services_auth_nick_map(db, [row.u_id for row in listings])
+        likes=await Gallery_Crud.crud_like_counts(db, g_l_ids)
+        views=await Gallery_Crud.crud_view_counts(db, g_l_ids)
+        mine=await Gallery_Crud.crud_like_mine(db, viewer_u_id, g_l_ids) if viewer_u_id is not None else set()
+        return {row.g_l_id: {"author_nick": nicks[row.u_id], "like_count": likes[row.g_l_id], "view_count": views[row.g_l_id], "liked_by_me": row.g_l_id in mine} for row in listings}
+
+
+    # 공개 목록 - 최대 20장. 숨김·죽은 배포를 거르고, 모자라면 다음 묶음을 더 읽어 채운다. latest 는 after 커서, likes·views 는 이미 받은 카드 수(offset)만큼 건너뛴다
+    @staticmethod
+    async def services_gallery_list(db:AsyncSession, after:int | None, viewer_u_id:int | None=None, sort:str="latest", q:str | None=None, offset:int=0) -> list[Gallery_Card]:
+        if sort not in GALLERY_SORTS:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=MESSAGE_SORT_INVALID)
+
+        q=(q or "").strip()[:GALLERY_QUERY_MAX] or None
         picked=[]
         cursor=after
+        scanned=0
+        skip=offset if sort != "latest" else 0
+        skipped=0
 
         try:
             while len(picked) < GALLERY_PAGE_SIZE:
-                rows=await Gallery_Crud.crud_listing_list(db, cursor, GALLERY_BATCH_SIZE)
+                rows=await Gallery_Crud.crud_listing_list(db, cursor, GALLERY_BATCH_SIZE, q, sort, scanned)
 
                 if not rows:
                     break
@@ -308,19 +342,26 @@ class Gallery_Service:
                 for row in rows:
                     state=Gallery_Service.services_gallery_state(infos.get(row.d_id))
 
-                    if state is not None:
-                        picked.append((row, infos[row.d_id], state))
+                    if state is None:
+                        continue
+                    if skipped < skip:
+                        skipped+=1
+                        continue
+
+                    picked.append((row, infos[row.d_id], state))
 
                     if len(picked) == GALLERY_PAGE_SIZE:
                         break
 
                 cursor=rows[-1].g_l_id
+                scanned+=len(rows)
 
                 if len(rows) < GALLERY_BATCH_SIZE:
                     break
 
             counts=await Gallery_Service.services_gallery_counts(db, [row.g_l_id for row, _info, _state in picked])
-            return [Gallery_Service.services_gallery_card(row, info, state, counts[row.g_l_id]) for row, info, state in picked]
+            social=await Gallery_Service.services_gallery_social(db, [row for row, _info, _state in picked], viewer_u_id)
+            return [Gallery_Service.services_gallery_card(row, info, state, counts[row.g_l_id], social[row.g_l_id]) for row, info, state in picked]
 
         except HTTPException:
             raise
@@ -332,7 +373,8 @@ class Gallery_Service:
 
     # 의견을 보는 사람 기준으로 거르고 답글을 부모 밑에 묶는다 - 숨김(또는 숨긴 부모의 답글)은 작성자·주인에게만 hidden=true 로 보인다
     @staticmethod
-    def services_gallery_feedback_tree(feedbacks:list[Feedback], owner_u_id:int, viewer_u_id:int | None) -> list[Gallery_Feedback_Read]:
+    def services_gallery_feedback_tree(feedbacks:list[Feedback], owner_u_id:int, viewer_u_id:int | None, nicks:dict[int, str] | None=None) -> list[Gallery_Feedback_Read]:
+        nicks=nicks or {}
         labels=gallery_label_build(owner_u_id, [feedback.u_id for feedback in feedbacks])
         by_id={feedback.f_id: feedback for feedback in feedbacks}
 
@@ -347,7 +389,7 @@ class Gallery_Service:
         # 의견 한 건 읽기 모양
         def item(feedback:Feedback, replies:list[Gallery_Feedback_Read]) -> Gallery_Feedback_Read:
             return Gallery_Feedback_Read(f_id=feedback.f_id, kind=feedback.kind, body=feedback.body, author_label=labels[feedback.u_id],
-                                         created_at=feedback.created_at, hidden=is_hidden(feedback),
+                                         author_nick=nicks.get(feedback.u_id, ""), created_at=feedback.created_at, hidden=is_hidden(feedback),
                                          mine=viewer_u_id is not None and viewer_u_id == feedback.u_id, replies=replies)
 
         tree=[]
@@ -362,24 +404,59 @@ class Gallery_Service:
         return tree
 
 
-    # 공개 상세 - 숨김·삭제·없음은 404. 의견은 보는 사람 기준으로 거른다
+    # 공개 상세 - 숨김·삭제·없음은 404. 의견은 보는 사람 기준으로 거른다. request 가 있으면 접속을 센다 (사람당 하루 1회, 주인 본인은 안 센다)
     @staticmethod
-    async def services_gallery_detail(db:AsyncSession, g_l_id:int, viewer_u_id:int | None) -> Gallery_Detail:
+    async def services_gallery_detail(db:AsyncSession, g_l_id:int, viewer_u_id:int | None, request:Request | None=None) -> Gallery_Detail:
         try:
             db_listing, info, state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
+
+            if request is not None and viewer_u_id != db_listing.u_id:
+                day=Gallery_Service.services_gallery_now().strftime("%Y-%m-%d")
+                user_agent=(request.headers.get("user-agent") or "")[:200]
+                viewer_hash=Gallery_Service.services_gallery_viewer_hash(viewer_u_id, Gallery_Service.services_gallery_client_key(request), user_agent, day)
+
+                if await Gallery_Crud.crud_view_record(db, g_l_id, viewer_hash, day):
+                    await db.commit()
+
             feedbacks=await Gallery_Crud.crud_feedback_list_by_listing(db, g_l_id)
             count=Gallery_Service.services_gallery_feedback_counts(feedbacks, [g_l_id])[g_l_id]
-            card=Gallery_Service.services_gallery_card(db_listing, info, state, count)
-            tree=Gallery_Service.services_gallery_feedback_tree(feedbacks, db_listing.u_id, viewer_u_id)
+            social=await Gallery_Service.services_gallery_social(db, [db_listing], viewer_u_id)
+            card=Gallery_Service.services_gallery_card(db_listing, info, state, count, social[g_l_id])
+            nicks=await Auth_Service.services_auth_nick_map(db, [feedback.u_id for feedback in feedbacks])
+            tree=Gallery_Service.services_gallery_feedback_tree(feedbacks, db_listing.u_id, viewer_u_id, nicks)
+            is_owner=viewer_u_id is not None and viewer_u_id == db_listing.u_id
 
-            return Gallery_Detail(**card.model_dump(), feedbacks=tree, is_owner=viewer_u_id is not None and viewer_u_id == db_listing.u_id)
+            return Gallery_Detail(**card.model_dump(), feedbacks=tree, is_owner=is_owner, owner_deploy_id=db_listing.d_id if is_owner else None)
 
         except HTTPException:
             raise
 
         except Exception as e:
+            await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"갤러리 상세 조회 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 좋아요 토글 (로그인) - 숨김·삭제·없음은 404, 내 서비스는 409. {liked, like_count}
+    @staticmethod
+    async def services_gallery_like_toggle(db:AsyncSession, g_l_id:int, u_id:int) -> dict:
+        try:
+            db_listing, _info, _state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
+
+            if db_listing.u_id == u_id:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_LIKE_OWN)
+
+            liked=await Gallery_Crud.crud_like_toggle(db, g_l_id, u_id)
+            await db.commit()
+            return {"liked": liked, "like_count": (await Gallery_Crud.crud_like_counts(db, [g_l_id]))[g_l_id]}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"좋아요 실패 :{mask_text(str(e))[:200]}")
 
 
     # 주인이 보는 내 공개 상태 만들기 (배포 상세용)
@@ -583,7 +660,8 @@ class Gallery_Service:
                                                                       "parent_id": body.parent_id, "created_at": now})
             feedbacks=await Gallery_Crud.crud_feedback_list_by_listing(db, g_l_id)
             labels=gallery_label_build(db_listing.u_id, [feedback.u_id for feedback in feedbacks])
-            result=Gallery_Feedback_Read(f_id=new_feedback.f_id, kind=new_feedback.kind, body=new_feedback.body, author_label=labels[u_id],
+            nicks=await Auth_Service.services_auth_nick_map(db, [u_id])
+            result=Gallery_Feedback_Read(f_id=new_feedback.f_id, kind=new_feedback.kind, body=new_feedback.body, author_label=labels[u_id], author_nick=nicks[u_id],
                                          created_at=new_feedback.created_at, hidden=False, mine=True, replies=[])
             await db.commit()
             return result

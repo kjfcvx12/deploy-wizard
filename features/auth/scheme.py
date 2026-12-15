@@ -51,6 +51,17 @@ class User_Read(BaseModel):
         from_attributes = True
 
 
+# 내 갤러리 별명 - is_custom 이 false 면 자동 별명
+class Nick_Read(BaseModel):
+    nick: str
+    is_custom: bool
+
+
+# 별명 수정 입력 - null 이나 빈 값이면 자동 별명으로 되돌린다
+class Nick_Update(BaseModel):
+    nick: str | None = None
+
+
 # 웹 응답에서는 refresh_token 이 None 이고 쿠키로 간다
 class Auth_Token(BaseModel):
     access_token: str

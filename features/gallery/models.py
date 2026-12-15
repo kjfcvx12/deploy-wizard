@@ -90,6 +90,33 @@ class Listing_Report(Base):
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
 
 
+# 좋아요 - 사용자당 목록당 한 표 (다시 누르면 줄이 지워진다)
+class Gallery_Like(Base):
+    __tablename__ = "gallery_likes"
+    __table_args__ = (UniqueConstraint("g_l_id", "u_id", name="uq_gallery_likes_g_l_id_u_id"),)
+
+    g_k_id: Mapped[int] = mapped_column(primary_key=True)
+
+    g_l_id: Mapped[int] = mapped_column(ForeignKey("gallery_listings.g_l_id", ondelete="CASCADE"), nullable=False, index=True)
+    u_id: Mapped[int] = mapped_column(ForeignKey("users.u_id"), nullable=False, index=True)
+
+    created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
+
+
+# 접속자 - 사람(해시)당 목록당 하루 한 줄. 원본 IP 는 저장하지 않는다
+class Gallery_View(Base):
+    __tablename__ = "gallery_views"
+    __table_args__ = (UniqueConstraint("g_l_id", "viewer_hash", "day", name="uq_gallery_views_g_l_id_viewer_hash_day"),)
+
+    g_v_id: Mapped[int] = mapped_column(primary_key=True)
+
+    g_l_id: Mapped[int] = mapped_column(ForeignKey("gallery_listings.g_l_id", ondelete="CASCADE"), nullable=False, index=True)
+    # sha256(비밀 + (사용자 번호 또는 IP+브라우저) + 날짜) 의 hex
+    viewer_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    # YYYY-MM-DD (UTC)
+    day: Mapped[str] = mapped_column(String(10), nullable=False)
+
+
 # 의견 쓰기 금지 사용자 - 운영자 스크립트가 넣고 뺀다
 class Gallery_Block(Base):
     __tablename__ = "gallery_blocks"
