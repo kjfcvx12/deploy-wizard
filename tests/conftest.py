@@ -18,6 +18,9 @@ os.environ["LLM_ENABLED"]="false"
 # 실제 .env 의 LLM 키가 시험에 새어 들어가지 않게 비운다 (빈 값은 '키 없음')
 os.environ["GEMINI_API_KEY"]=""
 os.environ["ANTHROPIC_API_KEY"]=""
+# 실제 .env 의 메일 설정이 시험에 새어 들어가 진짜 메일이 나가지 않게 비운다 (시험이 끝난 뒤 늦게 도는 백그라운드 작업은 시험별 monkeypatch 가 풀린 뒤에도 .env 값을 읽을 수 있다)
+for name in ("MAIL_HOST", "MAIL_USER", "MAIL_PASSWORD", "MAIL_FROM", "MAIL_TO"):
+    os.environ[name]=""
 os.environ["WORK_DIR"]=str(TEST_DATA / "work")
 os.environ["CACHE_DIR"]=str(TEST_DATA / "cache")
 # shared/secrets.py 테스트용 고정 키 - 실제 운영 키가 아니다
