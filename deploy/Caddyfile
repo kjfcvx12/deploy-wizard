@@ -1,0 +1,7 @@
+# 운영 서버 앞단: 자동 HTTPS + API 로 전달 (80/443 만 외부에 연다)
+deploy-wizard.duckdns.org {
+	reverse_proxy 127.0.0.1:8081 {
+		# 클라이언트가 보낸 X-Forwarded-For 를 믿지 않고 실제 접속 주소로 덮어쓴다 (TRUSTED_PROXY_HEADER=X-Forwarded-For 와 짝)
+		header_up X-Forwarded-For {remote_host}
+	}
+}
