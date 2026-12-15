@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<link rel="icon" type="image/png" href="/favicon.png" />
+<title>개인정보처리방침 - 배포 마법사</title>
+<style>body{font-family:-apple-system,'Segoe UI','Noto Sans KR','Malgun Gothic',sans-serif;line-height:1.7;color:#0f172a;max-width:760px;margin:0 auto;padding:32px 20px 64px;word-break:keep-all;overflow-wrap:anywhere}
+h1{font-size:26px;margin:0 0 4px}h2{font-size:18px;margin:32px 0 8px}p,li{font-size:15px}.muted{color:#64748b;font-size:13px}
+a{color:#1d4ed8}header a{text-decoration:none;font-weight:700;color:#0f172a}header img{vertical-align:-6px;border-radius:6px;margin-right:8px}
+table{border-collapse:collapse;width:100%;font-size:14px}th,td{border:1px solid #e2e8f0;padding:8px 10px;text-align:left;vertical-align:top}th{background:#f1f5f9}</style>
+</head>
+<body>
+<header><a href="/"><img src="/favicon.png" alt="" width="28" height="28" />배포 마법사</a></header>
+<h1>개인정보처리방침</h1>
+<p class="muted">시행일 2026-12-15</p>
+<p>배포 마법사(이하 "서비스")는 GitHub 저장소 주소를 받아 이용자의 AWS 계정에 자동으로 배포하는 서비스입니다. 이 문서는 서비스가 어떤 정보를 왜 다루는지 설명합니다.</p>
+
+<h2>1. 수집하는 정보</h2>
+<table>
+<tr><th>정보</th><th>목적</th></tr>
+<tr><td>Google 로그인 정보: 계정 식별자, 이메일 주소, 이름, 프로필 사진 주소</td><td>이용자를 구분하고 로그인을 유지합니다</td></tr>
+<tr><td>AWS 계정 번호, 이용자가 만든 역할의 ARN과 ExternalId</td><td>이용자가 허용한 역할을 통해 이용자의 AWS 계정에 배포합니다</td></tr>
+<tr><td>GitHub App 설치 정보, 배포할 저장소 주소와 브랜치</td><td>저장소를 읽어 배포합니다</td></tr>
+<tr><td>배포 기록, 진행 로그, 이용자가 입력한 환경변수</td><td>배포 진행과 문제 해결을 보여 줍니다</td></tr>
+<tr><td>알림 설정, 알림 수신 이메일, 푸시 알림용 기기 토큰</td><td>배포 완료·문제 발생 알림을 보냅니다</td></tr>
+<tr><td>갤러리 공개를 켠 경우 공개 정보와 이용자가 남긴 의견</td><td>다른 이용자에게 보여 줍니다</td></tr>
+</table>
+
+<h2>2. Google 사용자 데이터</h2>
+<p>서비스는 Google 로그인으로 <code>openid</code>, <code>email</code>, <code>profile</code> 범위만 요청합니다. 이 정보는 로그인과 이용자 구분에만 쓰며, 광고나 제3자 제공·판매에 쓰지 않습니다. Google 사용자 데이터의 사용은 <a href="https://developers.google.com/terms/api-services-user-data-policy">Google API 서비스 사용자 데이터 정책</a>의 제한된 사용 요건을 따릅니다.</p>
+
+<h2>3. 보관과 보호</h2>
+<ul>
+<li>이메일, 이름, 계정 식별자, 연결 정보 등 민감한 값은 암호화해 저장합니다.</li>
+<li>비밀번호와 토큰은 로그와 외부 서비스로 보내는 내용에서 가려서 처리합니다.</li>
+<li>서비스는 이용자의 AWS 계정 자격 증명(액세스 키)을 받지 않습니다. 이용자가 만든 역할을 임시로 빌려 쓰는 방식입니다.</li>
+</ul>
+
+<h2>4. 제3자에게 보내는 정보</h2>
+<p>서비스는 정보를 판매하지 않습니다. 기능을 위해 다음에만 필요한 만큼 전달합니다.</p>
+<ul>
+<li>Google(로그인 확인), GitHub(저장소 읽기), 이용자 본인의 AWS 계정(배포)</li>
+<li>푸시 알림을 켠 경우 Expo·Google(Firebase) 푸시 서비스, 메일 알림을 켠 경우 메일 발송 서버</li>
+<li>배포 오류를 설명하는 기능을 켠 경우 AI 서비스. 이때 저장소 전체가 아니라 파일 목록과 일부 설정 파일만 보내며, 비밀값은 가려서 보냅니다.</li>
+</ul>
+
+<h2>5. 보관 기간과 삭제</h2>
+<p>정보는 계정을 쓰는 동안 보관합니다. 서비스의 "내 정보" 화면에서 계정을 삭제하면 이용자의 계정 정보와 연결 정보, 배포 기록이 삭제됩니다. 이용자의 AWS 계정에 이미 만들어진 리소스는 이용자의 것이므로, 계정을 삭제하기 전에 배포를 먼저 삭제하기를 권장합니다. 남은 리소스가 있으면 삭제 결과에 안내됩니다.</p>
+
+<h2>6. 문의</h2>
+<p>문의와 삭제 요청은 <a href="https://github.com/kjfcvx12/deploy-wizard/issues">GitHub 이슈</a>로 남겨 주세요.</p>
+<p class="muted"><a href="/">서비스로 돌아가기</a> · <a href="/terms.html">서비스 약관</a></p>
+</body>
+</html>

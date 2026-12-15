@@ -109,6 +109,8 @@ export default function LoginPage() {
             )}
           </>
         )}
+
+        <p className="muted small login-legal"><a href="/privacy.html">개인정보처리방침</a> · <a href="/terms.html">서비스 약관</a></p>
       </div>
     </main>
   )

@@ -606,6 +606,7 @@ details.env-group > summary { font-size: 14px; }
 .login-gis[hidden] { display: none; }
 .login-wait { display: block; width: 100%; min-height: 44px; margin-top: 16px; }
 .login-actions { margin-top: 16px; }
+.login-legal { margin: 20px 0 0; }
 .login-actions button { min-height: 44px; }
 .login-card .notice { margin-top: 12px; overflow-wrap: anywhere; }
 @media (max-width: 640px) {
