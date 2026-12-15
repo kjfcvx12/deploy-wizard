@@ -101,7 +101,7 @@ async def test_notification_incident_opened_writes_three_channels(db, mail_on):
     assert channels['inapp'].read_at is None and channels['email'].sent_at is not None
 
     body=channels['inapp'].body
-    # ① 무슨 일 ② 왜 ③ 어디를 고치나 ⑤ 링크 순서
+    # ① 요약 ② 원인 ③ 조치 ⑤ 바로가기 순서
     assert body.index("앱이 요청을 받지 못하고 있습니다.") < body.index("연결이 거부되었습니다.") < body.index("서버 시작 코드") < body.index("deploywizard://incidents/")
     assert f"deploywizard://incidents/{incident.i_id}" in body
 
@@ -126,7 +126,7 @@ async def test_notification_body_reports_automatic_actions_and_results(db, mail_
     await Notification_Service.services_notification_send_incident(db, incident, 'incident_recovered', mailer=Fake_Mailer(), pusher=Fake_Pusher())
 
     inapp=(await by_channel(db))['inapp']
-    assert "자동으로 한 일" in inapp.body
+    assert "■ 자동 처리" in inapp.body
     assert "다시 시작" in inapp.body and "실패" in inapp.body
     assert "이전 정상 버전으로 되돌림" in inapp.body and "성공" in inapp.body
     assert "되돌려" in inapp.title
@@ -139,7 +139,7 @@ async def test_notification_body_without_automatic_actions_says_so(db):
 
     await Notification_Service.services_notification_send_incident(db, incident, 'incident_needs_action', mailer=Fake_Mailer(), pusher=Fake_Pusher())
 
-    assert "자동으로 한 일: 없음" in (await by_channel(db))['inapp'].body
+    assert "■ 자동 처리\n없음" in (await by_channel(db))['inapp'].body
 
 
 @pytest.mark.asyncio
