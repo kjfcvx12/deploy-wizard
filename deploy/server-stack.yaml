@@ -50,6 +50,10 @@ Resources:
                 Effect: Allow
                 Action: sts:AssumeRole
                 Resource: !Sub arn:${AWS::Partition}:iam::*:role/DeployWizard*
+              - Sid: ReadTransferParameters
+                Effect: Allow
+                Action: ssm:GetParameter
+                Resource: !Sub arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/deploy-wizard-transfer/*
               - Sid: BackupUpload
                 Effect: Allow
                 Action: s3:PutObject
