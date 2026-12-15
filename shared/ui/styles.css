@@ -65,7 +65,7 @@ code, pre { font-family: var(--mono); }
   padding: 14px 24px; background: var(--surface); border-bottom: 1px solid var(--border);
 }
 .brand { font-weight: 700; color: var(--text); text-decoration: none; }
-.brand-mark { color: var(--accent); }
+.brand-mark { vertical-align: -5px; margin-right: 6px; border-radius: 5px; }
 .topbar nav { min-width: 0; }
 /* 상단 바 오른쪽 끝의 이름(내 정보 링크) + [로그아웃] - 긴 이름은 줄을 바꿔 다 보인다 */
 .topbar-user { display: inline-flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; min-width: 0; max-width: 100%; }
