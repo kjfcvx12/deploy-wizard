@@ -328,6 +328,15 @@ S-20 와이어프레임의 "수준 선택 3칸"(사용자가 가벼움/보통/�
 - **확인함**: 세션·탭 동기화·시작 순서·`authLogic`·로그인 화면 상태·GIS 어댑터·`api.js` 재시도는 `npm run test:web`(가짜 `fetch`·가짜 잠금·가짜 채널) 190개 통과, 시간대 `UTC`·`Pacific/Kiritimati`·`America/Los_Angeles`에서도 통과, `npm run build` 통과 (웹 보강 보고 기준). 서버 `GET /api/auth/config`는 `tests/test_auth_config.py` 10개 통과.
 - **못 함**: 실제 Google 로그인(GIS 스크립트·실제 `id_token`), 로그인을 켠 실제 서버와의 왕복, `data/wizard.db` 이전. 화면 컴포넌트(`LoginPage`·`MePage`·`TokensCard`·`AuthProvider` 연결)는 DOM 시험 틀이 없어 순수 로직만 시험했다. 브라우저 확인은 모두 남아 있다: 320·390·768·1280px 가로 넘침, GIS 버튼 폭(320px)과 다크 `filled_black` 테마, 확인 창 기본 초점·Esc, `/me` 로그아웃 상태에서 알림 폴링이 없는지, [다시 시도]·[다시 로그아웃] 흐름. 모의 `/api/**`를 쓴 Playwright 점검은 계획 Task 12 에서 하고, 실제 Google·기기 확인은 소유자가 한다 (M-1~M-4).
 
+## 5-1. 배포 오류 모음 (웹, `/errors`) — `features/explains/ui/`
+
+로그인 필요 화면(`RequireAuth` 안, 상단 바 [오류] 링크). `GET /api/explains/catalog` 가 준 목록(해설 규칙표 그대로)을 보여 준다 - 규칙이 늘면 서버만 고쳐도 목록이 늘어난다. 같은 표에서 만든 문서는 `docs/deploy-errors.md`.
+
+- 제목 "배포 오류 모음" + 안내 한 줄 + 검색 입력 하나(`filterCatalog`: 요약·원인·조치, 대소문자 무시 부분 일치, 빈 검색어는 전체, `tests/web/errorCatalog.test.js`).
+- 항목 = 카드 하나, 요약이 `<details>` 제목이고 누르면 원인과 번호 붙은 조치가 펼쳐진다. 긴 글은 `overflow-wrap: anywhere` 로 줄바꿈해 다 보인다(말줄임 없음), 한글은 `body` 의 `keep-all`.
+- 상태: `불러오는 중…`, 실패 `목록을 불러오지 못했습니다. …` + [다시 시도], 빈 목록 `등록된 오류가 아직 없습니다.`, 검색 결과 없음 `검색어에 맞는 오류가 없습니다.`
+- 확인: `npm run test:web`·`npm run build`. 브라우저(320·1280px, 밝게·어둡게)로는 확인하지 못했다.
+
 ## 6. 갤러리 (웹, M11 Task 7) — `features/gallery/ui/`
 
 로그인 없이 열리는 공개 화면 두 개(`RequireAuth` 밖, 상단 바에는 [갤러리] 링크). 요청은 `api.js`, 순수 로직은 `logic.js`(`npm run test:web`의 `galleryLogic.test.js`)에 있다. 화면은 `{text}` 로만 그린다 - 제목·소개·의견 본문·작성자 이름은 일반 글자(`white-space: pre-wrap`, `overflow-wrap: anywhere`)이고 HTML·링크로 해석하지 않는다(`dangerouslySetInnerHTML` 없음, 자동 링크 없음).

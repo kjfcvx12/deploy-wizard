@@ -11,7 +11,7 @@
 | `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (2026-12-08 실제 합격) |
 | `stacks` | 화면 + 백엔드 함께 배포 - 판정(규칙만), 화면 코드의 API 호출 방식·개발 서버 중계 읽기, 빌드용 복사본과 `localhost` → `/api` 바꾸기, 화면·합치기 Dockerfile 과 nginx 설정 | scheme · services · scan · proxy · render · templates · ui | M8 (코드 있음, 실제 AWS 미확인) |
 | `express` | Express Mode 생성·갱신·조회·대기·삭제, 태그로 리소스 찾기 | scheme · services | M1 |
-| `explains` | 한국어 에러 해설 (규칙 → LLM) | scheme · services · ui | M5 |
+| `explains` | 한국어 에러 해설 (규칙 → LLM), 오류 목록 API·화면 | scheme · services · router · ui | M5 |
 | `envvars` | 소스에서 환경변수 이름 찾기(스캐너), 종류 분류(규칙 → AI 선택), 값 입력·건너뛰기, 컨테이너에 넣을 값, 실행 중 에러에서 이름 찾기 | models · scheme · crud · scan · services · router · ui | 백엔드 + 화면 (실제 AWS 검증 전) |
 | `advice` | 배포 전 분석 - 사양 수준·필요한 것·확신도 (읽기 전용, 숫자는 검증 전이라 비움) | scheme · services · router · ui | 백엔드 + 화면 (실제 AWS 검증 전) |
 | `pricing` | 비용 확인 - AWS 공개 가격 파일 읽기(24시간 캐시), 사양 프리셋 4개, 비용 추정(Fargate + ALB 고정분, ARM64 비교는 표시만), 자동 증설 값 검사 | scheme · services · router · ui | 백엔드 (가짜 가격·Express 로만 확인, 프리셋·`scalingTarget`·기본 사양 실제 AWS 미검증), 화면은 웹 `ui/`에 있음 (분석 화면은 실제 브라우저에서 확인, 배포 상세·설정 화면은 미확인) |
@@ -79,6 +79,7 @@
 - 완료 판정: 최신 서비스 배포가 `SUCCESSFUL`이고 공개 주소가 있을 때.
 
 ### explains
+- 오류 목록: 규칙표가 원본 하나다. `GET /api/explains/catalog`(패턴 제외, `id` = 요약 해시), `docs/deploy-errors.md`(`python scripts/gen_error_catalog.py`, 시험이 최신인지 확인), 웹 `/errors`·앱 `/errors` 화면이 같은 표를 읽는다. 규칙에 없는 오류는 `python scripts/error_candidates.py --db <파일>` 이 후보로 모으고(읽기 전용), 규칙 채택은 사람이 한다.
 - 규칙 표(`EXPLAIN_RULES`)에 걸리면 LLM을 부르지 않는다. 새 에러를 만날 때마다 표에 추가한다.
 - 규칙에도 없으면 에러 시그니처(`step` + 정규화한 `error_msg`)로 캐시를 본다. 캐시에 있으면 LLM을 다시 부르지 않는다 (`Explain_Result.cached`).
 - LLM이 만든 해설만 캐시한다. LLM도 못 쓰면 기본 안내를 돌려주고, 캐시하지 않는다 — LLM이 돌아오면 다시 묻도록. 해설 실패가 배포 실패 처리를 막지 않는다.

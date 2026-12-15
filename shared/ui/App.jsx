@@ -19,6 +19,7 @@ import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import { topbarNavVisible } from '@features/auth/ui/authLogic.js'
 import GalleryListPage from '@features/gallery/ui/GalleryListPage.jsx'
 import GalleryDetailPage from '@features/gallery/ui/GalleryDetailPage.jsx'
+import ErrorCatalogPage from '@features/explains/ui/ErrorCatalogPage.jsx'
 import ConnectGuidePage from '@features/accounts/ui/ConnectGuidePage.jsx'
 
 // 상단 바가 있는 보통 화면들의 틀
@@ -34,6 +35,7 @@ function Shell({ children }) {
         </Link>
         <nav className="row">
           <Link to="/gallery" className="topbar-link">갤러리</Link>
+          {navVisible && <Link to="/errors" className="topbar-link">오류</Link>}
           {navVisible && <TopbarSep />}
           {navVisible && <BellLink />}
           {navVisible && <TopbarSep />}
@@ -58,6 +60,7 @@ function ShellRoutes() {
       <Route path="/notifications" element={<NotificationsPage />} />
       <Route path="/notification-settings" element={<NotificationSettingsPage />} />
       <Route path="/accounts" element={<AccountsPage />} />
+      <Route path="/errors" element={<ErrorCatalogPage />} />
       <Route path="*" element={<p className="muted">없는 페이지입니다.</p>} />
     </Routes>
   )

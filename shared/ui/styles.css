@@ -689,6 +689,15 @@ dialog p { overflow-wrap: anywhere; }
   .db-actions > button { flex: 1 1 100%; }
 }
 
+/* 배포 오류 모음 - 요약·원인·조치는 줄을 바꿔 다 보인다 */
+.error-catalog-search { width: 100%; box-sizing: border-box; margin: 8px 0 12px; }
+.error-catalog-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.error-catalog-item { margin-bottom: 0; padding: 8px 14px; }
+.error-catalog-item summary { overflow-wrap: anywhere; }
+.error-catalog-cause { margin: 8px 0; overflow-wrap: anywhere; }
+.error-catalog-actions { margin: 0 0 8px; padding-left: 20px; overflow-wrap: anywhere; }
+.error-catalog-error { display: grid; gap: 4px; justify-items: start; }
+
 /* 갤러리 (M11) - 공개 목록·상세·의견. 긴 제목·작성자 이름·본문은 줄을 바꿔 다 보인다 */
 .gallery-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .gallery-card { position: relative; margin-bottom: 0; }
