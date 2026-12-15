@@ -14,7 +14,7 @@ jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
 }))
 jest.mock('../gallery/api', () => ({
-  galleryApi: { list: jest.fn(), detail: jest.fn(), feedbackCreate: jest.fn(), feedbackReport: jest.fn(), listingReport: jest.fn(), feedbackHide: jest.fn() },
+  galleryApi: { list: jest.fn(), like: jest.fn(), recapture: jest.fn(), detail: jest.fn(), feedbackCreate: jest.fn(), feedbackReport: jest.fn(), listingReport: jest.fn(), feedbackHide: jest.fn() },
 }))
 const mockAuth = { status: 'signed_out', config: { login_available: true } }
 jest.mock('../auth/AuthProvider', () => ({ useAuth: () => mockAuth }))
@@ -90,7 +90,7 @@ describe('갤러리 목록 화면', () => {
     galleryApi.list.mockResolvedValueOnce(first).mockResolvedValueOnce([card(81), card(80)])
     await render(<GalleryList />)
     await fireEvent.press(await screen.findByRole('button', { name: '더 보기' }))
-    expect(galleryApi.list).toHaveBeenLastCalledWith(81)
+    expect(galleryApi.list).toHaveBeenLastCalledWith(81, expect.objectContaining({ sort: 'latest' }))
     // 목록은 화면에 보이는 만큼만 그리므로 넘겨 준 데이터로 본다 (81 은 한 번만, 80 이 끝에)
     await waitFor(() => expect(screen.getByTestId('gallery-list').props.data.map((c) => c.g_l_id)).toEqual([...first.map((c) => c.g_l_id), 80]))
     expect(screen.queryByRole('button', { name: '더 보기' })).toBeNull()
@@ -344,5 +344,28 @@ describe('갤러리 상세 화면', () => {
     await render(<GalleryDetail />)
     expect(await screen.findByText('<b>굵게</b> https://evil.example.com')).toBeTruthy()
     expect(screen.queryByRole('link')).toBeNull()
+  })
+})
+
+describe('갤러리 목록 - 좋아요·검색·정렬', () => {
+  test('로그인하면 좋아요가 먼저 바뀌고, 서버가 거절하면 되돌아가며 안내한다', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.list.mockResolvedValue([card(3, { like_count: 4, liked_by_me: false, author_nick: '익명-aaaaa', view_count: 9 })])
+    galleryApi.like.mockRejectedValue(Object.assign(new Error('x'), { status: 409 }))
+    await render(<GalleryList />)
+    expect(await screen.findByText('익명-aaaaa')).toBeTruthy()
+    expect(screen.getByText('접속 9')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: /서비스 3 좋아요 4/ }))
+    expect(await screen.findByText('내 서비스에는 좋아요를 누를 수 없습니다')).toBeTruthy()
+    expect(screen.getByRole('button', { name: /서비스 3 좋아요 4$/ })).toBeTruthy()
+  })
+
+  test('로그아웃이면 좋아요 수만 글자로 보이고 정렬을 바꾸면 처음부터 다시 받는다', async () => {
+    galleryApi.list.mockResolvedValue([card(3, { like_count: 4 })])
+    await render(<GalleryList />)
+    expect(await screen.findByText('좋아요 4')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: /서비스 3 좋아요/ })).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '정렬 좋아요순' }))
+    await waitFor(() => expect(galleryApi.list).toHaveBeenLastCalledWith(undefined, { sort: 'likes', q: '' }))
   })
 })

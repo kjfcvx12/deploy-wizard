@@ -7,6 +7,7 @@ import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, logoutFailedFromParams, meViewState, safePictureUrl } from '../src/auth/logic'
+import NickRow from '../src/auth/NickRow'
 import { resetTo } from '../src/auth/resetTo'
 import { ME_HELP } from '../src/helpTopics'
 import { radius, spacing, useColors, wrapAnywhere } from '../src/theme'
@@ -139,6 +140,7 @@ export default function MeScreen() {
       </Card>
 
       <Card style={styles.menu}>
+        <NickRow />
         {ME_MENU.map((item, index) => (
           <MenuRow key={item.to} label={item.label} danger={item.danger} last={index === ME_MENU.length - 1} onPress={() => router.push(item.to)} />
         ))}

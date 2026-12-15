@@ -487,3 +487,18 @@ describe('userDisplayName · logoutFailedFromParams', () => {
     }
   })
 })
+
+describe('별명 (웹 authLogic.js 와 같은 의미)', () => {
+  const n = require('../auth/logic')
+  test('validateNick·nickToSend·nickErrorText', () => {
+    expect(n.validateNick('')).toBeNull()
+    expect(n.validateNick('가나')).toBeNull()
+    expect(n.validateNick('가')).toMatch(/2~20자/)
+    expect(n.validateNick('가'.repeat(21))).toMatch(/2~20자/)
+    expect(n.nickToSend('  별명  ')).toBe('별명')
+    expect(n.nickToSend('  ')).toBeNull()
+    expect(n.nickErrorText({ status: 400, message: '별명에 이메일을 쓸 수 없습니다' })).toBe('별명에 이메일을 쓸 수 없습니다')
+    expect(n.nickErrorText({ status: 0 })).toBe('서버에 연결할 수 없습니다')
+    expect(n.nickErrorText({ status: 500, message: 'x' })).toMatch(/저장하지 못했습니다/)
+  })
+})

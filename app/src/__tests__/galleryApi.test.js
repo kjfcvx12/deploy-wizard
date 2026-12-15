@@ -51,3 +51,33 @@ describe('galleryApi (features/gallery/ui/api.js 와 같은 주소·메서드·�
     expect(global.fetch).not.toHaveBeenCalled()
   })
 })
+
+describe('galleryApi 검색·정렬·좋아요·다시 찍기·별명', () => {
+  test('경로·메서드', async () => {
+    const { nickApi } = require('../gallery/api')
+    await galleryApi.list(undefined, { sort: 'likes', q: '앱' })
+    await galleryApi.list(undefined, { sort: 'views', offset: 20 })
+    await galleryApi.list(5, { sort: 'latest', q: 'a b' })
+    await galleryApi.like(3)
+    await galleryApi.recapture(3)
+    await nickApi.get()
+    await nickApi.put(null)
+    await nickApi.put('별명')
+    expect(view()).toEqual([
+      ['GET', '/api/gallery?sort=likes&q=%EC%95%B1', undefined],
+      ['GET', '/api/gallery?sort=views&offset=20', undefined],
+      ['GET', '/api/gallery?after=5&q=a+b', undefined],
+      ['POST', '/api/gallery/3/like', undefined],
+      ['POST', '/api/gallery/3/recapture', undefined],
+      ['GET', '/api/me/nick', undefined],
+      ['PUT', '/api/me/nick', JSON.stringify({ nick: null })],
+      ['PUT', '/api/me/nick', JSON.stringify({ nick: '별명' })],
+    ])
+  })
+
+  test('번호가 이상하면 요청하지 않는다', async () => {
+    global.fetch.mockClear()
+    await expect(galleryApi.like('x')).rejects.toThrow(/번호/)
+    expect(global.fetch).not.toHaveBeenCalled()
+  })
+})

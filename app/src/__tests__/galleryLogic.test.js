@@ -329,3 +329,56 @@ describe('갤러리 초안·화면 logic (웹과 같은 경우)', () => {
     expect(shouldPollScreenshot({ is_public: true, hidden: true, screenshot_url: null }, 1)).toBe(false)
   })
 })
+
+// 웹 tests/web/galleryLogic.test.js 의 검색·정렬·좋아요·다시 찍기 시험과 같은 기대값
+describe('갤러리 검색·정렬·좋아요·다시 찍기 (웹과 같은 의미)', () => {
+  const s = require('../gallery/logic')
+  const a = '/api/gallery/3/screenshot?v=1'
+  const b = '/api/gallery/3/screenshot?v=2'
+
+  test('listQuery·nextPage', () => {
+    expect(s.listQuery({})).toBe('')
+    expect(s.listQuery({ sort: 'likes' })).toBe('sort=likes')
+    expect(s.listQuery({ sort: 'bad' })).toBe('')
+    expect(s.listQuery({ after: 5, q: ' 날씨 앱 ' })).toBe('after=5&q=%EB%82%A0%EC%94%A8+%EC%95%B1')
+    expect(s.listQuery({ sort: 'views', offset: 20, q: 'a&b=c' })).toBe('sort=views&q=a%26b%3Dc&offset=20')
+    expect(s.clipSearch('가'.repeat(70)).length).toBe(60)
+    const cards = [{ g_l_id: 9 }, { g_l_id: 4 }]
+    expect(s.nextPage(cards, 'latest')).toEqual({ after: 4 })
+    expect(s.nextPage(cards, 'likes')).toEqual({ offset: 2 })
+    expect(s.nextPage([], 'likes')).toBeNull()
+    expect(s.emptyListText('abc')).toBe('검색 결과가 없습니다.')
+  })
+
+  test('카드 글·좋아요', () => {
+    expect(s.authorText('')).toBe('익명')
+    expect(s.likeCountText(-1)).toBe('좋아요 0')
+    expect(s.viewCountText(31)).toBe('접속 31')
+    expect(s.publishedText('2026-12-12T09:00:00Z')).toMatch(/^\d+월 \d+일 게시$/)
+    const off = { g_l_id: 1, liked_by_me: false, like_count: 2 }
+    const on = { g_l_id: 1, liked_by_me: true, like_count: 3 }
+    expect(s.optimisticLike(off)).toEqual(on)
+    expect(s.optimisticLike(on)).toEqual(off)
+    expect(s.applyLikeResult(on, { liked: true, like_count: 5 })).toEqual({ ...on, like_count: 5 })
+    expect(s.applyLikeResult(on, null)).toBe(on)
+    expect(s.canLike(off, true)).toBe(true)
+    expect(s.canLike({ ...off, is_owner: true }, true)).toBe(false)
+    expect(s.canLike(off, false)).toBe(false)
+    expect(s.likeErrorText({ status: 409 })).toBe('내 서비스에는 좋아요를 누를 수 없습니다')
+    expect(s.likeErrorText({ status: 401 })).toMatch(/로그인/)
+  })
+
+  test('다시 찍기 오류·기다림', () => {
+    expect(s.recaptureErrorText({ status: 429, message: '1분에 한 번만 할 수 있습니다. 42초 뒤에 다시 시도해 주세요' })).toBe('요청이 너무 많습니다. 42초 뒤에 다시 시도해 주세요')
+    expect(s.recaptureErrorText({ status: 409, message: '요청 실패 (409)' })).toMatch(/직접 올려/)
+    expect(s.recaptureErrorText({ status: 403 })).toMatch(/주인/)
+    expect(s.screenshotChanged(a, b)).toBe(true)
+    expect(s.screenshotChanged(a, a)).toBe(false)
+    expect(s.screenshotChanged(a, null)).toBe(false)
+    expect(s.shouldPollRecapture(a, a, 0)).toBe(true)
+    expect(s.shouldPollRecapture(a, a, 10)).toBe(false)
+    expect(s.shouldPollRecapture(a, b, 0)).toBe(false)
+    expect(s.canOwnerEdit({ owner_deploy_id: 7 }, true)).toBe(true)
+    expect(s.canOwnerEdit({ owner_deploy_id: 7 }, false)).toBe(false)
+  })
+})

@@ -13,7 +13,8 @@ import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Card, Notice } from '../../src/components/ui'
 import { confirmAction } from '../../src/confirm'
 import { galleryApi } from '../../src/gallery/api'
-import { HIDE_CONFIRM_TITLE, MIDDLE_MIN, canOpen, canReportListing, canWrite, errorText, feedbackCountText, hideConfirmText, isValidId, middleBoxMax, reportedText, showLoginButton } from '../../src/gallery/logic'
+import PublishCard from '../../src/gallery/PublishCard'
+import { HIDE_CONFIRM_TITLE, MIDDLE_MIN, RECAPTURE_POLL_MS, applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, hideConfirmText, isValidId, likeCountText, likeErrorText, middleBoxMax, optimisticLike, publishedText, recaptureErrorText, reportedText, screenshotChanged, shouldPollRecapture, showLoginButton, viewCountText } from '../../src/gallery/logic'
 import { openListing } from '../../src/gallery/open'
 import { GALLERY_DETAIL_HELP } from '../../src/helpTopics'
 import { spacing, useColors, wrapAnywhere } from '../../src/theme'
@@ -71,6 +72,10 @@ function GalleryDetail({ g_l_id }) {
   const alive = useRef(true)
   const loadSeq = useRef(0)
   const busyRef = useRef(false)
+  const likeRef = useRef(false)
+  const recapBusy = useRef(false)
+  // 화면 다시 찍기를 기다리는 중이면 { before(처음 화면 주소), tries } - 아니면 null
+  const [recap, setRecap] = useState(null)
 
   useEffect(() => {
     alive.current = true
@@ -99,6 +104,64 @@ function GalleryDetail({ g_l_id }) {
 
   // 처음 열 때와 로그인 상태가 바뀔 때 받는다 (내 의견·주인 표시가 달라진다)
   useEffect(() => { load() }, [load, signedIn])
+
+  // 다시 찍은 화면이 왔는지 3초 간격으로 몇 번 다시 받아 본다 (약 30초) - 오면 안내하고 멈춘다
+  useEffect(() => {
+    if (!recap || !detail) return undefined
+    if (screenshotChanged(recap.before, detail.screenshot_url)) {
+      setRecap(null)
+      setNotice('새 화면이 올라왔습니다.')
+      return undefined
+    }
+    if (!shouldPollRecapture(recap.before, detail.screenshot_url, recap.tries)) {
+      setRecap(null)
+      setNotice('아직 새 화면이 오지 않았습니다. 잠시 뒤 새로고침해 주세요.')
+      return undefined
+    }
+    const timer = setTimeout(() => {
+      setRecap((r) => (r ? { ...r, tries: r.tries + 1 } : r))
+      load()
+    }, RECAPTURE_POLL_MS)
+    return () => clearTimeout(timer)
+  }, [recap, detail, load])
+
+  // 좋아요 - 먼저 화면에 반영하고 서버가 거절하면 되돌린다. 연타는 한 번만
+  const like = async () => {
+    if (likeRef.current || !detail) return
+    likeRef.current = true
+    setActionError('')
+    const before = detail
+    setDetail(optimisticLike(before))
+    try {
+      const result = await galleryApi.like(g_l_id)
+      if (alive.current) setDetail((d) => (d ? applyLikeResult(d, result) : d))
+    } catch (e) {
+      if (alive.current) {
+        setDetail((d) => (d ? { ...d, liked_by_me: before.liked_by_me, like_count: before.like_count } : d))
+        setActionError(likeErrorText(e))
+      }
+    } finally {
+      likeRef.current = false
+    }
+  }
+
+  // [화면 다시 찍기] - 서버는 바로 202 를 주고 캡처는 뒤에서 돈다. 429·409 는 한국어 문구로
+  const recapture = async () => {
+    if (recapBusy.current || !detail) return
+    recapBusy.current = true
+    setActionError('')
+    setNotice('')
+    try {
+      await galleryApi.recapture(g_l_id)
+      if (!alive.current) return
+      setNotice('화면을 다시 찍고 있습니다. 잠시 뒤 새 화면이 보입니다.')
+      setRecap({ before: detail.screenshot_url, tries: 0 })
+    } catch (e) {
+      if (alive.current) setActionError(recaptureErrorText(e))
+    } finally {
+      recapBusy.current = false
+    }
+  }
 
   // 끌어당겨 새로고침
   const onPull = async () => {
@@ -245,6 +308,22 @@ function GalleryDetail({ g_l_id }) {
               {!!detail.language && <Text style={[styles.metaText, { color: colors.muted }]}>{detail.language}</Text>}
               <Text style={[styles.metaText, { color: colors.muted }]}>{feedbackCountText(detail.feedback_count)}</Text>
             </View>
+            <View style={styles.meta}>
+              <Text style={[styles.metaText, wrapAnywhere, { color: colors.text }]}>{authorText(detail.author_nick)}</Text>
+              {!!publishedText(detail.published_at) && <Text style={[styles.metaText, { color: colors.muted }]}>{publishedText(detail.published_at)}</Text>}
+              <Text style={[styles.metaText, { color: colors.muted }]}>{viewCountText(detail.view_count)}</Text>
+              {!signedIn && <Text style={[styles.metaText, { color: colors.muted }]}>{likeCountText(detail.like_count)}</Text>}
+            </View>
+            {signedIn && (
+              <View style={styles.row}>
+                <Button
+                  label={`${detail.liked_by_me ? '♥' : '♡'} ${detail.like_count ?? 0}`}
+                  accessibilityLabel={`좋아요 ${detail.like_count ?? 0}${detail.liked_by_me ? ', 누름' : ''}`}
+                  onPress={() => { like() }} disabled={!canLike(detail, signedIn)}
+                />
+                {detail.is_owner === true && <Text style={[styles.metaText, { color: colors.muted }]}>내 서비스에는 좋아요를 누를 수 없습니다</Text>}
+              </View>
+            )}
             {(canOpen(detail) || canReportListing(detail, signedIn)) && (
               <View style={styles.row}>
                 {canOpen(detail) && <Button label="열기" accessibilityLabel={`${detail.title} 열기`} onPress={() => { open() }} disabled={busy} />}
@@ -252,6 +331,15 @@ function GalleryDetail({ g_l_id }) {
               </View>
             )}
           </Card>
+          {canOwnerEdit(detail, signedIn) && (
+            <>
+              <Button
+                label={recap ? '화면 찍는 중…' : '화면 다시 찍기'}
+                onPress={() => { recapture() }} disabled={busy || recap !== null} style={styles.self}
+              />
+              <PublishCard key={detail.owner_deploy_id} deploy={{ d_id: detail.owner_deploy_id, status: detail.state === 'running' ? 'running' : 'stopped' }} onChanged={() => { load() }} />
+            </>
+          )}
           {!!error && <Notice>{`새로 받지 못했습니다: ${error}`}</Notice>}
           {!!actionError && <Notice>{actionError}</Notice>}
           {!!notice && <Notice tone="info">{notice}</Notice>}

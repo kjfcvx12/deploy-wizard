@@ -1,5 +1,5 @@
 import { request } from '../api'
-import { isValidId } from './logic'
+import { isValidId, listQuery } from './logic'
 
 // 번호를 검사해 문자열로 돌려준다 - 양의 정수가 아니면 요청을 보내지 않고 던진다
 function checkedId(value) {
@@ -13,7 +13,14 @@ const reasonOrNull = (reason) => (typeof reason === 'string' && reason.trim() ? 
 
 // features/gallery/router.py 와 1:1 (웹 features/gallery/ui/api.js 와 같은 주소·메서드·본문, 공개 목록·상세는 토큰이 없어도 열린다)
 export const galleryApi = {
-  list: async (after) => request(after === undefined || after === null ? '/api/gallery' : `/api/gallery?after=${checkedId(after)}`),
+  // after = 최신순 커서(g_l_id), opts = { sort, q, offset } (좋아요·접속자순은 offset 으로 이어 받는다)
+  list: async (after, opts = {}) => {
+    const hasAfter = after !== undefined && after !== null
+    const query = listQuery({ after: hasAfter ? checkedId(after) : undefined, ...opts })
+    return request(query ? `/api/gallery?${query}` : '/api/gallery')
+  },
+  like: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/like`, { method: 'POST' }),
+  recapture: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/recapture`, { method: 'POST' }),
   detail: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}`),
   mine: async (d_id) => request(`/api/deploys/${checkedId(d_id)}/gallery`),
   publish: async (d_id, { title, description }) => request(`/api/deploys/${checkedId(d_id)}/gallery`, { method: 'PUT', body: { title, description } }),
@@ -26,4 +33,10 @@ export const galleryApi = {
   feedbackReport: async (f_id, reason) => request(`/api/feedbacks/${checkedId(f_id)}/report`, { method: 'POST', body: { reason: reasonOrNull(reason) } }),
   listingReport: async (g_l_id, reason) => request(`/api/gallery/${checkedId(g_l_id)}/report`, { method: 'POST', body: { reason: reasonOrNull(reason) } }),
   feedbackHide: async (f_id) => request(`/api/feedbacks/${checkedId(f_id)}/hide`, { method: 'POST' }),
+}
+
+// 내 갤러리 별명 - 비우면(null) 자동 별명으로 되돌린다 (웹 features/auth/ui/api.js 의 getNick·putNick)
+export const nickApi = {
+  get: async () => request('/api/me/nick'),
+  put: async (nick) => request('/api/me/nick', { method: 'PUT', body: { nick } }),
 }
