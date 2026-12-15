@@ -49,6 +49,9 @@ class Fake_Client:
             return getattr(self, f"do_{method}")(**kwargs)
         return call
 
+    def do_create_service_linked_role(self, **kw):
+        return {"Role": {"RoleName": "AWSServiceRoleFor" + kw["AWSServiceName"].split(".")[0]}}
+
     def do_describe_vpcs(self, **kw):
         return {"Vpcs": self.aws.vpcs}
 
