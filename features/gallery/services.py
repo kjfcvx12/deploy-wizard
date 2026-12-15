@@ -40,6 +40,10 @@ GALLERY_DEAD_STATUSES=("deleting", "deleted")
 MESSAGE_NOT_PUBLISHABLE="실행 중인 서비스만 공개할 수 있습니다. 서비스가 실행 중이고 주소가 있을 때 다시 시도해 주세요"
 MESSAGE_LIKE_OWN="내 서비스에는 좋아요를 누를 수 없습니다"
 MESSAGE_SORT_INVALID="정렬은 latest, likes, views 중 하나여야 합니다"
+MESSAGE_RECAPTURE_OFF="이 서버는 자동 화면 찍기가 꺼져 있습니다. 화면을 직접 올려 주세요"
+MESSAGE_RECAPTURE_NOT_RUNNING="서비스가 실행 중일 때만 화면을 다시 찍을 수 있습니다. 실행 중이 된 뒤에 다시 시도해 주세요"
+MESSAGE_RECAPTURE_STARTED="화면을 다시 찍고 있습니다. 잠시 뒤 새로고침해 주세요"
+MESSAGE_RECAPTURE_WAIT="화면 다시 찍기는 1분에 한 번만 할 수 있습니다. {seconds}초 뒤에 다시 시도해 주세요"
 MESSAGE_NOT_FOUND="공개된 서비스가 없습니다"
 MESSAGE_SCREENSHOT_OWNER_ONLY="서비스 주인만 화면을 올릴 수 있습니다"
 MESSAGE_SCREENSHOT_NONE="올라온 화면이 없습니다"
@@ -72,6 +76,10 @@ GALLERY_SORTS=("latest", "likes", "views")
 
 # 검색어 최대 길이
 GALLERY_QUERY_MAX=60
+
+# 화면 다시 찍기 간격 (목록마다) 과 마지막으로 시작한 시각 - 프로세스 메모리에만 둔다
+GALLERY_RECAPTURE_INTERVAL=timedelta(minutes=1)
+GALLERY_RECAPTURE_LAST:dict[int, datetime]={}
 
 # 의견 쓰기 상한의 창 - 하루, 한 목록에서 1분에 3개
 GALLERY_DAILY_WINDOW=timedelta(days=1)
@@ -569,6 +577,81 @@ class Gallery_Service:
                 if ok:
                     await Gallery_Crud.crud_listing_update(db, db_listing, {"screenshot_path": file_name})
                     await db.commit()
+
+        except Exception:
+            return None
+
+
+    # 화면 다시 찍기 시작 (주인) - 주인 아님 403·없음 404·숨김 409·캡처 꺼짐 409·실행 중 아님 409·1분 안 재시도 429. 통과하면 시작 시각을 적고 메시지를 돌려준다 (실제 캡처는 백그라운드)
+    @staticmethod
+    async def services_gallery_recapture_start(db:AsyncSession, g_l_id:int, u_id:int) -> dict:
+        try:
+            await Gallery_Service.services_gallery_block_check(db, u_id)
+            db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+            if db_listing is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
+            if db_listing.u_id != u_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MESSAGE_SCREENSHOT_OWNER_ONLY)
+            if db_listing.hidden_at is not None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_HIDDEN_LOCKED)
+            if not settings.screenshot_enabled:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_RECAPTURE_OFF)
+
+            info=(await Deploy_Service.services_deploy_gallery_info(db, [db_listing.d_id])).get(db_listing.d_id)
+
+            if info is None or info["status"] != "running" or Gallery_Service.services_gallery_url(info, "running") is None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_RECAPTURE_NOT_RUNNING)
+
+            now=Gallery_Service.services_gallery_now()
+            last=GALLERY_RECAPTURE_LAST.get(g_l_id)
+
+            if last is not None and now - last < GALLERY_RECAPTURE_INTERVAL:
+                wait=max(1, math.ceil((last + GALLERY_RECAPTURE_INTERVAL - now).total_seconds()))
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=MESSAGE_RECAPTURE_WAIT.format(seconds=wait),
+                                    headers={"Retry-After": str(wait)})
+
+            GALLERY_RECAPTURE_LAST[g_l_id]=now
+            return {"message": MESSAGE_RECAPTURE_STARTED}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"화면 다시 찍기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 화면 다시 찍기 본작업 (백그라운드) - 새로 찍는 데 성공했을 때만 화면 파일을 바꾸고 이전 파일을 지운다. 어떤 실패도 밖으로 내지 않는다
+    @staticmethod
+    async def services_gallery_screenshot_redo(g_l_id:int) -> None:
+        if not settings.screenshot_enabled:
+            return None
+
+        try:
+            async with AsyncSessionLocal() as db:
+                db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+                if db_listing is None or db_listing.hidden_at is not None:
+                    return None
+
+                info=(await Deploy_Service.services_deploy_gallery_info(db, [db_listing.d_id])).get(db_listing.d_id)
+                url=Gallery_Service.services_gallery_url(info, "running") if info is not None and info["status"] == "running" else None
+
+                if url is None:
+                    return None
+
+                old=Gallery_Service.services_gallery_screenshot_file(db_listing)
+                file_name=f"{g_l_id}.png"
+                settings.gallery_path.mkdir(parents=True, exist_ok=True)
+                ok=await asyncio.to_thread(screenshot.screenshot_capture, url, settings.gallery_path / file_name)
+
+                if ok:
+                    await Gallery_Crud.crud_listing_update(db, db_listing, {"screenshot_path": file_name})
+                    await db.commit()
+
+                    if old is not None and old.name != file_name:
+                        old.unlink(missing_ok=True)
 
         except Exception:
             return None

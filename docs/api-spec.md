@@ -836,6 +836,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | POST | `/api/gallery/{g_l_id}/feedbacks` | 로그인 | 의견 쓰기, 본문 `{kind: "comment"\|"suggestion", body, parent_id?}`. `parent_id` 가 있으면 그 목록의 주인만(답글) | 201 `Gallery_Feedback_Read` |
 | POST | `/api/feedbacks/{f_id}/report` | 로그인 | 의견 신고, 본문 `{reason?}`(본문을 통째로 빼도 됨) | 200 `{ "counted": bool }` |
 | POST | `/api/gallery/{g_l_id}/like` | 로그인 | 좋아요 토글(사용자당 한 표, 다시 누르면 취소). 내 서비스는 409 `내 서비스에는 좋아요를 누를 수 없습니다`, 숨김·삭제·없음 404. 개인 토큰 403 | 200 `{ "liked": bool, "like_count": n }` |
+| POST | `/api/gallery/{g_l_id}/recapture` | 로그인(주인) | 화면 다시 찍기 - 바로 202 `{ "message": "…" }`, 캡처는 백그라운드(성공할 때만 화면 교체, 실패하면 이전 화면 유지). 주인 아님 403, 없음 404, 숨김 409, `SCREENSHOT_ENABLED` 꺼짐 409 `…직접 올려 주세요`, 서비스가 실행 중 아님 409, 같은 목록 1분 안 재시도 429 와 `Retry-After`(프로세스 메모리). 개인 토큰 403 | 202 |
 | GET | `/api/me/nick` | 로그인 | 내 갤러리 별명. 정하지 않았으면 자동 별명(`익명-` + 5자, 사용자별 고정)이고 `is_custom=false` | 200 `{ "nick": "…", "is_custom": bool }` |
 | PUT | `/api/me/nick` | 로그인(개인 토큰 403) | 별명 수정, 본문 `{nick}`. 앞뒤 공백 제거 후 2~20자, 이메일·`@`·`://`·토큰 모양·줄바꿈은 400. `null`·빈 값이면 자동 별명으로 되돌린다 | 200 `{ "nick", "is_custom" }` |
 | POST | `/api/gallery/{g_l_id}/report` | 로그인 | 서비스(목록) 신고, 본문 `{reason?}` | 200 `{ "counted": bool }` |

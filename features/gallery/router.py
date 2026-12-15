@@ -77,6 +77,14 @@ async def router_gallery_like(g_l_id:int, db:AsyncSession=Depends(get_db), user:
     return await Gallery_Service.services_gallery_like_toggle(db, g_l_id, Gallery_Service.services_gallery_writer_id(user))
 
 
+# POST 화면 다시 찍기 (주인) - 바로 202, 캡처는 백그라운드. 숨김·캡처 꺼짐·실행 중 아님 409, 목록당 1분에 한 번(429)
+@router.post('/gallery/{g_l_id}/recapture', status_code=status.HTTP_202_ACCEPTED)
+async def router_gallery_recapture(g_l_id:int, background:BackgroundTasks, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
+    result=await Gallery_Service.services_gallery_recapture_start(db, g_l_id, Gallery_Service.services_gallery_owner_id(user))
+    background.add_task(Gallery_Service.services_gallery_screenshot_redo, g_l_id)
+    return result
+
+
 # DELETE 공개 끄기 (주인)
 @router.delete('/deploys/{d_id}/gallery')
 async def router_gallery_unpublish(d_id:int, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
