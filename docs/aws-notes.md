@@ -184,6 +184,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | `Ec2SecurityGroupCreate` | `ec2:CreateSecurityGroup` | `security-group/*` **+ 태그** `aws:RequestTag/managed-by` (새 보안그룹은 우리 태그가 있어야 한다) |
 | `Ec2SecurityGroupCreateInVpc` | `ec2:CreateSecurityGroup` | `vpc/*`, **조건 없음** - 같은 호출이 VPC 도 리소스로 검사하는데 VPC 에는 요청 태그가 없다 (AWS 예제도 이렇게 나눈다) |
 | `Ec2SecurityGroupTagOnCreate` | `ec2:CreateTags` | `security-group/*` **+** `ec2:CreateAction=CreateSecurityGroup` (만들면서 붙이는 태그만) |
+| `EcsServiceLinkedRoles` (v8) | `iam:CreateServiceLinkedRole` | `AWSServiceRoleForECS`·`AWSServiceRoleForElasticLoadBalancing`·`AWSServiceRoleForApplicationAutoScaling_ECSService` **+** `iam:AWSServiceName` 셋. 새 계정에는 이 역할이 없어 `create_express_gateway_service` 가 "Unable to assume the service linked role" 로 실패한다 (2026-12-15 두 번째 계정에서 실제 확인). 마법사가 서비스를 만들기 전에 `create_service_linked_role` 로 없는 것만 만들고, 이미 있으면 AWS 가 `InvalidInput`("has been taken")으로 거절해 넘어간다. 조건 키는 RDS 줄과 같은 형식이며 **v8 위임 역할로 실행해 본 것은 아직 아니다** (개발 계정 관리자로 같은 세 역할을 만들어 보는 것은 확인) |
 | `Ec2SecurityGroupManage` | `ec2:AuthorizeSecurityGroupIngress` `RevokeSecurityGroupIngress`(v7) `DeleteSecurityGroup` | `security-group/*` **+ 태그** `aws:ResourceTag/managed-by` |
 | `Ec2Read` | `ec2:DescribeSecurityGroups` `DescribeVpcs` `DescribeSubnets` | `*` (목록 조회, 읽기 전용) |
 | `SecretsCreate` | `secretsmanager:CreateSecret` `TagResource` | `secret:deploy-wizard/*` **+ 태그** `aws:RequestTag/managed-by` |
@@ -253,6 +254,7 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 | 2026-12-06 | v5: `cloudwatch:DescribeAlarms`, `ecs:DescribeServices` (Sid `RecoveryRead`, 읽기 전용) - 자동 복구가 Express 배포 경보(`RollbackAlarm`)가 꺼지기를 기다리는 데 쓴다 | 경보 상태를 못 읽어(AccessDenied → `None`) 자동 복구가 경보를 기다리지 않고 예전처럼 진행된다. `ecs:DescribeServices` 가 없으면 `services_express_list_managed` 의 INACTIVE 거르기도 연결된 계정에서 조용히 "남겨 둠"으로 떨어진다 (v5 부터 동작) |
 | 2026-12-07 | v6: DB 기능 - 위임 역할에 RDS(`RdsCreateNew`·`RdsCreateReferenced`·`RdsManageDb`·`RdsManageNamed`·`RdsTagOnCreate`·`RdsServiceLinkedRole`·`RdsRead`)·EC2 보안그룹(`Ec2*`)·Secrets Manager(`Secrets*`) 권한, 실행 역할에 우리 비밀 읽기(`DeployWizardReadOwnSecrets`). 위 "템플릿 v6 에서 실제로 준 권한" 표 참고 (실제 AWS 미검증) | v5 스택의 연결 계정에서 DB 를 만들려는 배포가 `provisioning_db` 단계에서 "이 계정은 DB 권한이 없는 옛 템플릿(v5)이에요. [스택 업데이트] 후 다시 시도하세요"로 멈춘다 (DB 없는 배포는 그대로 된다). 스택 업데이트 뒤에도 실행 역할에 비밀 읽기가 없으면 컨테이너가 시작하지 못한다 |
 | 2026-12-09 | v7: `Ec2SecurityGroupManage` 에 `ec2:RevokeSecurityGroupIngress` (우리 태그 보안그룹만) - 서비스를 지운 뒤 DB 접속 허용 규칙을 거둔다 (2026-12-09 위임 역할로 실제 확인) | v6 스택에서도 배포·DB 는 그대로 된다. 멈춤·삭제 때 규칙을 못 거둬 배포 로그에 경고가 남고, DB 를 `keep` 으로 남기면 서비스 정리가 끝나지 않을 수 있다 |
+| 2026-12-15 | v8: `EcsServiceLinkedRoles` - 위임 역할이 ECS·로드밸런서·오토스케일링 서비스 연결 역할을 만들 수 있다 (새 계정 첫 배포용) | v7 이하 스택은 [스택 업데이트] 전에는 역할을 만들지 못한다. 새 계정에서 첫 배포가 "ECS service linked role exists" 오류로 실패하면 관리자 권한으로 `aws iam create-service-linked-role` 를 세 서비스에 대해 한 번 실행한다 (오류 해설 규칙이 안내) |
 
 **소유자 몫 (v6, AWS 쓰기라 소유자가 확인한 뒤에만):** 연결된 계정마다 [스택 업데이트] → 퀵 생성 링크를 쓰는 서버라면 `python scripts/publish_template.py --yes` 로 `templates/deploy_wizard_role-v6.yaml` 을 공개하고 `.env` 의 `AWS_TEMPLATE_URL` 을 새 주소로 바꾼다. 개발(자기 계정) 실행 역할에는 `python scripts/setup_roles.py` 를 한 번 다시 실행한다 (비밀 읽기 정책 추가, 여러 번 해도 같다). 이 작업은 에이전트가 하지 않았다.
 

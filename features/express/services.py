@@ -17,6 +17,9 @@ from features.express.scheme import Express_Status, Express_Resource
 
 logger=logging.getLogger(__name__)
 
+# 새 계정에 없을 수 있는 서비스 연결 역할의 서비스 이름 - ECS(Express 서비스), 로드밸런서, 오토스케일링 (2026-12-15 두 번째 계정 첫 배포에서 ECS 쪽이 없어 실패)
+ECS_SERVICE_LINKED_ROLE_SERVICES=("ecs.amazonaws.com", "elasticloadbalancing.amazonaws.com", "ecs.application-autoscaling.amazonaws.com")
+
 DEPLOY_DONE={"SUCCESSFUL"}
 DEPLOY_FAILED={"STOPPED", "ROLLBACK_SUCCESSFUL", "ROLLBACK_FAILED"}
 # scalingTarget 에 들어가는 항목 - 4개가 다 있을 때만 보낸다
@@ -44,6 +47,36 @@ class Express_Service:
                 "scripts/setup_roles.py 를 한 번 실행하면 만들어 줍니다."
             )
         return settings.ecs_execution_role_arn, settings.ecs_infrastructure_role_arn
+
+
+    # 서비스를 만들기 전에 서비스 연결 역할을 만들어 둔다 - 이미 있으면 AWS 가 "이미 있음"으로 거절하니 넘어간다. 권한이 없는 옛 템플릿이나 예상 못 한 오류도 배포를 막지 않는다 (만든 역할 이름만 돌려준다)
+    @staticmethod
+    def services_express_ensure_service_linked_roles(session:boto3.Session) -> list[str]:
+        created=[]
+
+        # 클라이언트를 못 만들어도 배포를 막지 않는다 (최선 노력)
+        try:
+            iam=session.client("iam")
+        except Exception as e:
+            logger.warning("IAM 클라이언트를 만들지 못해 서비스 연결 역할 확인을 건너뜁니다: %s", type(e).__name__)
+            return created
+
+        for service_name in ECS_SERVICE_LINKED_ROLE_SERVICES:
+            try:
+                result=iam.create_service_linked_role(AWSServiceName=service_name)
+                created.append(result["Role"]["RoleName"])
+
+            except ClientError as e:
+                code=e.response.get("Error", {}).get("Code", "")
+                # 이미 있는 역할 - 정상
+                if code == "InvalidInput" and "has been taken" in str(e):
+                    continue
+                logger.warning("서비스 연결 역할(%s)을 만들지 못했습니다: %s", service_name, code)
+
+            except BotoCoreError as e:
+                logger.warning("서비스 연결 역할(%s)을 만들지 못했습니다: %s", service_name, type(e).__name__)
+
+        return created
 
 
     # 서비스 생성 - role_arns 는 연결된 사용자 계정(M6)에 배포할 때만 넘긴다. 없으면 .env 의 개발 계정 역할
