@@ -91,6 +91,16 @@ class Deploy_Service:
                               "health_state": deploy.health_state, "u_id": deploy.u_id} for deploy in deploys}
 
 
+    # 내 데이터 내려받기용 배포 목록 - 비밀·환경변수·AWS 식별자(계정·이미지·서비스 주소) 없이 보여 줄 값만 (삭제된 배포 제외, u_id 필수)
+    @staticmethod
+    async def services_deploy_export(db:AsyncSession, u_id:int) -> list[dict]:
+        deploys=await Deploy_Crud.crud_deploy_get_all(db, u_id)
+        return [{"d_id": d.d_id, "repo_url": d.repo_url, "branch": d.branch, "commit_sha": d.commit_sha, "language": d.language, "status": d.status,
+                 "service_name": d.service_name, "endpoint": d.endpoint, "port": d.port, "app_mode": d.app_mode,
+                 "cpu": d.cpu, "memory": d.memory, "min_tasks": d.min_tasks, "max_tasks": d.max_tasks,
+                 "created_at": d.created_at.isoformat() if d.created_at else None} for d in deploys if d.u_id == u_id]
+
+
     # 값을 더 넣어야 하는 환경변수 이름 - 함께 배포의 PORT 는 컨테이너에 넣지 않으니 채울 값이 아니다 (M8)
     @staticmethod
     async def services_deploy_env_pending_names(db:AsyncSession, deploy:Deploy) -> list[str]:

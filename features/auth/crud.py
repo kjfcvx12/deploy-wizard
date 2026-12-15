@@ -61,8 +61,8 @@ class Auth_Crud:
 
     # 리프레시 토큰 생성 - 원문이 아니라 해시만 받는다
     @staticmethod
-    async def crud_refresh_token_create(db:AsyncSession, u_id:int, family_id:str, token_hash:str, platform:str, expires_at:datetime) -> Refresh_Token:
-        db_token=Refresh_Token(u_id=u_id, family_id=family_id, token_hash=token_hash, platform=platform, expires_at=expires_at)
+    async def crud_refresh_token_create(db:AsyncSession, u_id:int, family_id:str, token_hash:str, platform:str, expires_at:datetime, device_label:str|None=None) -> Refresh_Token:
+        db_token=Refresh_Token(u_id=u_id, family_id=family_id, token_hash=token_hash, platform=platform, expires_at=expires_at, device_label=device_label)
         db.add(db_token)
         await db.flush()
         return db_token
@@ -103,6 +103,15 @@ class Auth_Crud:
                                 .values(revoked_at=now)
                                 .execution_options(synchronize_session=False))
         return result.rowcount
+
+
+    # 사용자의 살아 있는(폐기·만료 전) 리프레시 토큰 - 최근 것부터 (계열마다 맨 앞이 가장 최근 회전분)
+    @staticmethod
+    async def crud_refresh_token_list_live(db:AsyncSession, u_id:int, now:datetime) -> list[Refresh_Token]:
+        result=await db.execute(select(Refresh_Token)
+                                .filter(Refresh_Token.u_id == u_id, Refresh_Token.revoked_at.is_(None), Refresh_Token.expires_at > now)
+                                .order_by(Refresh_Token.r_t_id.desc()))
+        return list(result.scalars().all())
 
 
     # 개인 토큰 생성 - 원문이 아니라 해시와 끝 4자리만 받는다

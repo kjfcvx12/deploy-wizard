@@ -40,6 +40,7 @@ ENSURE_COLUMNS={
     "github_installations": ["u_id", "claim_verified_at"],
     "connections": ["u_id"],
     "users": ["server_aws_allowed", "display_nick"],
+    "refresh_tokens": ["device_label"],
     "deploy_databases": ["need_json"],
     "gallery_listings": ["screenshot_path"],
 }

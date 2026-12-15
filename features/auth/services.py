@@ -16,7 +16,7 @@ from features.auth import google
 from features.auth.google import Google_Auth_Error
 from features.auth.crud import Auth_Crud
 from features.auth.models import User
-from features.auth.scheme import LOGIN_PLATFORMS, Auth_Config_Read, Auth_Token, User_Read, Current_User, Api_Token_Create, Api_Token_Read, Api_Token_Issued, Nick_Read
+from features.auth.scheme import LOGIN_PLATFORMS, Auth_Config_Read, Auth_Token, User_Read, Current_User, Api_Token_Create, Api_Token_Read, Api_Token_Issued, Nick_Read, Session_Read
 
 # 로그인 (로그인 계획 Task 3) - Google id_token 으로 사용자를 찾거나 만들고, 액세스 JWT + 회전하는 리프레시 토큰을 준다
 # 토큰 원문·id_token·이메일은 로그·오류 문구에 싣지 않는다. 리프레시 토큰은 SHA-256 hex 만 저장한다
@@ -48,6 +48,8 @@ MESSAGE_NICK_FORBIDDEN="별명에 이메일·주소·토큰처럼 보이는 글�
 MESSAGE_PAT_MANAGE="개인 토큰으로는 개인 토큰을 관리할 수 없습니다. 로그인해서 관리해 주세요"
 MESSAGE_PAT_DELETE="개인 토큰으로는 계정을 삭제할 수 없습니다. 로그인한 앱이나 웹에서 삭제해 주세요"
 MESSAGE_PAT_NOT_FOUND="개인 토큰을 찾을 수 없습니다"
+MESSAGE_SESSION_NOT_FOUND="로그인 기기를 찾을 수 없습니다"
+MESSAGE_EXPORT_WAIT="내 데이터 내려받기는 1분에 한 번만 할 수 있습니다. {seconds}초 뒤에 다시 시도해 주세요"
 MESSAGE_JWT_KEY_MISSING="로그인 설정이 완료되지 않았습니다 (AUTH_JWT_KEY 확인)"
 MESSAGE_DELETE_CONFIRM="계정을 삭제하려면 confirm 에 true 를 보내야 합니다"
 MESSAGE_DELETE_BUSY="지금 다른 작업이 DB를 쓰고 있습니다. 잠시 뒤 다시 시도해 주세요"
@@ -57,6 +59,11 @@ MESSAGE_DELETE_ECR="남아 있는 ECR 이미지 저장소({names})도 AWS 콘솔
 MESSAGE_DELETE_DB="남아 있는 DB 자원({names})은 요금이 나갈 수 있어요. AWS 콘솔의 RDS·Secrets Manager 에서 직접 확인하고 지워 주세요"
 # 탈퇴한 사용자 행에 남기는 값 - 개인 정보 대신 (암호화 열은 NOT NULL 이라 비울 수 없다). 블라인드 인덱스는 사용자마다 달라 같은 Google 계정이 새 사용자로 다시 가입할 수 있다
 DELETED_VALUE="deleted"
+
+# 내 데이터 내려받기 간격 - 사용자당 1분에 한 번 (이 프로세스 메모리에만 둔다)
+EXPORT_INTERVAL=timedelta(minutes=1)
+EXPORT_LAST:dict[int, datetime]={}
+DEVICE_LABEL_MAX=60
 
 
 class Auth_Service:
@@ -133,12 +140,54 @@ class Auth_Service:
         return int(sub)
 
 
+    # User-Agent 를 기기 이름으로 줄인다 - "브라우저 · 운영체제" (앱은 "앱 · Android"), 모르면 None. 원문 UA·IP 는 남기지 않는다
+    @staticmethod
+    def services_auth_device_label(user_agent:str | None) -> str | None:
+        ua=(user_agent or "").strip()
+        if not ua:
+            return None
+
+        lower=ua.lower()
+        if "okhttp" in lower or "expo" in lower or "dalvik" in lower:
+            browser="앱"
+        elif "edg/" in lower or "edga/" in lower or "edgios/" in lower:
+            browser="Edge"
+        elif "opr/" in lower or "opera" in lower:
+            browser="Opera"
+        elif "firefox/" in lower or "fxios/" in lower:
+            browser="Firefox"
+        elif "samsungbrowser" in lower:
+            browser="Samsung Internet"
+        elif "chrome/" in lower or "crios/" in lower:
+            browser="Chrome"
+        elif "safari/" in lower:
+            browser="Safari"
+        else:
+            browser=None
+
+        if "android" in lower:
+            system="Android"
+        elif "iphone" in lower or "ipad" in lower or "ios" in lower:
+            system="iOS"
+        elif "windows" in lower:
+            system="Windows"
+        elif "mac os" in lower or "macintosh" in lower:
+            system="macOS"
+        elif "linux" in lower or "cros" in lower:
+            system="Linux"
+        else:
+            system=None
+
+        parts=[part for part in (browser, system) if part]
+        return " · ".join(parts)[:DEVICE_LABEL_MAX] if parts else None
+
+
     # 리프레시 토큰 발급 - 원문은 돌려주기만 하고 DB 에는 해시만 넣는다 (flush 까지)
     @staticmethod
-    async def services_auth_refresh_issue(db:AsyncSession, u_id:int, family_id:str, platform:str, now:datetime):
+    async def services_auth_refresh_issue(db:AsyncSession, u_id:int, family_id:str, platform:str, now:datetime, device_label:str|None=None):
         raw=REFRESH_PREFIX + py_secrets.token_urlsafe(32)
         db_token=await Auth_Crud.crud_refresh_token_create(db, u_id, family_id, token_hash(raw), platform,
-                                                         now + timedelta(days=settings.auth_refresh_days))
+                                                         now + timedelta(days=settings.auth_refresh_days), device_label)
         return db_token, raw
 
 
@@ -153,7 +202,7 @@ class Auth_Service:
 
     # Google 로그인 - 검증 -> 허용 목록 -> 사용자 찾기/만들기 -> 새 계열로 토큰 발급
     @staticmethod
-    async def services_auth_google_login(db:AsyncSession, id_token:str, platform:str) -> tuple[Auth_Token, str]:
+    async def services_auth_google_login(db:AsyncSession, id_token:str, platform:str, user_agent:str | None=None) -> tuple[Auth_Token, str]:
         try:
             # 1. Google 검증 (그 플랫폼의 클라이언트 ID 만 aud 로)
             try:
@@ -192,7 +241,8 @@ class Auth_Service:
                 db_user=await Auth_Crud.crud_user_update(db, db_user, profile)
 
             # 4. 새 계열의 리프레시 토큰
-            _, raw=await Auth_Service.services_auth_refresh_issue(db, db_user.u_id, py_secrets.token_hex(16), platform, now)
+            _, raw=await Auth_Service.services_auth_refresh_issue(db, db_user.u_id, py_secrets.token_hex(16), platform, now,
+                                                                Auth_Service.services_auth_device_label(user_agent))
 
             # 5. 액세스 토큰은 커밋 전에 - AUTH_JWT_KEY 가 없으면 여기서 503 으로 끝나고 아무것도 남지 않는다
             access_token=Auth_Service.services_auth_access_issue(db_user.u_id)
@@ -246,7 +296,7 @@ class Auth_Service:
                 raise expired
 
             # 4. 같은 계열의 새 토큰 + 회전 기록
-            new_token, raw=await Auth_Service.services_auth_refresh_issue(db, db_user.u_id, db_token.family_id, db_token.platform, now)
+            new_token, raw=await Auth_Service.services_auth_refresh_issue(db, db_user.u_id, db_token.family_id, db_token.platform, now, db_token.device_label)
             await Auth_Crud.crud_refresh_token_set_replaced_by(db, db_token.r_t_id, new_token.r_t_id)
 
             # 액세스 토큰은 커밋 전에 - 키가 없으면 503 으로 되돌려 옛 토큰이 그대로 살아 있다
@@ -287,6 +337,88 @@ class Auth_Service:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"로그아웃 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 로그인 기기 목록 - 살아 있는 계열마다 한 줄 (id=계열 번호, 기기 이름, 마지막 사용 = 가장 최근 회전 시각). IP·토큰은 없다
+    @staticmethod
+    async def services_auth_session_list(db:AsyncSession, u_id:int) -> list[Session_Read]:
+        tokens=await Auth_Crud.crud_refresh_token_list_live(db, u_id, Auth_Service.services_auth_now())
+        seen=set()
+        result=[]
+
+        for token in tokens:
+            if token.family_id in seen:
+                continue
+
+            seen.add(token.family_id)
+            result.append(Session_Read(id=token.family_id, device=token.device_label or "알 수 없는 기기", platform=token.platform, last_used_at=token.created_at))
+
+        return result
+
+
+    # 로그인 기기 끊기 - 내 계열만 폐기한다 (남의 것·없는 것은 404). 현재 기기를 끊으면 로그아웃과 같다
+    @staticmethod
+    async def services_auth_session_revoke(db:AsyncSession, u_id:int, session_id:str) -> dict:
+        try:
+            tokens=await Auth_Crud.crud_refresh_token_list_live(db, u_id, Auth_Service.services_auth_now())
+            if not any(token.family_id == session_id for token in tokens):
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_SESSION_NOT_FOUND)
+
+            await Auth_Crud.crud_refresh_token_revoke_family(db, session_id, Auth_Service.services_auth_now())
+            await db.commit()
+            return {"message": "이 기기의 로그인을 끊었습니다"}
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"로그인 기기 끊기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 내보내기 안의 모든 글자에 마스킹을 건다 - 키는 그대로, 값만
+    @staticmethod
+    def services_auth_export_mask(value):
+        if isinstance(value, str):
+            return mask_text(value)
+        if isinstance(value, list):
+            return [Auth_Service.services_auth_export_mask(item) for item in value]
+        if isinstance(value, dict):
+            return {key: Auth_Service.services_auth_export_mask(item) for key, item in value.items()}
+        return value
+
+
+    # 내 데이터 내려받기 - 내 배포(비밀·환경변수 값 없이)·내 갤러리 글·내가 쓴 의견·좋아요만. 남의 이메일·별명·토큰은 넣지 않는다. 사용자당 1분에 한 번 (429)
+    @staticmethod
+    async def services_auth_export(db:AsyncSession, u_id:int) -> dict:
+        # 다른 기능의 services 는 이 파일을 import 하므로 순환을 피하려고 여기서만 불러온다
+        from features.deploys.services import Deploy_Service
+        from features.gallery.services import Gallery_Service
+
+        try:
+            now=Auth_Service.services_auth_now()
+            last=EXPORT_LAST.get(u_id)
+            if last is not None and now - last < EXPORT_INTERVAL:
+                seconds=max(1, int((EXPORT_INTERVAL - (now - last)).total_seconds()) + 1)
+                raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=MESSAGE_EXPORT_WAIT.format(seconds=seconds),
+                                    headers={"Retry-After": str(seconds)})
+
+            nick=await Auth_Service.services_auth_nick_get(db, u_id)
+            db_user=await Auth_Crud.crud_user_get_by_u_id(db, u_id)
+            data={"exported_at": now.isoformat(),
+                  "user": {"nick": nick.nick, "created_at": db_user.created_at.isoformat() if db_user and db_user.created_at else None},
+                  "deploys": await Deploy_Service.services_deploy_export(db, u_id),
+                  "gallery": await Gallery_Service.services_gallery_export(db, u_id)}
+            EXPORT_LAST[u_id]=now
+            return Auth_Service.services_auth_export_mask(data)
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"내 데이터 내려받기 실패 :{mask_text(str(e))[:200]}")
 
 
     # 내 정보 - 없거나 탈퇴한 사용자면 401

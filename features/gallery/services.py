@@ -550,6 +550,23 @@ class Gallery_Service:
                                 detail=f"내 글 통계 조회 실패 :{mask_text(str(e))[:200]}")
 
 
+    # 내 데이터 내려받기용 갤러리 기록 - 내 글(좋아요·접속자 수 포함)·내가 쓴 의견·내가 누른 좋아요. 남의 글에는 번호만 남기고 남의 별명·이메일은 넣지 않는다
+    @staticmethod
+    async def services_gallery_export(db:AsyncSession, u_id:int) -> dict:
+        listings=await Gallery_Crud.crud_listing_list_by_owner(db, u_id)
+        g_l_ids=[row.g_l_id for row in listings]
+        likes=await Gallery_Crud.crud_like_counts(db, g_l_ids)
+        views=await Gallery_Crud.crud_view_counts(db, g_l_ids)
+        feedbacks=await Gallery_Crud.crud_feedback_list_by_user(db, u_id)
+        liked=await Gallery_Crud.crud_like_list_by_user(db, u_id)
+        return {"listings": [{"g_l_id": row.g_l_id, "d_id": row.d_id, "title": row.title, "description": row.description, "hidden": row.hidden_at is not None,
+                              "like_count": likes[row.g_l_id], "view_count": views[row.g_l_id],
+                              "published_at": row.published_at.isoformat() if row.published_at else None} for row in listings],
+                "feedbacks": [{"f_id": row.f_id, "g_l_id": row.g_l_id, "kind": row.kind, "body": row.body, "status": row.status,
+                               "created_at": row.created_at.isoformat() if row.created_at else None} for row in feedbacks],
+                "likes": [{"g_l_id": row.g_l_id, "created_at": row.created_at.isoformat() if row.created_at else None} for row in liked]}
+
+
     # 게시 폼 초안 - 리드미가 있으면 제목=앱 이름, 설명=첫 글 문단, 없으면 저장소 이름. 내 배포가 아니면 404
     @staticmethod
     async def services_gallery_prefill(db:AsyncSession, d_id:int, u_id:int) -> Prefill_Draft:

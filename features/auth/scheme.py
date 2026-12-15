@@ -36,6 +36,14 @@ class Auth_Config_Read(BaseModel):
     pat_max_days: int
 
 
+# 로그인 기기 한 줄 - IP·토큰은 없다 (id 는 끊을 때 쓰는 계열 번호)
+class Session_Read(BaseModel):
+    id: str
+    device: str
+    platform: str
+    last_used_at: datetime
+
+
 # 앱은 본문에 refresh_token 을 넣고, 웹은 비워 두면 쿠키(dw_refresh)를 쓴다
 class Auth_Refresh_Request(BaseModel):
     refresh_token: str | None = None

@@ -50,6 +50,8 @@ class Refresh_Token(Base):
     revoked_at: Mapped[Optional[datetime]] = mapped_column(TIMESTAMP)
     # 회전으로 이 토큰을 대신한 새 토큰의 r_t_id
     replaced_by: Mapped[Optional[int]] = mapped_column()
+    # 기기 이름 - 로그인 때의 User-Agent 를 "Chrome · Windows" 꼴로 줄인 것 (IP 는 저장하지 않는다). 회전해도 이어 받는다. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    device_label: Mapped[Optional[str]] = mapped_column(String(60))
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
 
