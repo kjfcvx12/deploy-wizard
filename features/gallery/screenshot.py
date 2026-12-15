@@ -1,5 +1,6 @@
 import io
 import ipaddress
+import os
 import shutil
 import socket
 import tempfile
@@ -61,6 +62,8 @@ def screenshot_capture(url:str, out_path:Path, runner=proc_run, resolver=socket.
 
     name=f"dw-shot-{uuid.uuid4().hex[:12]}"
     work_dir=Path(tempfile.mkdtemp(prefix="dw-shot-"))
+    # 컨테이너 안 비특권 사용자가 쓸 수 있게 - 이 임시 폴더에는 찍은 파일 하나만 들어간다
+    os.chmod(work_dir, 0o777)
 
     try:
         # 검사한 IP 로 DNS 를 고정한다 - 컨테이너가 다시 해석하며 사설 주소로 바뀌는 것을 막는다

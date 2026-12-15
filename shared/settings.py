@@ -54,7 +54,7 @@ class Settings(BaseSettings):
     # 갤러리 화면(스크린샷) 저장 폴더, 자동 캡처 켜기(기본 꺼짐 - 서버에 이미지를 받은 뒤 켠다), 캡처 컨테이너 이미지
     gallery_dir:str=Field("./data/gallery", alias="GALLERY_DIR")
     screenshot_enabled:bool=Field(False, alias="SCREENSHOT_ENABLED")
-    screenshot_image:str=Field("mcr.microsoft.com/playwright:v1.49.1-jammy", alias="SCREENSHOT_IMAGE")
+    screenshot_image:str=Field("dw-screenshot:1", alias="SCREENSHOT_IMAGE")
     build_timeout_official:int=Field(900, alias="BUILD_TIMEOUT_OFFICIAL")
     build_timeout_experimental:int=Field(1800, alias="BUILD_TIMEOUT_EXPERIMENTAL")
     fix_limit_official:int=Field(2, alias="FIX_LIMIT_OFFICIAL")
