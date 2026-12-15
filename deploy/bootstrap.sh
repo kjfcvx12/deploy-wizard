@@ -14,6 +14,8 @@ fi
 
 # 기본 패키지 (Docker, git, Node 22 - Vite 가 Node 20.19 이상을 요구, Python)
 dnf install -y docker git nodejs22 nodejs22-npm python3.12 python3.12-pip
+# 기본 node 를 22 로 (alternatives 가 18 을 가리킨다)
+alternatives --set node /usr/bin/node-22
 systemctl enable --now docker
 
 # 전용 사용자 (docker 그룹)
