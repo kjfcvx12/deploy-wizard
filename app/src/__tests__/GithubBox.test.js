@@ -71,7 +71,7 @@ describe('GitHub 상자 - 연결 전', () => {
     expect(screen.getByText('GitHub 계정')).toBeTruthy()
     expect(screen.getByText('연결 안 됨')).toBeTruthy()
     expect(screen.queryByText(/아직 GitHub 연결 전입니다/)).toBeNull()
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
     expect(screen.queryByText('연결 확인')).toBeNull()
     expect(screen.queryByText('연결 해제')).toBeNull()
     expect(screen.queryByText('이미 연결한 계정에서 고르기')).toBeNull()
@@ -99,12 +99,12 @@ describe('GitHub 상자 - 연결 전', () => {
   test('계정 추가 - 블록 번호로 설치 주소를 받아 한 번 열고 안내를 띄운다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(setNotice).toHaveBeenLastCalledWith(NOTICE))
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledWith(1)
     expect(Linking.openURL).toHaveBeenCalledTimes(1)
     expect(Linking.openURL).toHaveBeenCalledWith(INSTALL_OPENED)
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
   })
 
   test.each([
@@ -119,7 +119,7 @@ describe('GitHub 상자 - 연결 전', () => {
   ])('설치 시작 주소 열기 규칙 - %s', async (_label, url, opens) => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     if (opens) {
       await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(url))
       expect(setNotice).toHaveBeenLastCalledWith(NOTICE)
@@ -132,7 +132,7 @@ describe('GitHub 상자 - 연결 전', () => {
   test('열 수 없는 주소는 오류 글에 주소(티켓)를 싣지 않는다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: '//evil.example.com/x?t=SECRET-TICKET' })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
     expect(screen.queryByText(/SECRET-TICKET/)).toBeNull()
   })
@@ -140,43 +140,43 @@ describe('GitHub 상자 - 연결 전', () => {
   test('https 가 아닌 주소는 열지 않고 알린다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: 'http://github.com/apps/x/installations/new' })
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
     expect(Linking.openURL).not.toHaveBeenCalled()
     expect(setNotice).not.toHaveBeenCalledWith(NOTICE)
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
   })
 
   test('브라우저 열기에 실패해도 알리고 버튼을 푼다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     Linking.openURL.mockRejectedValue(new Error('no browser'))
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     expect(await screen.findByText('주소를 열 수 없습니다')).toBeTruthy()
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
   })
 
   test('503 (앱 미등록) 이면 서버 메시지를 그대로 보이고 버튼을 푼다', async () => {
     accountApi.getGithubInstallUrl.mockRejectedValue(new Error('GitHub App이 등록되지 않았습니다.'))
     await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     expect(await screen.findByText('GitHub App이 등록되지 않았습니다.')).toBeTruthy()
     expect(Linking.openURL).not.toHaveBeenCalled()
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
   })
 
   test('요청이 끝나기 전에는 모든 버튼이 잠기고 두 번 눌러도 한 번만 부른다', async () => {
     let resolve
     accountApi.getGithubInstallUrl.mockReturnValue(new Promise((r) => { resolve = r }))
     await show(blockOf(null), [gh({ g_id: 9 })])
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledTimes(1)
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeDisabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeDisabled()
     expect(btn('운영 계정 GitHub 이미 연결한 계정에서 고르기')).toBeDisabled()
     await act(async () => { resolve({ url: INSTALL }) })
     expect(Linking.openURL).toHaveBeenCalledTimes(1)
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
   })
 })
 
@@ -186,7 +186,7 @@ describe('GitHub 상자 - 연결됨', () => {
     expect(screen.getByText('kjfcvx12')).toBeTruthy()
     expect(screen.getByText('조직 · 선택한 레포')).toBeTruthy()
     expect(screen.getByText('연결됨')).toBeTruthy()
-    expect(btn('운영 계정 GitHub 계정 추가')).toBeEnabled()
+    expect(btn('운영 계정 GitHub 계정 연결')).toBeEnabled()
     expect(btn('운영 계정 GitHub 연결 확인')).toBeEnabled()
     expect(btn('운영 계정 GitHub 연결 해제')).toBeEnabled()
   })
@@ -245,7 +245,7 @@ describe('GitHub 상자 - 연결됨', () => {
   test('이미 설치된 블록에서 계정 추가는 블록 번호 없이 주소를 받는다 (웹과 같다) 그리고 고르기 안내를 덧붙인다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     await show(blockOf(gh()))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(Linking.openURL).toHaveBeenCalledWith(INSTALL_OPENED))
     expect(accountApi.getGithubInstallUrl).toHaveBeenCalledWith(null)
     expect(setNotice.mock.calls.at(-1)[0]).toBe(`${NOTICE} 새 계정을 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요.`)
@@ -316,7 +316,7 @@ describe('GitHub 상자 - 설치 뒤 돌아왔을 때 자동 확인', () => {
   const start = async (block) => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     const view = await show(block)
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.stringContaining(NOTICE)))
     return view
   }
@@ -370,7 +370,7 @@ describe('GitHub 상자 - 설치 뒤 돌아왔을 때 자동 확인', () => {
   test('주소 열기가 거절되면 기다리지 않는다 (https 아님)', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: 'ftp://x' })
     const view = await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await screen.findByText('주소를 열 수 없습니다')
     await view.rerender(el(blockOf(gh())))
     expect(accountApi.checkGithub).not.toHaveBeenCalled()
@@ -392,7 +392,7 @@ describe('GitHub 상자 - 설치 뒤 돌아왔을 때 자동 확인', () => {
     accountApi.checkGithub.mockResolvedValue(CHECK)
     const wrap = (b) => <StrictMode>{el(b)}</StrictMode>
     const view = await render(wrap(blockOf(null)))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(setNotice).toHaveBeenCalledWith(NOTICE))
     await view.rerender(wrap(blockOf(gh())))
     await waitFor(() => expect(accountApi.checkGithub).toHaveBeenCalledTimes(1))
@@ -416,7 +416,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
   const start = async (block, tick = 0) => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     const view = await render(el(block, [], tick))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(setNotice).toHaveBeenCalledWith(expect.stringContaining(NOTICE)))
     return view
   }
@@ -468,7 +468,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
   test('열기가 거절되면 기다리지 않으므로 돌아와도 안내하지 않는다', async () => {
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: 'ftp://x' })
     const view = await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await screen.findByText('주소를 열 수 없습니다')
     await view.rerender(el(blockOf(null), [], 1))
     expect(setNotice).not.toHaveBeenCalledWith(NOT_YET)
@@ -480,7 +480,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     accountApi.checkGithub.mockResolvedValue(CHECK)
     const view = await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(Linking.openURL).toHaveBeenCalledTimes(1))
     // 아직 openURL 이 끝나지 않았는데 앱이 돌아와 목록에 설치가 생겼다
     await view.rerender(el(blockOf(gh()), [], 1))
@@ -495,7 +495,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
     Linking.openURL.mockReturnValue(new Promise((r) => { resolveOpen = r }))
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     const view = await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await waitFor(() => expect(Linking.openURL).toHaveBeenCalledTimes(1))
     await view.rerender(el(blockOf(null), [], 1))
     await act(async () => { resolveOpen(true) })
@@ -506,7 +506,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
     Linking.openURL.mockRejectedValue(new Error('no browser'))
     accountApi.getGithubInstallUrl.mockResolvedValue({ url: INSTALL })
     const view = await show(blockOf(null))
-    await fireEvent.press(btn('운영 계정 GitHub 계정 추가'))
+    await fireEvent.press(btn('운영 계정 GitHub 계정 연결'))
     await screen.findByText('주소를 열 수 없습니다')
     await view.rerender(el(blockOf(gh()), [], 1))
     expect(accountApi.checkGithub).not.toHaveBeenCalled()
@@ -516,7 +516,7 @@ describe('GitHub 상자 - 돌아왔는데 설치가 없을 때 (최종 검토 2,
 describe('GitHub 상자 - 접근성과 터치 크기', () => {
   test('모든 버튼 이름에 블록 이름이 들어 있고 높이는 44 이상이다', async () => {
     await show(blockOf(gh(), 1, '내 블록'), [gh({ g_id: 6, account_login: 'o' })])
-    const names = ['GitHub 계정 추가', 'GitHub 연결 확인', 'GitHub 이미 연결한 계정에서 고르기', 'GitHub 연결 해제']
+    const names = ['GitHub 계정 연결', 'GitHub 연결 확인', 'GitHub 이미 연결한 계정에서 고르기', 'GitHub 연결 해제']
     for (const n of names) {
       const b = screen.getByRole('button', { name: `내 블록 ${n}` })
       expect(StyleSheet.flatten(b.props.style).minHeight).toBeGreaterThanOrEqual(44)

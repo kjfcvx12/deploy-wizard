@@ -478,7 +478,7 @@ export default function AccountsPage() {
                 picked={awsPicked}
                 onPick={() => setAws(block.c_id, account.a_id)}
                 busy={busy}
-                left={<button className={block.aws ? '' : 'primary'} onClick={() => addAws(block)} disabled={busy}>계정 추가</button>}
+                left={<button className={block.aws ? '' : 'primary'} onClick={() => addAws(block)} disabled={busy}>계정 연결</button>}
                 center={account?.status === 'pending'
                   ? <button onClick={() => openResumeDialog(account)} disabled={busy}>역할 ARN 입력</button>
                   : <button onClick={() => verifyAws(account.a_id)} disabled={busy || !account}>{account?.status === 'invalid' ? '다시 확인' : '연결 확인'}</button>}
@@ -529,7 +529,7 @@ export default function AccountsPage() {
                 picked={githubPicked}
                 onPick={() => setGithub(block.c_id, github.g_id)}
                 busy={busy}
-                left={<button className={block.github ? '' : 'primary'} onClick={() => connectGithub(block.github ? null : block.c_id)} disabled={busy}>계정 추가</button>}
+                left={<button className={block.github ? '' : 'primary'} onClick={() => connectGithub(block.github ? null : block.c_id)} disabled={busy}>계정 연결</button>}
                 center={<button onClick={() => verifyGithub(github.g_id)} disabled={busy || !github}>연결 확인</button>}
                 right={<button className="danger" onClick={() => setGithub(block.c_id, null)} disabled={busy || !githubPicked}>연결 해제</button>}
               >

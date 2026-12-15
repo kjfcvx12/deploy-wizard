@@ -279,7 +279,7 @@ export default function AwsBox({ block, connections, awsAccounts, templateStatus
       )}
 
       <View style={styles.actions}>
-        <Button label="계정 추가" accessibilityLabel={`${L} AWS 계정 추가`} variant={account ? 'default' : 'primary'} onPress={add} disabled={busy} />
+        <Button label="계정 연결" accessibilityLabel={`${L} AWS 계정 연결`} variant={account ? 'default' : 'primary'} onPress={add} disabled={busy} />
         {account?.status === 'pending' && <Button label="역할 ARN 입력" accessibilityLabel={`${L} AWS 역할 ARN 입력`} onPress={resume} disabled={busy} />}
         {!!account && account.status !== 'pending' && (
           <Button
