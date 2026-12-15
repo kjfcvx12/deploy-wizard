@@ -9,6 +9,9 @@ export const authApi = {
   logout: () => request('/api/auth/logout', { method: 'POST', auth: false }),
 
   getMe: () => request('/api/me'),
+  // 갤러리 별명 - 비우면(null) 자동 별명으로 되돌린다
+  getNick: () => request('/api/me/nick'),
+  putNick: (nick) => request('/api/me/nick', { method: 'PUT', body: { nick } }),
   deleteMe: () => request('/api/me', { method: 'DELETE', body: { confirm: true } }),
 
   listTokens: () => request('/api/auth/tokens'),

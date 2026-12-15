@@ -370,3 +370,109 @@ test('galleryApi.screenshotUpload: sends raw file with its content type', async 
     globalThis.fetch = realFetch
   }
 })
+
+const social = await import('../../features/gallery/ui/logic.js')
+
+test('listQuery: default sort and empty search are omitted, values are clipped and encoded', () => {
+  assert.equal(social.listQuery({}), '')
+  assert.equal(social.listQuery({ sort: 'latest', q: '  ' }), '')
+  assert.equal(social.listQuery({ sort: 'likes' }), 'sort=likes')
+  assert.equal(social.listQuery({ sort: 'bad' }), '')
+  assert.equal(social.listQuery({ after: 5, q: ' 날씨 앱 ' }), 'after=5&q=%EB%82%A0%EC%94%A8+%EC%95%B1')
+  assert.equal(social.listQuery({ sort: 'views', offset: 20, q: 'a&b=c' }), 'sort=views&q=a%26b%3Dc&offset=20')
+  assert.equal(social.listQuery({ offset: 0 }), '')
+  assert.equal(new URLSearchParams(social.listQuery({ q: 'x'.repeat(100) })).get('q').length, 60)
+})
+
+test('nextPage: latest pages by after, likes/views by offset', () => {
+  const cards = [{ g_l_id: 9 }, { g_l_id: 4 }]
+  assert.deepEqual(social.nextPage(cards, 'latest'), { after: 4 })
+  assert.deepEqual(social.nextPage(cards, undefined), { after: 4 })
+  assert.deepEqual(social.nextPage(cards, 'likes'), { offset: 2 })
+  assert.deepEqual(social.nextPage(cards, 'views'), { offset: 2 })
+  assert.equal(social.nextPage([], 'likes'), null)
+  assert.equal(social.nextPage(null, 'latest'), null)
+})
+
+test('search and sort helpers', () => {
+  assert.equal(social.normalizeSort('likes'), 'likes')
+  assert.equal(social.normalizeSort('x'), 'latest')
+  assert.equal(social.clipSearch('가'.repeat(70)).length, 60)
+  assert.equal(social.clipSearch(null), '')
+  assert.equal(social.emptyListText('abc'), '검색 결과가 없습니다.')
+  assert.equal(social.emptyListText(''), '아직 공개된 서비스가 없습니다.')
+})
+
+test('card social text: nick, counts, published date', () => {
+  assert.equal(social.authorText(' 익명-ab12c '), '익명-ab12c')
+  assert.equal(social.authorText(''), '익명')
+  assert.equal(social.authorText(undefined), '익명')
+  assert.equal(social.likeCountText(4), '좋아요 4')
+  assert.equal(social.likeCountText(-1), '좋아요 0')
+  assert.equal(social.viewCountText(31), '접속 31')
+  assert.equal(social.viewCountText('x'), '접속 0')
+  assert.match(social.publishedText('2026-12-12T09:00:00Z'), /^\d+월 \d+일 게시$/)
+  assert.equal(social.publishedText(null), '')
+})
+
+test('like: optimistic toggle, server result wins, own post and signed-out cannot like', () => {
+  const off = { g_l_id: 1, liked_by_me: false, like_count: 2 }
+  const on = { g_l_id: 1, liked_by_me: true, like_count: 3 }
+  assert.deepEqual(social.optimisticLike(off), on)
+  assert.deepEqual(social.optimisticLike(on), off)
+  assert.equal(social.optimisticLike({ liked_by_me: true, like_count: 0 }).like_count, 0)
+  assert.deepEqual(social.applyLikeResult(on, { liked: true, like_count: 5 }), { ...on, like_count: 5 })
+  assert.equal(social.applyLikeResult(on, { liked: 'x' }), on)
+  assert.equal(social.applyLikeResult(on, null), on)
+  assert.equal(social.canLike(off, true), true)
+  assert.equal(social.canLike({ ...off, is_owner: true }, true), false)
+  assert.equal(social.canLike(off, false), false)
+  assert.deepEqual(social.replaceCard([off, { g_l_id: 2 }], on), [on, { g_l_id: 2 }])
+  assert.equal(social.likeErrorText({ status: 409 }), '내 서비스에는 좋아요를 누를 수 없습니다')
+  assert.match(social.likeErrorText({ status: 404 }), /가려진/)
+  assert.match(social.likeErrorText({ status: 401 }), /로그인/)
+  assert.equal(social.likeErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
+})
+
+test('recapture: error texts and polling decisions', () => {
+  assert.equal(social.recaptureErrorText({ status: 429, message: '화면 다시 찍기는 1분에 한 번만 할 수 있습니다. 42초 뒤에 다시 시도해 주세요' }), '요청이 너무 많습니다. 42초 뒤에 다시 시도해 주세요')
+  assert.equal(social.recaptureErrorText({ status: 409, message: '이 서버는 자동 화면 찍기가 꺼져 있습니다. 화면을 직접 올려 주세요' }), '이 서버는 자동 화면 찍기가 꺼져 있습니다. 화면을 직접 올려 주세요')
+  assert.match(social.recaptureErrorText({ status: 409, message: '요청 실패 (409)' }), /직접 올려/)
+  assert.match(social.recaptureErrorText({ status: 403 }), /주인/)
+  assert.equal(social.recaptureErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
+  const a = '/api/gallery/3/screenshot?v=1'
+  const b = '/api/gallery/3/screenshot?v=2'
+  assert.equal(social.screenshotChanged(a, b), true)
+  assert.equal(social.screenshotChanged(a, a), false)
+  assert.equal(social.screenshotChanged(null, b), true)
+  assert.equal(social.screenshotChanged(a, null), false)
+  assert.equal(social.screenshotChanged(a, 'javascript:1'), false)
+  assert.equal(social.shouldPollRecapture(a, a, 0), true)
+  assert.equal(social.shouldPollRecapture(a, a, 10), false)
+  assert.equal(social.shouldPollRecapture(a, b, 0), false)
+})
+
+test('canOwnerEdit: needs signed in and owner_deploy_id', () => {
+  assert.equal(social.canOwnerEdit({ owner_deploy_id: 7 }, true), true)
+  assert.equal(social.canOwnerEdit({ owner_deploy_id: 7 }, false), false)
+  assert.equal(social.canOwnerEdit({ owner_deploy_id: null }, true), false)
+  assert.equal(social.canOwnerEdit(null, true), false)
+})
+
+test('galleryApi: sort, search, offset, like and recapture paths', async () => {
+  const calls = await withFetch(async () => {
+    await galleryApi.list(undefined, { sort: 'likes', q: '앱' })
+    await galleryApi.list(undefined, { sort: 'views', offset: 20 })
+    await galleryApi.list(5, { sort: 'latest', q: 'a b' })
+    await galleryApi.like(3)
+    await galleryApi.recapture(3)
+  })
+  assert.deepEqual(calls.map((c) => [c.init.method || 'GET', c.path]), [
+    ['GET', '/api/gallery?sort=likes&q=%EC%95%B1'],
+    ['GET', '/api/gallery?sort=views&offset=20'],
+    ['GET', '/api/gallery?after=5&q=a+b'],
+    ['POST', '/api/gallery/3/like'],
+    ['POST', '/api/gallery/3/recapture'],
+  ])
+  await assert.rejects(() => galleryApi.like('x'), /번호/)
+})

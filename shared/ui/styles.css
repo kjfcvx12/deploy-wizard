@@ -722,6 +722,19 @@ dialog p { overflow-wrap: anywhere; }
 .gallery-empty { padding: 32px 0; text-align: center; }
 .gallery-error { display: grid; gap: 4px; justify-items: start; }
 .gallery-more { display: grid; gap: 8px; margin-top: 12px; justify-items: center; }
+/* 갤러리 검색·정렬·좋아요 - 좁은 화면에서는 검색칸이 윗줄, 정렬이 아랫줄 */
+.gallery-tools { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 12px; }
+.gallery-search { flex: 1 1 200px; min-width: 0; }
+.gallery-sort { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.gallery-social { align-items: center; margin-bottom: 8px; }
+.gallery-social > * { min-width: 0; overflow-wrap: anywhere; }
+.gallery-like { position: relative; z-index: 1; padding: 3px 12px; }
+.gallery-like.on { color: var(--err); border-color: var(--err); }
+.owner-tools { margin-bottom: 16px; }
+.owner-tools > h2 { margin: 0 0 4px; }
+.me-nick .row { gap: 8px; align-items: center; }
+.me-nick input[type="text"] { flex: 1 1 200px; min-width: 0; }
+.me-nick .small { overflow-wrap: anywhere; }
 .fb-list, .fb-replies { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .fb-replies { margin-top: 12px; padding-left: 16px; border-left: 2px solid var(--border); }
 .fb-item { min-width: 0; }
@@ -748,5 +761,6 @@ dialog p { overflow-wrap: anywhere; }
   .gallery-meta .gallery-open, .gallery-actions .link-button { min-height: 40px; width: auto; }
   .gallery-actions button, .fb-actions button { min-height: 40px; }
   .fb-replies { padding-left: 10px; }
+  .gallery-like, .gallery-search, .gallery-sort, .me-nick button { min-height: 40px; }
   .fb-kind { min-height: 40px; }
 }

@@ -1,9 +1,10 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 
 import { useAuth } from './AuthProvider.jsx'
 import MeGuard from './MeGuard.jsx'
-import { logoutFailedFromState, retryLogoutDisabled, safePictureUrl } from './authLogic.js'
+import { authApi } from './api.js'
+import { NICK_MAX, logoutFailedFromState, nickErrorText, nickToSend, retryLogoutDisabled, safePictureUrl, validateNick } from './authLogic.js'
 import { useLogout } from './useLogout.js'
 
 const LOGOUT_FAILED_TEXT = '서버에서 로그아웃하지 못했습니다. 연결되면 다시 로그아웃해 주세요.'
@@ -72,6 +73,8 @@ function MeMenu({ user }) {
         </div>
       </section>
 
+      <NickCard />
+
       <nav className="card me-menu" aria-label="내 정보 메뉴">
         {ME_MENU.map((item) => (
           <Link key={item.to} className="me-menu-item" to={item.to}>
@@ -81,5 +84,95 @@ function MeMenu({ user }) {
         ))}
       </nav>
     </>
+  )
+}
+
+// 갤러리 별명 - 지금 별명(자동이면 자동이라고 표시)을 보이고 저장·초기화한다. 별명은 여기서만 고친다 (갤러리 화면에는 입력이 없다)
+function NickCard() {
+  const [nick, setNick] = useState(null)
+  const [isCustom, setIsCustom] = useState(false)
+  const [value, setValue] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [notice, setNotice] = useState('')
+  const [loadFailed, setLoadFailed] = useState(false)
+  const alive = useRef(true)
+  const sending = useRef(false)
+
+  useEffect(() => {
+    alive.current = true
+    return () => { alive.current = false }
+  }, [])
+
+  // 서버가 준 별명을 화면에 반영한다 - 자동 별명이면 입력칸은 비워 둔다
+  const apply = (data) => {
+    setNick(data.nick)
+    setIsCustom(data.is_custom === true)
+    setValue(data.is_custom === true ? data.nick : '')
+  }
+
+  // 내 별명을 받는다
+  const load = async () => {
+    setLoadFailed(false)
+    try {
+      const data = await authApi.getNick()
+      if (alive.current) apply(data)
+    } catch (e) {
+      if (alive.current) setLoadFailed(true)
+    }
+  }
+
+  useEffect(() => { load() }, [])
+
+  // 저장·초기화 - 한 번에 하나만. reset 이면 null 을 보내 자동 별명으로 되돌린다
+  const send = async (reset) => {
+    if (sending.current) return
+    const problem = reset ? null : validateNick(value)
+    if (problem) {
+      setNotice('')
+      setError(problem)
+      return
+    }
+    sending.current = true
+    setBusy(true)
+    setError('')
+    setNotice('')
+    try {
+      const data = await authApi.putNick(reset ? null : nickToSend(value))
+      if (!alive.current) return
+      apply(data)
+      setNotice(data.is_custom ? '별명을 저장했습니다.' : '자동 별명으로 되돌렸습니다.')
+    } catch (e) {
+      if (alive.current) setError(nickErrorText(e))
+    } finally {
+      sending.current = false
+      if (alive.current) setBusy(false)
+    }
+  }
+
+  return (
+    <section className="card me-nick" aria-label="갤러리 별명">
+      <h2>갤러리 별명</h2>
+      {loadFailed && (
+        <>
+          <p className="notice err" role="alert">별명을 불러오지 못했습니다.</p>
+          <div className="row"><button type="button" onClick={load}>다시 시도</button></div>
+        </>
+      )}
+      {!loadFailed && nick === null && <p className="muted small">불러오는 중…</p>}
+      {!loadFailed && nick !== null && (
+        <form onSubmit={(e) => { e.preventDefault(); send(false) }}>
+          <p className="small">{`지금 별명: ${nick}${isCustom ? '' : ' (자동)'}`}</p>
+          <label htmlFor="me-nick-input" className="small muted">갤러리에 게시자로 보이는 이름 (2~20자, 비우면 자동 별명)</label>
+          <div className="row">
+            <input id="me-nick-input" type="text" value={value} maxLength={NICK_MAX} disabled={busy} autoComplete="off" onChange={(e) => setValue(e.target.value)} />
+            <button type="submit" className="primary" disabled={busy}>{busy ? '저장하는 중…' : '저장'}</button>
+            <button type="button" onClick={() => send(true)} disabled={busy || !isCustom}>초기화</button>
+          </div>
+        </form>
+      )}
+      {notice && <p className="notice ok" role="status">{notice}</p>}
+      {error && <p className="notice err" role="alert">{error}</p>}
+    </section>
   )
 }

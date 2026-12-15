@@ -14,7 +14,7 @@ import UnpublishDialog from './UnpublishDialog.jsx'
 
 // 배포 상세의 갤러리 공개 카드 - 공개 켜기·수정·끄기. 로그인하지 않았으면 서버를 부르지 않는다
 // 내 공개 상태는 열릴 때와 로그인 상태가 바뀔 때 한 번만 받는다(폴링 없음). 부모가 배포 번호를 key 로 걸어 번호가 바뀌면 새로 만든다
-export default function PublishCard({ deploy }) {
+export default function PublishCard({ deploy, onChanged }) {
   const d_id = deploy.d_id
   const location = useLocation()
   const { config, status } = useAuth()
@@ -122,6 +122,7 @@ export default function PublishCard({ deploy }) {
       await action()
       if (alive.current) done()
       await load()
+      if (alive.current) onChanged?.()
       return true
     } catch (e) {
       if (alive.current) setError(toText(e))

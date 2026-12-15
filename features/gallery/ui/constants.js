@@ -16,3 +16,17 @@ export const SCREENSHOT_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image
 export const SCREENSHOT_MAX_BYTES = 1024 * 1024
 export const SCREENSHOT_POLL_MS = 3000
 export const SCREENSHOT_POLL_MAX = 10
+
+// 검색·정렬 - 검색어 상한은 서버와 같고(60자), 입력을 멈추고 이 시간(ms)이 지나면 목록을 다시 받는다
+export const SEARCH_MAX = 60
+export const SEARCH_DEBOUNCE_MS = 400
+export const SORTS = Object.freeze([
+  { value: 'latest', label: '최신순' },
+  { value: 'likes', label: '좋아요순' },
+  { value: 'views', label: '접속자순' },
+])
+export const DEFAULT_SORT = 'latest'
+
+// 화면 다시 찍기 뒤 새 화면이 오는지 다시 받아 보는 간격·횟수(약 30초)
+export const RECAPTURE_POLL_MS = 3000
+export const RECAPTURE_POLL_MAX = 10

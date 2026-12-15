@@ -327,3 +327,27 @@ export async function copyText(text, clipboard) {
     return false
   }
 }
+
+// 갤러리 별명 글자 수 - 서버(features/auth)와 같다
+export const NICK_MIN = 2
+export const NICK_MAX = 20
+
+// 별명 입력 검사 - 비우면 자동 별명으로 되돌리는 것이라 통과, 적었다면 앞뒤 공백을 떼고 2~20자
+export function validateNick(value) {
+  const text = typeof value === 'string' ? value.trim() : ''
+  if (text === '') return null
+  const length = [...text].length
+  if (length < NICK_MIN || length > NICK_MAX) return `별명은 ${NICK_MIN}~${NICK_MAX}자로 적어 주세요`
+  return null
+}
+
+// 별명을 서버로 보낼 값 - 비우면 null(자동 별명으로 되돌림)
+export const nickToSend = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null)
+
+// 별명 오류 문구 - 서버가 준 한국어 400 문구를 그대로, 연결 실패는 공통 안내, 그 밖은 기본
+export function nickErrorText(error) {
+  if (error?.status === 0) return NETWORK_ERROR_TEXT
+  const message = typeof error?.message === 'string' ? error.message.trim() : ''
+  if (error?.status === 400 && message) return message
+  return '별명을 저장하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
+}

@@ -9,12 +9,14 @@ import { isValidId } from '@shared/ui/isValidId.js'
 import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
 
 import { galleryApi } from './api.js'
+import { RECAPTURE_POLL_MS } from './constants.js'
 import FeedbackForm from './FeedbackForm.jsx'
 import FeedbackItem from './FeedbackItem.jsx'
 import ScreenshotView from './ScreenshotView.jsx'
 import HideDialog from './HideDialog.jsx'
+import OwnerTools from './OwnerTools.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
-import { canOpen, canReportListing, canWrite, errorText, feedbackCountText, stateBadgeClass, stateLabel } from './logic.js'
+import { applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, likeErrorText, likeCountText, optimisticLike, publishedText, screenshotChanged, shouldPollRecapture, stateBadgeClass, stateLabel, viewCountText } from './logic.js'
 import ReportDialog from './ReportDialog.jsx'
 
 const NOT_FOUND_TEXT = '공개된 서비스가 없습니다. 주인이 공개를 껐거나 신고로 가려졌을 수 있습니다.'
@@ -45,6 +47,9 @@ function GalleryDetailInner({ g_l_id }) {
   const [target, setTarget] = useState(null)
   const [reportError, setReportError] = useState('')
   const [hideTarget, setHideTarget] = useState(null)
+  // 화면 다시 찍기를 기다리는 중이면 { before(처음 화면 주소), tries } - 아니면 null
+  const [recap, setRecap] = useState(null)
+  const likeRef = useRef(false)
   const alive = useRef(true)
   const loadSeq = useRef(0)
   const busyRef = useRef(false)
@@ -84,6 +89,46 @@ function GalleryDetailInner({ g_l_id }) {
 
   // 처음 열 때와 로그인 상태가 바뀔 때 받는다 (내 의견·주인 표시가 달라진다)
   useEffect(() => { load() }, [signedIn])
+
+  // 다시 찍은 화면이 왔는지 3초 간격으로 몇 번 다시 받아 본다 (약 30초) - 오면 안내하고 멈춘다
+  useEffect(() => {
+    if (!recap || !detail) return undefined
+    if (screenshotChanged(recap.before, detail.screenshot_url)) {
+      setRecap(null)
+      setNotice('새 화면이 올라왔습니다.')
+      return undefined
+    }
+    if (!shouldPollRecapture(recap.before, detail.screenshot_url, recap.tries)) {
+      setRecap(null)
+      setNotice('아직 새 화면이 오지 않았습니다. 잠시 뒤 새로고침해 주세요.')
+      return undefined
+    }
+    const timer = setTimeout(() => {
+      setRecap((r) => (r ? { ...r, tries: r.tries + 1 } : r))
+      load()
+    }, RECAPTURE_POLL_MS)
+    return () => clearTimeout(timer)
+  }, [recap, detail])
+
+  // 좋아요 - 먼저 화면에 반영하고 서버가 거절하면 되돌린다. 연타는 한 번만
+  const like = async () => {
+    if (likeRef.current || !detail) return
+    likeRef.current = true
+    setActionError('')
+    const before = detail
+    setDetail(optimisticLike(before))
+    try {
+      const result = await galleryApi.like(g_l_id)
+      if (alive.current) setDetail((d) => (d ? applyLikeResult(d, result) : d))
+    } catch (e) {
+      if (alive.current) {
+        setDetail((d) => (d ? { ...d, liked_by_me: before.liked_by_me, like_count: before.like_count } : d))
+        setActionError(likeErrorText(e))
+      }
+    } finally {
+      likeRef.current = false
+    }
+  }
 
   // 한 번에 하나만 보내는 요청 틀 - 끝나면 상세를 다시 받는다
   const run = async (action) => {
@@ -197,6 +242,22 @@ function GalleryDetailInner({ g_l_id }) {
           {detail.language && <span className="muted small">{detail.language}</span>}
           <span className="muted small">{feedbackCountText(detail.feedback_count)}</span>
         </div>
+        <div className="row gallery-meta gallery-social">
+          <span className="small">{authorText(detail.author_nick)}</span>
+          {publishedText(detail.published_at) && <span className="muted small">{publishedText(detail.published_at)}</span>}
+          <span className="muted small">{viewCountText(detail.view_count)}</span>
+          {signedIn
+            ? (
+              <button
+                type="button" className={`gallery-like${detail.liked_by_me ? ' on' : ''}`} onClick={() => { like() }}
+                aria-pressed={detail.liked_by_me === true} disabled={!canLike(detail, signedIn)} aria-label="좋아요"
+                title={detail.is_owner ? '내 서비스에는 좋아요를 누를 수 없습니다' : undefined}
+              >
+                {`${detail.liked_by_me ? '♥' : '♡'} ${detail.like_count ?? 0}`}
+              </button>
+            )
+            : <span className="muted small">{likeCountText(detail.like_count)}</span>}
+        </div>
         <div className="row gallery-actions">
           {canOpen(detail) && (
             <a className="link-button" href={detail.url} target="_blank" rel="noopener noreferrer nofollow" aria-label={`${detail.title} 열기 (새 탭)`}>열기</a>
@@ -204,6 +265,13 @@ function GalleryDetailInner({ g_l_id }) {
           {canReportListing(detail, signedIn) && <button type="button" onClick={() => askReport({ kind: 'listing' })} disabled={busy}>이 서비스 신고</button>}
         </div>
       </section>
+
+      {canOwnerEdit(detail, signedIn) && (
+        <OwnerTools
+          detail={detail} waiting={recap !== null} onNotice={setNotice} onError={setActionError}
+          onChanged={() => { load() }} onRecapture={() => setRecap({ before: detail.screenshot_url, tries: 0 })}
+        />
+      )}
 
       {error && <p className="notice err" role="alert">{`새로 받지 못했습니다: ${error}`}</p>}
       {actionError && <p className="notice err" role="alert" tabIndex={-1} ref={actionErrorRef}>{actionError}</p>}

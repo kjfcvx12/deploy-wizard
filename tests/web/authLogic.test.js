@@ -544,3 +544,18 @@ test('reloadClearsConfigError only once the session status is decided', () => {
   assert.equal(logic.reloadClearsConfigError('signed_out'), true)
   assert.equal(logic.reloadClearsConfigError('unknown'), false)
 })
+
+test('nick helpers: validate, send value, error text', () => {
+  assert.equal(logic.validateNick(''), null)
+  assert.equal(logic.validateNick('   '), null)
+  assert.equal(logic.validateNick('가나'), null)
+  assert.match(logic.validateNick('가'), /2~20자/)
+  assert.match(logic.validateNick('가'.repeat(21)), /2~20자/)
+  assert.equal(logic.validateNick('가'.repeat(20)), null)
+  assert.equal(logic.nickToSend('  별명  '), '별명')
+  assert.equal(logic.nickToSend('  '), null)
+  assert.equal(logic.nickToSend(undefined), null)
+  assert.equal(logic.nickErrorText({ status: 400, message: '별명에 이메일을 쓸 수 없습니다' }), '별명에 이메일을 쓸 수 없습니다')
+  assert.equal(logic.nickErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
+  assert.match(logic.nickErrorText({ status: 500, message: 'x' }), /저장하지 못했습니다/)
+})
