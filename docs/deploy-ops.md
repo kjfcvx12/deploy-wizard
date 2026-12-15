@@ -66,7 +66,7 @@
 - [x] (2026-12-15) `AWS_PROFILE` 비움 + 인스턴스 프로파일 연결 (`check_aws.py` 자격 확인은 서버에서 아직 안 돌렸다)
 - [ ] 사용자 등록 흐름 실제 확인 (실제 AWS 미검증): AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
 - [ ] (퀵 생성을 쓸 때) 운영자가 자기 세션으로 `python scripts/publish_template.py --yes` 를 한 번 실행하고 출력된 `AWS_TEMPLATE_URL` 을 `.env` 에 넣는다 (실제 AWS 미검증). 이 스크립트를 돌리는 쪽에 `s3:CreateBucket`, `s3:PutBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketPolicy`, `s3:PutObject` 가 필요하다 - 서버의 인스턴스 역할에는 **필요 없다** (운영자 본인 세션에서 실행). 계정 수준 S3 퍼블릭 액세스 차단 설정이 켜져 있으면 `put_bucket_policy` 가 실패하니 그 설정을 먼저 확인한다
-- [ ] GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
+- [x] (2026-12-15 서버 도메인에서 연결 성공, G 항목별 확인은 아님) GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
 - [ ] **남의 레포를 서버에서 빌드한다.** 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근, 가능하면 빌드를 별도 인스턴스로 분리 (🟨 설계 미정)
 - [ ] 갤러리: 프록시·ALB 뒤라면 `TRUSTED_PROXY_HEADER` 를 설정하고 프록시가 그 헤더를 덮어쓰는지 확인 (위 표). 운영자 스크립트 `python scripts/gallery_admin.py` 는 운영 DB 에서 실제로 돌려 본 적이 없다
 - [x] (2026-12-15) 백업: `data/wizard.db` 매일 S3 업로드(`deploy/backup-db.sh`, 타이머 03:30 KST, 30일 보관) - 복원 시험은 사본으로 확인. **키(`SECRET_KEY`·`BLIND_INDEX_KEY`)는 DB 백업에 없으니 서버 밖에 따로 보관해야 한다 (소유자 작업, 아직 안 함)**
