@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { galleryApi } from './api.js'
+import ScreenshotView from './ScreenshotView.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
 import { canLoadMore, canOpen, errorText, feedbackCountText, listingPath, mergeCards, nextCursor, stateBadgeClass, stateLabel } from './logic.js'
 
@@ -86,6 +87,7 @@ export default function GalleryListPage() {
         <ul className="gallery-list">
           {cards.map((card) => (
             <li key={card.g_l_id} className="card gallery-card">
+              <ScreenshotView url={card.screenshot_url} title={card.title} />
               <h2 className="gallery-title"><Link to={listingPath(card)} className="gallery-stretch">{card.title}</Link></h2>
               <p className="gallery-desc">{card.description}</p>
               <div className="row gallery-meta">

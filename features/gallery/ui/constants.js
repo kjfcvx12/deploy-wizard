@@ -10,3 +10,9 @@ export const STATE_LABEL = Object.freeze({ running: '운영 중', stopped: '멈�
 
 export const GALLERY_PATH = '/gallery'
 export const PAGE_SIZE = 20
+
+// 화면 이미지 - 서버(features/gallery)와 같은 종류·크기 상한, 게시 뒤 자동 캡처를 기다리며 다시 받는 간격·횟수(약 30초)
+export const SCREENSHOT_TYPES = Object.freeze(['image/png', 'image/jpeg', 'image/webp'])
+export const SCREENSHOT_MAX_BYTES = 1024 * 1024
+export const SCREENSHOT_POLL_MS = 3000
+export const SCREENSHOT_POLL_MAX = 10

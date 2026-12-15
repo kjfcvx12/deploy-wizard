@@ -6,6 +6,7 @@ const {
   stateLabel, canOpen, kindLabel, validateFeedback, validatePublish, canWrite, errorText,
   nextCursor, canLoadMore, mergeCards, feedbackCountText, validateReportReason, canReportFeedback, canReportListing,
   canHideFeedback, canReplyFeedback, stateBadgeClass, listingPath,
+  prefillToForm, shouldApplyPrefill, screenshotSrc, validateScreenshotFile, screenshotErrorText, shouldPollScreenshot,
   publishCardState, unpublishConfirmText, publishFormChanged, hideConfirmText, HIDE_CONFIRM_TITLE,
 } = await import('../../features/gallery/ui/logic.js')
 const { galleryApi } = await import('../../features/gallery/ui/api.js')
@@ -301,4 +302,71 @@ test('galleryApi: bad ids never reach the network', async () => {
     ]) await assert.rejects(run, /번호/)
   })
   assert.equal(calls.length, 0)
+})
+
+test('prefillToForm: empty and non-string become empty, long values are cut to the limits', () => {
+  assert.deepEqual(prefillToForm({ title: '  제목 ', description: '' }), { title: '제목', description: '' })
+  assert.deepEqual(prefillToForm(null), { title: '', description: '' })
+  assert.deepEqual(prefillToForm({ title: 5, description: undefined }), { title: '', description: '' })
+  const long = prefillToForm({ title: '가'.repeat(100), description: '나'.repeat(500) })
+  assert.equal([...long.title].length, 60)
+  assert.equal([...long.description].length, 200)
+})
+
+test('shouldApplyPrefill: only while the form is untouched', () => {
+  assert.equal(shouldApplyPrefill({ title: '', description: ' ' }), true)
+  assert.equal(shouldApplyPrefill({ title: '내 글', description: '' }), false)
+  assert.equal(shouldApplyPrefill({ title: '', description: '내 글' }), false)
+})
+
+test('screenshotSrc: only same-server relative screenshot paths', () => {
+  assert.equal(screenshotSrc('/api/gallery/3/screenshot?v=17'), '/api/gallery/3/screenshot?v=17')
+  assert.equal(screenshotSrc('/api/gallery/3/screenshot'), '/api/gallery/3/screenshot')
+  assert.equal(screenshotSrc('https://evil.example/x.png'), null)
+  assert.equal(screenshotSrc('javascript:alert(1)'), null)
+  assert.equal(screenshotSrc('//evil.example/api/gallery/3/screenshot'), null)
+  assert.equal(screenshotSrc(null), null)
+  assert.equal(screenshotSrc(''), null)
+})
+
+test('validateScreenshotFile: type and size checks in Korean', () => {
+  assert.equal(validateScreenshotFile({ type: 'image/png', size: 1000 }), null)
+  assert.equal(validateScreenshotFile({ type: 'image/webp', size: 1024 * 1024 }), null)
+  assert.match(validateScreenshotFile({ type: 'image/gif', size: 10 }), /PNG/)
+  assert.match(validateScreenshotFile({ type: 'image/png', size: 1024 * 1024 + 1 }), /1MB/)
+  assert.match(validateScreenshotFile({ type: 'image/png', size: 0 }), /비어/)
+  assert.match(validateScreenshotFile(undefined), /골라/)
+})
+
+test('screenshotErrorText: maps 400/413/403/409, others fall back', () => {
+  assert.match(screenshotErrorText({ status: 400 }), /이미지 파일이 아닙니다/)
+  assert.match(screenshotErrorText({ status: 413 }), /너무 큽니다/)
+  assert.match(screenshotErrorText({ status: 403 }), /내 서비스가 아니라서/)
+  assert.match(screenshotErrorText({ status: 409 }), /숨겨진/)
+  assert.equal(screenshotErrorText({ status: 0 }), NETWORK_ERROR_TEXT)
+})
+
+test('shouldPollScreenshot: public, no image yet, tries left', () => {
+  const shot = '/api/gallery/1/screenshot?v=1'
+  assert.equal(shouldPollScreenshot({ is_public: true, screenshot_url: null }, 0), true)
+  assert.equal(shouldPollScreenshot({ is_public: true, screenshot_url: null }, 10), false)
+  assert.equal(shouldPollScreenshot({ is_public: true, screenshot_url: shot }, 1), false)
+  assert.equal(shouldPollScreenshot({ is_public: true, hidden: true, screenshot_url: null }, 1), false)
+  assert.equal(shouldPollScreenshot(null, 0), false)
+})
+
+test('galleryApi.screenshotUpload: sends raw file with its content type', async () => {
+  const calls = []
+  const realFetch = globalThis.fetch
+  globalThis.fetch = async (path, init) => { calls.push({ path, init }); return new Response('{}', { status: 200 }) }
+  try {
+    const file = new Blob(['x'], { type: 'image/png' })
+    await galleryApi.screenshotUpload(7, file)
+    assert.equal(calls[0].path, '/api/gallery/7/screenshot')
+    assert.equal(calls[0].init.method, 'PUT')
+    assert.equal(calls[0].init.body, file)
+    assert.equal(calls[0].init.headers['Content-Type'], 'image/png')
+  } finally {
+    globalThis.fetch = realFetch
+  }
 })

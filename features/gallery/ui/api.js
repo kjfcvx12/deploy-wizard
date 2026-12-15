@@ -16,6 +16,9 @@ export const galleryList = async (after) => request(after === undefined || after
 export const galleryDetail = async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}`)
 export const galleryMine = async (d_id) => request(`/api/deploys/${checkedId(d_id)}/gallery`)
 export const galleryPublish = async (d_id, { title, description }) => request(`/api/deploys/${checkedId(d_id)}/gallery`, { method: 'PUT', body: { title, description } })
+export const galleryPrefill = async (d_id) => request(`/api/gallery/prefill/${checkedId(d_id)}`)
+// 화면 직접 올리기 - 원본 바이트 그대로 (Content-Type 은 파일 종류)
+export const galleryScreenshotUpload = async (g_l_id, file) => request(`/api/gallery/${checkedId(g_l_id)}/screenshot`, { method: 'PUT', body: file, headers: { 'Content-Type': file.type } })
 export const galleryUnpublish = async (d_id) => request(`/api/deploys/${checkedId(d_id)}/gallery`, { method: 'DELETE' })
 export const feedbackCreate = async (g_l_id, { kind, body, parent_id }) => request(`/api/gallery/${checkedId(g_l_id)}/feedbacks`, {
   method: 'POST',
@@ -30,6 +33,8 @@ export const galleryApi = {
   list: galleryList,
   detail: galleryDetail,
   mine: galleryMine,
+  prefill: galleryPrefill,
+  screenshotUpload: galleryScreenshotUpload,
   publish: galleryPublish,
   unpublish: galleryUnpublish,
   feedbackCreate,

@@ -11,6 +11,7 @@ import NotFoundNotice from '@shared/ui/NotFoundNotice.jsx'
 import { galleryApi } from './api.js'
 import FeedbackForm from './FeedbackForm.jsx'
 import FeedbackItem from './FeedbackItem.jsx'
+import ScreenshotView from './ScreenshotView.jsx'
 import HideDialog from './HideDialog.jsx'
 import { HELP_TOPICS } from './helpTopics.js'
 import { canOpen, canReportListing, canWrite, errorText, feedbackCountText, stateBadgeClass, stateLabel } from './logic.js'
@@ -189,6 +190,7 @@ function GalleryDetailInner({ g_l_id }) {
         <div className="title-row">
           <h1 className="page-title gallery-detail-title">{detail.title}</h1>
         </div>
+        <ScreenshotView url={detail.screenshot_url} title={detail.title} />
         <p className="gallery-desc">{detail.description}</p>
         <div className="row gallery-meta">
           <span className={`badge ${stateBadgeClass(detail.state)}`}>{stateLabel(detail.state)}</span>

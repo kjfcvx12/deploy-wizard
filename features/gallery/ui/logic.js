@@ -1,6 +1,6 @@
 import { NETWORK_ERROR_TEXT } from '@shared/ui/api.js'
 import { isValidId } from '@shared/ui/isValidId.js'
-import { DESCRIPTION_MAX, FEEDBACK_KINDS, FEEDBACK_MAX, GALLERY_PATH, KIND_LABEL, PAGE_SIZE, REPORT_REASON_MAX, STATE_LABEL, TITLE_MAX } from './constants.js'
+import { DESCRIPTION_MAX, SCREENSHOT_MAX_BYTES, SCREENSHOT_POLL_MAX, SCREENSHOT_TYPES, FEEDBACK_KINDS, FEEDBACK_MAX, GALLERY_PATH, KIND_LABEL, PAGE_SIZE, REPORT_REASON_MAX, STATE_LABEL, TITLE_MAX } from './constants.js'
 
 const FALLBACK_ERROR = '처리하지 못했습니다. 잠시 뒤 다시 시도해 주세요'
 const RATE_LIMIT_FALLBACK = '요청이 너무 많습니다. 잠시 뒤에 다시 시도해 주세요'
@@ -129,3 +129,40 @@ export const hideConfirmText = () => '숨긴 의견은 다른 방문자에게 �
 export const publishFormChanged = (mine, { title, description } = {}) => (
   (mine?.title ?? '') !== String(title ?? '').trim() || (mine?.description ?? '') !== String(description ?? '').trim()
 )
+
+// 서버가 준 초안을 폼 값으로 - 글이 아니면 빈 글, 앞뒤 공백을 떼고 상한까지만 (고칠 수 있는 시작값)
+export function prefillToForm(draft) {
+  const clip = (value, max) => (typeof value === 'string' ? [...value.trim()].slice(0, max).join('') : '')
+  return { title: clip(draft?.title, TITLE_MAX), description: clip(draft?.description, DESCRIPTION_MAX) }
+}
+
+// 폼에 초안을 채울지 - 사용자가 아직 아무것도 쓰지 않았을 때만 (적던 글을 덮지 않는다)
+export const shouldApplyPrefill = ({ title, description } = {}) => trimmedLength(title) === 0 && trimmedLength(description) === 0
+
+// 화면 이미지 주소 - 서버가 준 같은 서버의 상대 경로(/api/gallery/…)만 쓴다. 그 밖(절대 주소·script 등)은 null
+export function screenshotSrc(url) {
+  return typeof url === 'string' && /^\/api\/gallery\/\d+\/screenshot(\?v=\d+)?$/.test(url) ? url : null
+}
+
+// 올릴 화면 파일 검사 - 문제가 없으면 null, 있으면 한국어 안내 (PNG·JPEG·WebP, 1MB 이하)
+export function validateScreenshotFile(file) {
+  if (!file || typeof file.size !== 'number') return '파일을 골라 주세요'
+  if (!SCREENSHOT_TYPES.includes(file.type)) return '이미지(PNG, JPEG, WebP) 파일만 올릴 수 있습니다'
+  if (file.size === 0) return '비어 있는 파일입니다'
+  if (file.size > SCREENSHOT_MAX_BYTES) return '이미지는 1MB 이하만 올릴 수 있습니다'
+  return null
+}
+
+// 화면 올리기 오류 문구 - 400 이미지 아님 · 413 큼 · 403 내 서비스 아님 · 409 숨겨짐, 그 밖은 공통 안내
+export function screenshotErrorText(error) {
+  switch (error?.status) {
+    case 400: return '이미지 파일이 아닙니다. PNG, JPEG, WebP 파일을 골라 주세요'
+    case 413: return '이미지가 너무 큽니다. 1MB 이하로 줄여 주세요'
+    case 403: return '내 서비스가 아니라서 화면을 올릴 수 없습니다'
+    case 409: return '신고로 숨겨진 서비스라 화면을 올릴 수 없습니다'
+    default: return errorText(error)
+  }
+}
+
+// 게시 뒤 자동 캡처가 끝났는지 다시 받아 볼지 - 공개 중이고 화면이 아직 없고 횟수가 남았을 때
+export const shouldPollScreenshot = (mine, tries) => mine?.is_public === true && mine.hidden !== true && !screenshotSrc(mine.screenshot_url) && tries < SCREENSHOT_POLL_MAX

@@ -45,14 +45,16 @@ function isNoRetryPath(path) {
 // 한 번 보낸다 - 토큰이 있으면 Authorization 을 붙이고, 연결 자체가 안 되면 한국어 안내와 status 0
 async function send(path, options, token) {
   const { headers, body, auth, ...rest } = options
-  const merged = { 'Content-Type': 'application/json' }
+  // 이미지 같은 원본 바이트(Blob)는 그대로 보내고 JSON 머리글을 붙이지 않는다 - 종류는 호출하는 쪽 headers 가 정한다
+  const raw = typeof Blob !== 'undefined' && body instanceof Blob
+  const merged = raw ? {} : { 'Content-Type': 'application/json' }
   if (token) merged.Authorization = `Bearer ${token}`
   Object.assign(merged, headers)
   try {
     return await fetch(path, {
       ...rest,
       headers: merged,
-      body: body ? JSON.stringify(body) : undefined,
+      body: raw ? body : (body ? JSON.stringify(body) : undefined),
     })
   } catch (e) {
     const failure = new Error(NETWORK_ERROR_TEXT)

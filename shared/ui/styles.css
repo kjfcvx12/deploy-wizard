@@ -706,6 +706,13 @@ dialog p { overflow-wrap: anywhere; }
 .gallery-stretch { color: var(--text); text-decoration: none; overflow-wrap: anywhere; }
 .gallery-stretch::after { content: ''; position: absolute; inset: 0; border-radius: var(--radius); }
 .gallery-stretch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.shot { aspect-ratio: 16 / 10; width: 100%; max-width: 480px; margin: 0 0 10px; display: flex; align-items: center; justify-content: center; background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
+.shot-img { width: 100%; height: 100%; object-fit: cover; object-position: top center; display: block; }
+.shot-empty { padding: 8px; text-align: center; }
+.publish-shot { margin-top: 8px; }
+.publish-shot .shot { max-width: 320px; }
+.publish-upload { margin-top: 8px; }
+.publish-upload input[type="file"] { max-width: 100%; }
 .gallery-desc { margin: 0 0 10px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .gallery-meta { gap: 6px 12px; }
 .gallery-meta .gallery-open, .gallery-actions .link-button { position: relative; z-index: 1; padding: 5px 14px; }

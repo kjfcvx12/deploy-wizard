@@ -5,10 +5,11 @@ import { authNavLinkView } from '@features/auth/ui/authLogic.js'
 import { useAuth } from '@features/auth/ui/AuthProvider.jsx'
 import HelpButton from '@shared/ui/HelpButton.jsx'
 
-import { galleryMine, galleryPublish, galleryUnpublish } from './api.js'
-import { DESCRIPTION_MAX, TITLE_MAX } from './constants.js'
+import { galleryMine, galleryPrefill, galleryPublish, galleryScreenshotUpload, galleryUnpublish } from './api.js'
+import { DESCRIPTION_MAX, SCREENSHOT_POLL_MS, SCREENSHOT_TYPES, TITLE_MAX } from './constants.js'
 import { HELP_TOPICS } from './helpTopics.js'
-import { errorText, feedbackCountText, listingPath, publishCardState, publishFormChanged, stateBadgeClass, stateLabel, trimmedLength, validatePublish } from './logic.js'
+import { errorText, feedbackCountText, listingPath, prefillToForm, publishCardState, publishFormChanged, screenshotErrorText, shouldApplyPrefill, shouldPollScreenshot, stateBadgeClass, stateLabel, trimmedLength, validatePublish, validateScreenshotFile } from './logic.js'
+import ScreenshotView from './ScreenshotView.jsx'
 import UnpublishDialog from './UnpublishDialog.jsx'
 
 // 배포 상세의 갤러리 공개 카드 - 공개 켜기·수정·끄기. 로그인하지 않았으면 서버를 부르지 않는다
@@ -26,11 +27,17 @@ export default function PublishCard({ deploy }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
+  // 게시 직후 자동 캡처를 기다리며 다시 받은 횟수 - null 이면 기다리지 않는다
+  const [pollTries, setPollTries] = useState(null)
   const dialog = useRef(null)
   const alive = useRef(true)
   const sending = useRef(false)
   // 가장 최근에 시작한 읽기 번호 - 늦게 도착한 옛 응답이 새 상태를 덮어쓰지 않게
   const loadSeq = useRef(0)
+  // 폼에 지금 적힌 글과 초안을 이미 받았는지 - 늦게 온 초안이 적던 글을 덮지 않게
+  const typed = useRef({ title: '', description: '' })
+  typed.current = { title, description }
+  const prefilled = useRef(false)
 
   useEffect(() => {
     alive.current = true
@@ -71,6 +78,28 @@ export default function PublishCard({ deploy }) {
   }, [deploy.status, signedIn, load])
 
   const view = publishCardState({ deployStatus: deploy.status, mine, signedIn })
+
+  // 공개 폼이 처음 열릴 때 README 초안으로 채운다 - 받지 못하면 빈 채로 두고 오류도 띄우지 않는다
+  useEffect(() => {
+    if (!view.canPublish || prefilled.current) return
+    prefilled.current = true
+    galleryPrefill(d_id).then((draft) => {
+      if (!alive.current || !shouldApplyPrefill(typed.current)) return
+      const values = prefillToForm(draft)
+      setTitle(values.title)
+      setDescription(values.description)
+    }).catch(() => {})
+  }, [view.canPublish, d_id])
+
+  // 게시 뒤 자동 캡처가 끝났는지 몇 번 다시 받아 본다 (약 30초) - 화면이 오거나 횟수를 넘기면 멈춘다
+  useEffect(() => {
+    if (pollTries === null || !shouldPollScreenshot(mine, pollTries)) return undefined
+    const timer = setTimeout(() => {
+      setPollTries((n) => (n === null ? n : n + 1))
+      load()
+    }, SCREENSHOT_POLL_MS)
+    return () => clearTimeout(timer)
+  }, [pollTries, mine, load])
   const length = { title: trimmedLength(title), description: trimmedLength(description) }
 
   // 수정 시작 - 공개 중인 값을 폼에 채운다
@@ -83,7 +112,7 @@ export default function PublishCard({ deploy }) {
   }
 
   // 서버를 부르는 일을 한 번에 하나만 - 끝나면 상태를 다시 받는다 (409·404 는 숨김·삭제로 상태가 달라졌을 수 있어 다시 받는다)
-  const run = async (action, done) => {
+  const run = async (action, done, toText = errorText) => {
     if (sending.current) return null
     sending.current = true
     setBusy(true)
@@ -95,7 +124,7 @@ export default function PublishCard({ deploy }) {
       await load()
       return true
     } catch (e) {
-      if (alive.current) setError(errorText(e))
+      if (alive.current) setError(toText(e))
       if (e?.status === 409 || e?.status === 404) await load()
       return false
     } finally {
@@ -121,8 +150,28 @@ export default function PublishCard({ deploy }) {
         setEditing(false)
         setTitle('')
         setDescription('')
-        setNotice(wasPublic ? '수정했습니다.' : '갤러리에 공개했습니다.')
+        setNotice(wasPublic ? '수정했습니다.' : '갤러리에 공개했습니다. 서비스 화면을 가져오는 중입니다.')
+        if (!wasPublic) setPollTries(0)
       },
+    )
+  }
+
+  // [화면 직접 올리기] - 종류·크기를 먼저 보고, 서버 오류는 종류별 한국어 문구로
+  const upload = async (e) => {
+    const input = e.target
+    const file = input.files?.[0]
+    input.value = ''
+    if (!file || sending.current) return
+    const problem = validateScreenshotFile(file)
+    if (problem) {
+      setNotice('')
+      setError(problem)
+      return
+    }
+    await run(
+      () => galleryScreenshotUpload(mine.g_l_id, file),
+      () => { setPollTries(null); setNotice('화면을 올렸습니다.') },
+      screenshotErrorText,
     )
   }
 
@@ -132,6 +181,7 @@ export default function PublishCard({ deploy }) {
       () => galleryUnpublish(d_id),
       () => {
         setEditing(false)
+        prefilled.current = false
         setNotice('공개를 껐습니다.')
       },
     )
@@ -203,6 +253,14 @@ export default function PublishCard({ deploy }) {
           </div>
           <p className="publish-title">{mine.title}</p>
           <p className="gallery-desc">{mine.description}</p>
+          <div className="publish-shot"><ScreenshotView url={mine.screenshot_url} title={mine.title} /></div>
+        </div>
+      )}
+
+      {view.mode === 'published' && !editing && (
+        <div className="publish-upload">
+          <label htmlFor={`publish-shot-${d_id}`} className="small muted">화면 직접 올리기 (PNG·JPEG·WebP, 1MB 이하)</label>
+          <input id={`publish-shot-${d_id}`} type="file" accept={SCREENSHOT_TYPES.join(',')} disabled={busy} onChange={upload} />
         </div>
       )}
 
