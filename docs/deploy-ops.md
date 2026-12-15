@@ -69,7 +69,7 @@
 - [ ] GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
 - [ ] **남의 레포를 서버에서 빌드한다.** 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근, 가능하면 빌드를 별도 인스턴스로 분리 (🟨 설계 미정)
 - [ ] 갤러리: 프록시·ALB 뒤라면 `TRUSTED_PROXY_HEADER` 를 설정하고 프록시가 그 헤더를 덮어쓰는지 확인 (위 표). 운영자 스크립트 `python scripts/gallery_admin.py` 는 운영 DB 에서 실제로 돌려 본 적이 없다
-- [ ] 백업: `data/wizard.db` 정기 스냅샷 + `migrate_login.py backup`, 키 사본 서버 밖 보관
+- [x] (2026-12-15) 백업: `data/wizard.db` 매일 S3 업로드(`deploy/backup-db.sh`, 타이머 03:30 KST, 30일 보관) - 복원 시험은 사본으로 확인. **키(`SECRET_KEY`·`BLIND_INDEX_KEY`)는 DB 백업에 없으니 서버 밖에 따로 보관해야 한다 (소유자 작업, 아직 안 함)**
 - [ ] 비용 안전장치: AWS Budgets 알림, `scripts/session_end.py` 운영 방식 정리
 - [ ] FCM V1 키를 EAS 에 등록, 앱 production 빌드
 
