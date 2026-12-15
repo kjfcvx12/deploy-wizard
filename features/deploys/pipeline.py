@@ -731,6 +731,10 @@ class Deploy_Pipeline:
                 await Deploy_Pipeline.pipeline_step(buffer, 'deploying', "ECS Express Mode 서비스를 만듭니다")
                 service_name=f"dw-{slug}-{d_id}"
                 role_arns=await Deploy_Pipeline.pipeline_get_role_arns(deploy.aws_account_id)
+                # 새 계정에는 ECS·로드밸런서 서비스 연결 역할이 없다 - 없는 것만 만든다 (실패해도 배포는 계속한다)
+                made_roles=await asyncio.to_thread(Express_Service.services_express_ensure_service_linked_roles, session)
+                if made_roles:
+                    buffer.buffer_add(f"이 계정에 없던 서비스 연결 역할을 만들었습니다: {', '.join(made_roles)}")
                 since=datetime.now(timezone.utc)
                 created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
                                                 port, health_check_path, environment=environment,

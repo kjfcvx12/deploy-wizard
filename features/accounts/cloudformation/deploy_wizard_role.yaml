@@ -32,7 +32,7 @@ Resources:
         # 이 템플릿의 버전 - 권한을 바꿀 때마다 올린다 (features/accounts/services.py 의 TEMPLATE_VERSION 과 같아야 한다)
         # 배포 마법사가 이 값을 읽어 낮으면 "스택 업데이트 필요"를 띄운다
         - Key: template-version
-          Value: '7'
+          Value: '8'
       Policies:
         - PolicyName: DeployWizardPermissions
           PolicyDocument:
@@ -205,6 +205,20 @@ Resources:
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:subgrp:dw-db-sng-*
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-stop-*
                   - !Sub arn:aws:rds:*:${AWS::AccountId}:snapshot:dw-final-*
+              # ECS·로드밸런서·오토스케일링 서비스 연결 역할 - 새 계정에는 아직 없을 수 있다. 서비스를 만들기 전에 마법사가 없는 것만 만든다 (v8). 역할 셋, 서비스 이름 셋에 대해서만
+              - Sid: EcsServiceLinkedRoles
+                Effect: Allow
+                Action: iam:CreateServiceLinkedRole
+                Resource:
+                  - arn:aws:iam::*:role/aws-service-role/ecs.amazonaws.com/AWSServiceRoleForECS
+                  - arn:aws:iam::*:role/aws-service-role/elasticloadbalancing.amazonaws.com/AWSServiceRoleForElasticLoadBalancing
+                  - arn:aws:iam::*:role/aws-service-role/ecs.application-autoscaling.amazonaws.com/AWSServiceRoleForApplicationAutoScaling_ECSService
+                Condition:
+                  StringEquals:
+                    iam:AWSServiceName:
+                      - ecs.amazonaws.com
+                      - elasticloadbalancing.amazonaws.com
+                      - ecs.application-autoscaling.amazonaws.com
               # RDS 서비스 연결 역할 - 새 계정에서 처음 DB 를 만들면 AWS 가 AWSServiceRoleForRDS 를 만든다. 그 역할 하나, rds.amazonaws.com 에 대해서만 (실제 AWS 확인 전)
               - Sid: RdsServiceLinkedRole
                 Effect: Allow
