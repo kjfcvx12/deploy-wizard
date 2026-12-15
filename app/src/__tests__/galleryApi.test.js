@@ -1,4 +1,4 @@
-import { galleryApi } from '../gallery/api'
+import { galleryApi, meDataApi } from '../gallery/api'
 
 const okResponse = (data, status = 200) => ({ ok: status >= 200 && status < 300, status, json: async () => data })
 
@@ -79,5 +79,22 @@ describe('galleryApi 검색·정렬·좋아요·다시 찍기·별명', () => {
     global.fetch.mockClear()
     await expect(galleryApi.like('x')).rejects.toThrow(/번호/)
     expect(global.fetch).not.toHaveBeenCalled()
+  })
+})
+
+describe('탭·필터·통계·내 데이터 호출', () => {
+  test('list 는 scope/language/state 를 보내고, 통계·내보내기·기기는 me 주소', async () => {
+    await galleryApi.list(undefined, { scope: 'liked', language: 'python', state: 'stopped' })
+    await galleryApi.stats()
+    await meDataApi.exportData()
+    await meDataApi.listSessions()
+    await meDataApi.deleteSession('a/b')
+    expect(view().map(([method, url]) => [method, url])).toEqual([
+      ['GET', '/api/gallery?scope=liked&language=python&state=stopped'],
+      ['GET', '/api/me/gallery/stats'],
+      ['GET', '/api/me/export'],
+      ['GET', '/api/me/sessions'],
+      ['DELETE', '/api/me/sessions/a%2Fb'],
+    ])
   })
 })

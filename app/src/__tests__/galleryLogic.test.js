@@ -5,6 +5,7 @@ import {
   prefillToForm, shouldApplyPrefill, screenshotUri, shouldPollScreenshot,
   publishCardState, unpublishConfirmText, publishFormChanged, showsPublishCard, hideConfirmText, HIDE_CONFIRM_TITLE,
 } from '../gallery/logic'
+import * as g from '../gallery/logic'
 
 // 웹 tests/web/galleryLogic.test.js 와 같은 경우·같은 기대값 (앱 쪽 같은 의미의 함수)
 describe('갤러리 logic (웹 features/gallery/ui/logic.js 와 같은 의미)', () => {
@@ -380,5 +381,57 @@ describe('갤러리 검색·정렬·좋아요·다시 찍기 (웹과 같은 의�
     expect(s.shouldPollRecapture(a, b, 0)).toBe(false)
     expect(s.canOwnerEdit({ owner_deploy_id: 7 }, true)).toBe(true)
     expect(s.canOwnerEdit({ owner_deploy_id: 7 }, false)).toBe(false)
+  })
+})
+
+// 웹 tests/web/galleryLogic.test.js 의 탭·필터·링크·통계 시험과 같은 경우·같은 기대값
+describe('갤러리 탭·필터·링크·통계 (웹과 같은 의미)', () => {
+  test('scope/filters: 허용 값만, 로그인 필요한 탭은 로그아웃이면 전체', () => {
+    expect(g.normalizeScope('mine', true)).toBe('mine')
+    expect(g.normalizeScope('liked', true)).toBe('liked')
+    expect(g.normalizeScope('mine', false)).toBe('all')
+    expect(g.normalizeScope('x')).toBe('all')
+    expect(g.normalizeLanguage('python')).toBe('python')
+    expect(g.normalizeLanguage('cobol')).toBe('')
+    expect(g.normalizeState('stopped')).toBe('stopped')
+    expect(g.normalizeState('weird')).toBe('')
+  })
+
+  test('listQuery: 탭·필터가 정렬·검색·쪽과 함께 가고 기본값은 생략', () => {
+    expect(g.listQuery({})).toBe('')
+    expect(g.listQuery({ scope: 'all', language: '', state: '' })).toBe('')
+    const params = new URLSearchParams(g.listQuery({ scope: 'mine', language: 'go', state: 'running', sort: 'likes', q: ' abc ', offset: 20 }))
+    expect(Object.fromEntries(params)).toEqual({ scope: 'mine', language: 'go', state: 'running', sort: 'likes', q: 'abc', offset: '20' })
+    expect(g.listQuery({ scope: 'bad', language: 'bad', state: 'bad' })).toBe('')
+  })
+
+  test('emptyListText: 탭마다 다르고 필터·검색은 조건 문구', () => {
+    expect(g.emptyListText('', { scope: 'mine' })).toMatch(/공개한 서비스가 없습니다/)
+    expect(g.emptyListText('', { scope: 'liked' })).toMatch(/좋아요한 서비스가 없습니다/)
+    expect(g.emptyListText('', { scope: 'liked', language: 'go' })).toBe('조건에 맞는 서비스가 없습니다.')
+    expect(g.emptyListText('x', { scope: 'mine' })).toBe('검색 결과가 없습니다.')
+    expect(g.emptyListText('', {})).toBe('아직 공개된 서비스가 없습니다.')
+  })
+
+  test('isHiddenCard: 내 글 탭에서만', () => {
+    expect(g.isHiddenCard({ hidden: true }, 'mine')).toBe(true)
+    expect(g.isHiddenCard({ hidden: true }, 'all')).toBe(false)
+    expect(g.isHiddenCard(null, 'mine')).toBe(false)
+  })
+
+  test('listingUrl: 절대 /gallery/{id}, 이상한 주소·번호는 null', () => {
+    expect(g.listingUrl('https://wizard.example.com', 7)).toBe('https://wizard.example.com/gallery/7')
+    expect(g.listingUrl('http://localhost:8081/', '12')).toBe('http://localhost:8081/gallery/12')
+    expect(g.listingUrl('https://a.com', 'abc')).toBeNull()
+    expect(g.listingUrl('javascript:alert(1)', 1)).toBeNull()
+    expect(g.listingUrl(undefined, 1)).toBeNull()
+  })
+
+  test('통계 글과 응답 읽기', () => {
+    expect(g.statsTotalText({ listings: 2, like_count: 5, view_count: 30, feedback_count: 1 })).toBe('공개 글 2개 · 좋아요 5 · 접속 30 · 의견 1')
+    expect(g.statsTotalText(null)).toBe('공개 글 0개 · 좋아요 0 · 접속 0 · 의견 0')
+    expect(g.statsRowText({ like_count: 3, view_count: 'x', feedback_count: 2 })).toBe('좋아요 3 · 접속 0 · 의견 2')
+    expect(g.readStats({ items: [{ g_l_id: 3, title: 't' }, { g_l_id: 'x' }], total: { listings: 1 } }).items).toHaveLength(1)
+    expect(g.readStats(null)).toEqual({ items: [], total: {} })
   })
 })

@@ -1,4 +1,4 @@
-import { Alert, Linking } from 'react-native'
+import { Alert, Linking, Share } from 'react-native'
 import { render, screen, fireEvent, act, waitFor, within } from '@testing-library/react-native'
 import { galleryApi } from '../gallery/api'
 import GalleryList from '../../app/gallery/index'
@@ -45,7 +45,7 @@ describe('갤러리 목록 화면', () => {
     expect(await screen.findByText('서비스 3')).toBeTruthy()
     expect(screen.getByText('소개 3')).toBeTruthy()
     expect(screen.getByText('의견 2개')).toBeTruthy()
-    expect(screen.getByText('멈춤')).toBeTruthy()
+    expect(within(screen.getByTestId('gallery-card-2')).getByText('멈춤')).toBeTruthy()
     expect(screen.getAllByText('의견 없음')).toHaveLength(2)
     expect(screen.getAllByRole('button', { name: /열기$/ })).toHaveLength(1)
     expect(screen.getByRole('button', { name: '서비스 3 열기' })).toBeTruthy()
@@ -345,7 +345,8 @@ describe('갤러리 상세 화면', () => {
     expect(await screen.findByText('<b>굵게</b> https://evil.example.com')).toBeTruthy()
     expect(screen.queryByRole('link')).toBeNull()
   })
-})
+})
+
 
 describe('갤러리 목록 - 좋아요·검색·정렬', () => {
   test('로그인하면 좋아요가 먼저 바뀌고, 서버가 거절하면 되돌아가며 안내한다', async () => {
@@ -366,6 +367,53 @@ describe('갤러리 목록 - 좋아요·검색·정렬', () => {
     expect(await screen.findByText('좋아요 4')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /서비스 3 좋아요/ })).toBeNull()
     await fireEvent.press(screen.getByRole('button', { name: '정렬 좋아요순' }))
-    await waitFor(() => expect(galleryApi.list).toHaveBeenLastCalledWith(undefined, { sort: 'likes', q: '' }))
+    await waitFor(() => expect(galleryApi.list).toHaveBeenLastCalledWith(undefined, { sort: 'likes', q: '', scope: 'all', language: '', state: '' }))
+  })
+})
+
+
+describe('갤러리 목록 - 탭·필터 (2026-12-16)', () => {
+  test('로그아웃이면 탭이 없고, 로그인하면 탭이 보여 내 글을 누르면 scope=mine 으로 다시 받는다', async () => {
+    galleryApi.list.mockResolvedValue([card(1)])
+    await render(<GalleryList />)
+    await screen.findByText('서비스 1')
+    expect(screen.queryByRole('button', { name: '보기 내 글' })).toBeNull()
+  })
+
+  test('로그인하면 탭이 보이고, 내 글은 scope=mine·숨김됨 배지, 필터는 같이 간다', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.list.mockResolvedValue([card(1, { hidden: true }), card(2)])
+    await render(<GalleryList />)
+    await screen.findByText('서비스 1')
+    expect(screen.queryByText('숨김됨')).toBeNull()
+    await fireEvent.press(screen.getByRole('button', { name: '보기 내 글' }))
+    await waitFor(() => expect(galleryApi.list).toHaveBeenLastCalledWith(undefined, expect.objectContaining({ scope: 'mine' })))
+    expect(await screen.findByText('숨김됨')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '언어 Python' }))
+    await fireEvent.press(screen.getByRole('button', { name: '상태 멈춤' }))
+    await waitFor(() => expect(galleryApi.list).toHaveBeenLastCalledWith(undefined, { sort: 'latest', q: '', scope: 'mine', language: 'python', state: 'stopped' }))
+  })
+
+  test('탭마다 빈 상태 문구가 다르고 오류가 아니다', async () => {
+    mockAuth.status = 'signed_in'
+    galleryApi.list.mockResolvedValue([])
+    await render(<GalleryList />)
+    expect(await screen.findByText('아직 공개된 서비스가 없습니다.')).toBeTruthy()
+    await fireEvent.press(screen.getByRole('button', { name: '보기 좋아요한 글' }))
+    expect(await screen.findByText('아직 좋아요한 서비스가 없습니다.')).toBeTruthy()
+  })
+})
+
+describe('갤러리 상세 - 링크 복사 (2026-12-16)', () => {
+  test('[링크 복사]는 공유 시트에 절대 주소를 보내고, 공유를 못 쓰면 주소를 글로 보인다', async () => {
+    galleryApi.detail.mockResolvedValue(detailOf())
+    const share = jest.spyOn(Share, 'share').mockResolvedValue({ action: 'sharedAction' })
+    await render(<GalleryDetail />)
+    await fireEvent.press(await screen.findByRole('button', { name: '링크 복사' }))
+    await waitFor(() => expect(share).toHaveBeenCalledWith({ message: 'http://localhost:8081/gallery/12' }))
+    expect(screen.queryByText(/직접 복사해 주세요/)).toBeNull()
+    share.mockRejectedValue(new Error('unsupported'))
+    await fireEvent.press(screen.getByRole('button', { name: '링크 복사' }))
+    expect(await screen.findByText(/직접 복사해 주세요: http:\/\/localhost:8081\/gallery\/12/)).toBeTruthy()
   })
 })

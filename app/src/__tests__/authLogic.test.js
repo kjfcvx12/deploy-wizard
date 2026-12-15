@@ -3,6 +3,7 @@ import {
   shouldTryRefresh, loginViewState, notificationRouteAllowed, afterLogoutPath, runSignOut, UNSUPPORTED_PLATFORM_TEXT,
   safePictureUrl, meViewState, acceptConfig, reloadClearsConfigError, MAIN_SEGMENT, userDisplayName, LOGOUT_FAILED_PARAM, logoutFailedFromParams,
 } from '../auth/logic'
+import * as au from '../auth/logic'
 import { Google_Sign_In_Error, GENERIC_SIGN_IN_TEXT } from '../auth/googleError'
 
 const GOOD = {
@@ -500,5 +501,33 @@ describe('별명 (웹 authLogic.js 와 같은 의미)', () => {
     expect(n.nickErrorText({ status: 400, message: '별명에 이메일을 쓸 수 없습니다' })).toBe('별명에 이메일을 쓸 수 없습니다')
     expect(n.nickErrorText({ status: 0 })).toBe('서버에 연결할 수 없습니다')
     expect(n.nickErrorText({ status: 500, message: 'x' })).toMatch(/저장하지 못했습니다/)
+  })
+})
+
+// 웹 tests/web/authLogic.test.js 의 내려받기·로그인 기기 시험과 같은 경우·같은 기대값
+describe('내려받기·로그인 기기 (웹과 같은 의미)', () => {
+  test('exportFileName·exportShareText', () => {
+    expect(au.exportFileName(new Date(2026, 11, 5))).toBe('deploy-wizard-export-20261205.json')
+    expect(au.exportShareText({ a: 1 })).toBe('{\n  "a": 1\n}')
+    expect(au.exportShareText(undefined)).toBe('{}')
+  })
+
+  test('exportErrorText: 429 는 서버 문구 그대로, 나머지는 공통', () => {
+    expect(au.exportErrorText({ status: 429, message: '내 데이터 내려받기는 1분에 한 번만 할 수 있습니다. 30초 뒤에 다시 시도해 주세요' })).toBe('내 데이터 내려받기는 1분에 한 번만 할 수 있습니다. 30초 뒤에 다시 시도해 주세요')
+    expect(au.exportErrorText({ status: 429, message: '요청 실패 (429)' })).toMatch(/1분에 한 번/)
+    expect(au.exportErrorText({ status: 0 })).toBe('서버에 연결할 수 없습니다')
+    expect(au.exportErrorText({ status: 500, message: 'x' })).toMatch(/내려받지 못했습니다/)
+  })
+
+  test('sessions: 제목·상세·읽기·끊기 결과', () => {
+    expect(au.sessionTitle({ device: ' Chrome · Windows ' })).toBe('Chrome · Windows')
+    expect(au.sessionTitle({ device: '' })).toBe('알 수 없는 기기')
+    expect(au.sessionDetail({ platform: 'web', last_used_at: 'x' }, () => '12월 1일 09:00')).toBe('웹 · 마지막 사용 12월 1일 09:00')
+    expect(au.sessionDetail({ platform: 'zzz' }, () => '')).toBe('')
+    expect(au.readSessions([{ id: 'a' }, { id: 5 }, null])).toHaveLength(1)
+    expect(au.readSessions({})).toEqual([])
+    expect(au.sessionRevokeResult({ status: 404 }).refresh).toBe(true)
+    expect(au.sessionRevokeResult({ status: 500 }).refresh).toBe(false)
+    expect(au.sessionRevokeResult({ status: 0 }).text).toBe('서버에 연결할 수 없습니다')
   })
 })

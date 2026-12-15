@@ -165,6 +165,17 @@ describe('내 정보 화면 - 짧은 메뉴', () => {
     expect(mockPush).toHaveBeenLastCalledWith('/delete-account')
   })
 
+  test('내 갤러리 글·갤러리 통계·로그인 기기 줄이 해당 화면으로 가고 내 데이터 내려받기 줄이 있다', async () => {
+    await signedInStart()
+    await fireEvent.press(await screen.findByRole('button', { name: '내 갤러리 글' }))
+    expect(mockPush).toHaveBeenLastCalledWith('/gallery?scope=mine')
+    await fireEvent.press(screen.getByRole('button', { name: '갤러리 통계' }))
+    expect(mockPush).toHaveBeenLastCalledWith('/gallery-stats')
+    await fireEvent.press(screen.getByRole('button', { name: '로그인 기기' }))
+    expect(mockPush).toHaveBeenLastCalledWith('/login-devices')
+    expect(screen.getByRole('button', { name: '내 데이터 내려받기' })).toBeTruthy()
+  })
+
   test('로그인한 상태에서 열면 로그아웃 실패 인자가 있어도 메뉴를 보이고 인자는 지운다', async () => {
     mockParams = { logout: 'failed' }
     await signedInStart()

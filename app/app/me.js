@@ -7,6 +7,7 @@ import FitScreen from '../src/components/FitScreen'
 import { Button, Card, Notice } from '../src/components/ui'
 import { useAuth } from '../src/auth/AuthProvider'
 import { afterLogoutPath, logoutFailedFromParams, meViewState, safePictureUrl } from '../src/auth/logic'
+import ExportRow from '../src/auth/ExportRow'
 import NickRow from '../src/auth/NickRow'
 import { resetTo } from '../src/auth/resetTo'
 import { ME_HELP } from '../src/helpTopics'
@@ -19,7 +20,11 @@ const PHOTO_SIZE = 48
 
 // 내 정보의 메뉴 - 누르면 그 화면으로 간다 (웹과 달리 개인 토큰 화면은 없다 - 결정 D-S4)
 const ME_MENU = [
+  { to: '/gallery?scope=mine', label: '내 갤러리 글', danger: false },
+  { to: '/gallery-stats', label: '갤러리 통계', danger: false },
+  { exportRow: true },
   { to: '/notification-settings', label: '알림 설정', danger: false },
+  { to: '/login-devices', label: '로그인 기기', danger: false },
   { to: '/errors', label: '배포 오류 모음', danger: false },
   { to: '/delete-account', label: '계정 삭제', danger: true },
 ]
@@ -44,7 +49,7 @@ function MenuRow({ label, danger, last, onPress }) {
   )
 }
 
-// 내 정보 화면 (S-15) - 프로필과 짧은 메뉴(알림 설정·계정 삭제). 로그아웃은 목록 화면의 이름 줄로 옮겼고, 서버 로그아웃을 못 끝냈을 때의 안내만 여기서 보인다
+// 내 정보 화면 (S-15) - 프로필과 메뉴(갤러리 글·통계·데이터 내려받기·알림 설정·로그인 기기·계정 삭제). 로그아웃은 목록 화면의 이름 줄로 옮겼고, 서버 로그아웃을 못 끝냈을 때의 안내만 여기서 보인다
 export default function MeScreen() {
   const colors = useColors()
   const router = useRouter()
@@ -141,9 +146,9 @@ export default function MeScreen() {
 
       <Card style={styles.menu}>
         <NickRow />
-        {ME_MENU.map((item, index) => (
+        {ME_MENU.map((item, index) => (item.exportRow ? <ExportRow key="export" /> : (
           <MenuRow key={item.to} label={item.label} danger={item.danger} last={index === ME_MENU.length - 1} onPress={() => router.push(item.to)} />
-        ))}
+        )))}
       </Card>
 
     </FitScreen>

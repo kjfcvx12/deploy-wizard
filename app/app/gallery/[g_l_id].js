@@ -12,9 +12,11 @@ import ScreenshotImage from '../../src/components/gallery/ScreenshotImage'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { Button, Card, Notice } from '../../src/components/ui'
 import { confirmAction } from '../../src/confirm'
+import { BASE_URL } from '../../src/api'
 import { galleryApi } from '../../src/gallery/api'
+import { shareText } from '../../src/gallery/share'
 import PublishCard from '../../src/gallery/PublishCard'
-import { HIDE_CONFIRM_TITLE, MIDDLE_MIN, RECAPTURE_POLL_MS, applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, hideConfirmText, isValidId, likeCountText, likeErrorText, middleBoxMax, optimisticLike, publishedText, recaptureErrorText, reportedText, screenshotChanged, shouldPollRecapture, showLoginButton, viewCountText } from '../../src/gallery/logic'
+import { HIDE_CONFIRM_TITLE, MIDDLE_MIN, RECAPTURE_POLL_MS, applyLikeResult, authorText, canLike, canOpen, canOwnerEdit, canReportListing, canWrite, errorText, feedbackCountText, hideConfirmText, isValidId, likeCountText, likeErrorText, listingUrl, middleBoxMax, optimisticLike, publishedText, recaptureErrorText, reportedText, screenshotChanged, shouldPollRecapture, showLoginButton, viewCountText } from '../../src/gallery/logic'
 import { openListing } from '../../src/gallery/open'
 import { GALLERY_DETAIL_HELP } from '../../src/helpTopics'
 import { spacing, useColors, wrapAnywhere } from '../../src/theme'
@@ -61,6 +63,7 @@ function GalleryDetail({ g_l_id }) {
   const [error, setError] = useState('')
   const [actionError, setActionError] = useState('')
   const [notice, setNotice] = useState('')
+  const [linkText, setLinkText] = useState('')
   const [busy, setBusy] = useState(false)
   const [target, setTarget] = useState(null)
   const [reportError, setReportError] = useState('')
@@ -254,6 +257,15 @@ function GalleryDetail({ g_l_id }) {
     await create(values, item.f_id)
   }
 
+  // [링크 복사] - 공유 시트로 상세의 절대 주소를 보낸다. 이 기기에서 공유를 못 쓰면 주소를 글로 보여 직접 복사하게 한다
+  const copyLink = async () => {
+    const url = listingUrl(BASE_URL, g_l_id)
+    if (!url) return
+    setLinkText('')
+    const result = await shareText(url)
+    if (alive.current && result === 'failed') setLinkText(url)
+  }
+
   // [열기] - 브라우저로 연다, 못 열면 안내
   const open = async () => {
     setActionError('')
@@ -324,12 +336,11 @@ function GalleryDetail({ g_l_id }) {
                 {detail.is_owner === true && <Text style={[styles.metaText, { color: colors.muted }]}>내 서비스에는 좋아요를 누를 수 없습니다</Text>}
               </View>
             )}
-            {(canOpen(detail) || canReportListing(detail, signedIn)) && (
-              <View style={styles.row}>
-                {canOpen(detail) && <Button label="열기" accessibilityLabel={`${detail.title} 열기`} onPress={() => { open() }} disabled={busy} />}
-                {canReportListing(detail, signedIn) && <Button label="이 서비스 신고" onPress={() => askReport({ kind: 'listing' })} disabled={busy} />}
-              </View>
-            )}
+            <View style={styles.row}>
+              <Button label="링크 복사" onPress={() => { copyLink() }} />
+              {canOpen(detail) && <Button label="열기" accessibilityLabel={`${detail.title} 열기`} onPress={() => { open() }} disabled={busy} />}
+              {canReportListing(detail, signedIn) && <Button label="이 서비스 신고" onPress={() => askReport({ kind: 'listing' })} disabled={busy} />}
+            </View>
           </Card>
           {canOwnerEdit(detail, signedIn) && (
             <>
@@ -343,6 +354,7 @@ function GalleryDetail({ g_l_id }) {
           {!!error && <Notice>{`새로 받지 못했습니다: ${error}`}</Notice>}
           {!!actionError && <Notice>{actionError}</Notice>}
           {!!notice && <Notice tone="info">{notice}</Notice>}
+          {!!linkText && <Notice tone="info"><Text selectable>{`공유를 쓸 수 없어 주소를 보여 드립니다. 직접 복사해 주세요: ${linkText}`}</Text></Notice>}
         </View>
 
         <Card testID="gallery-middle" style={[styles.middle, middleMax != null && { maxHeight: middleMax }]}>

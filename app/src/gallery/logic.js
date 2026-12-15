@@ -21,6 +21,30 @@ export const SORTS = Object.freeze([
   { value: 'views', label: '접속자순' },
 ])
 export const DEFAULT_SORT = 'latest'
+
+// 목록 탭·필터 - 서버가 받는 값과 같다. 내 글·좋아요한 글은 로그인했을 때만 보인다
+export const SCOPES = Object.freeze([
+  { value: 'all', label: '전체' },
+  { value: 'mine', label: '내 글', needsLogin: true },
+  { value: 'liked', label: '좋아요한 글', needsLogin: true },
+])
+export const DEFAULT_SCOPE = 'all'
+export const LANGUAGE_FILTERS = Object.freeze([
+  { value: '', label: '모든 언어' },
+  { value: 'python', label: 'Python' },
+  { value: 'node', label: 'Node.js' },
+  { value: 'java', label: 'Java' },
+  { value: 'go', label: 'Go' },
+  { value: 'php', label: 'PHP' },
+  { value: 'ruby', label: 'Ruby' },
+  { value: 'rust', label: 'Rust' },
+])
+export const STATE_FILTERS = Object.freeze([
+  { value: '', label: '모든 상태' },
+  { value: 'running', label: '운영 중' },
+  { value: 'stopped', label: '멈춤' },
+  { value: 'unresponsive', label: '응답 없음' },
+])
 export const RECAPTURE_POLL_MS = 3000
 export const RECAPTURE_POLL_MAX = 10
 
@@ -214,12 +238,25 @@ export const normalizeSort = (sort) => (SORTS.some((item) => item.value === sort
 // 검색어를 상한(60자)까지만 자른다 - 글자 수는 글자 단위
 export const clipSearch = (value) => (typeof value === 'string' ? [...value].slice(0, SEARCH_MAX).join('') : '')
 
-// 목록 요청의 쿼리 문자열 - 최신순은 sort 를 생략하고, 빈 검색어는 보내지 않는다 (앞에 ? 없이)
-export function listQuery({ after, offset, sort, q } = {}) {
+// 탭 값이 허용 목록 안인지 - 아니면 전체. 로그인하지 않았으면 내 글·좋아요한 글은 전체로 돌린다
+export const normalizeScope = (scope, signedIn = true) => (SCOPES.some((item) => item.value === scope && (signedIn === true || !item.needsLogin)) ? scope : DEFAULT_SCOPE)
+
+// 언어·상태 필터 값 - 허용 목록 밖이면 빈 글(필터 없음)
+export const normalizeLanguage = (language) => (LANGUAGE_FILTERS.some((item) => item.value === language) ? language : '')
+export const normalizeState = (state) => (STATE_FILTERS.some((item) => item.value === state) ? state : '')
+
+// 목록 요청의 쿼리 문자열 - 최신순·전체·필터 없음은 생략하고, 빈 검색어는 보내지 않는다 (앞에 ? 없이)
+export function listQuery({ after, offset, sort, q, scope, language, state } = {}) {
   const params = new URLSearchParams()
   if (after !== undefined && after !== null) params.set('after', String(after))
   const useSort = normalizeSort(sort)
   if (useSort !== DEFAULT_SORT) params.set('sort', useSort)
+  const useScope = normalizeScope(scope)
+  if (useScope !== DEFAULT_SCOPE) params.set('scope', useScope)
+  const useLanguage = normalizeLanguage(language)
+  if (useLanguage) params.set('language', useLanguage)
+  const useStateValue = normalizeState(state)
+  if (useStateValue) params.set('state', useStateValue)
   const text = clipSearch(q).trim()
   if (text) params.set('q', text)
   if (Number.isInteger(offset) && offset > 0) params.set('offset', String(offset))
@@ -236,8 +273,39 @@ export function nextPage(cards, sort) {
   return { offset: cards.length }
 }
 
-// 빈 목록 안내 - 검색 중이면 검색 결과가 없다고 말한다
-export const emptyListText = (q) => (typeof q === 'string' && q.trim() ? '검색 결과가 없습니다.' : '아직 공개된 서비스가 없습니다.')
+// 빈 목록 안내 - 검색·필터 중이면 조건에 맞는 글이 없다고, 탭마다 다른 빈 상태 문구 (오류가 아니다)
+export function emptyListText(q, { scope, language, state } = {}) {
+  if (typeof q === 'string' && q.trim()) return '검색 결과가 없습니다.'
+  if (normalizeLanguage(language) || normalizeState(state)) return '조건에 맞는 서비스가 없습니다.'
+  if (scope === 'mine') return '아직 공개한 서비스가 없습니다. 배포 상세에서 공개할 수 있습니다.'
+  if (scope === 'liked') return '아직 좋아요한 서비스가 없습니다.'
+  return '아직 공개된 서비스가 없습니다.'
+}
+
+// 내 글 탭에서 숨김 처리된 카드인지 - 숨김됨 배지를 보인다
+export const isHiddenCard = (card, scope) => scope === 'mine' && card?.hidden === true
+
+// 상세의 공유용 절대 주소 - base 는 서버 주소(BASE_URL, 같은 서버가 웹 화면도 낸다). 번호가 이상하거나 base 가 http(s)가 아니면 null
+export function listingUrl(base, g_l_id) {
+  const id = String(g_l_id)
+  if (typeof base !== 'string' || !/^https?:\/\//.test(base) || !isValidId(id)) return null
+  return `${base.replace(/\/+$/, '')}${GALLERY_PATH}/${id}`
+}
+
+// 통계 줄 글 - 숫자가 이상하면 0
+export const statsTotalText = (total) => [
+  `공개 글 ${safeCount(total?.listings)}개`,
+  `좋아요 ${safeCount(total?.like_count)}`,
+  `접속 ${safeCount(total?.view_count)}`,
+  `의견 ${safeCount(total?.feedback_count)}`,
+].join(' · ')
+export const statsRowText = (item) => `좋아요 ${safeCount(item?.like_count)} · 접속 ${safeCount(item?.view_count)} · 의견 ${safeCount(item?.feedback_count)}`
+
+// 통계 응답을 화면 값으로 - 모양이 다르면 빈 목록과 0
+export function readStats(data) {
+  const items = Array.isArray(data?.items) ? data.items.filter((item) => isValidId(String(item?.g_l_id))) : []
+  return { items, total: data?.total && typeof data.total === 'object' ? data.total : {} }
+}
 
 // 게시일 글 - "12월 12일" (읽을 수 없으면 빈 글자)
 export function publishedText(iso) {

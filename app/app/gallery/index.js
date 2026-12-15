@@ -2,22 +2,38 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ActivityIndicator, FlatList, Pressable, RefreshControl, StyleSheet, TextInput, View } from 'react-native'
 import { Text } from '../../src/components/Text'
 import { useSafeAreaInsets } from 'react-native-safe-area-context'
-import { Stack, useRouter } from 'expo-router'
+import { Stack, useLocalSearchParams, useRouter } from 'expo-router'
 import HelpButton from '../../src/components/common/HelpButton'
 import ScreenshotImage from '../../src/components/gallery/ScreenshotImage'
 import StateBadge from '../../src/components/gallery/StateBadge'
 import { useAuth } from '../../src/auth/AuthProvider'
 import { Button, Notice } from '../../src/components/ui'
 import { galleryApi } from '../../src/gallery/api'
-import { DEFAULT_SORT, SEARCH_DEBOUNCE_MS, SEARCH_MAX, SORTS, applyLikeResult, authorText, canLike, canLoadMore, canOpen, clipSearch, emptyListText, errorText, feedbackCountText, likeCountText, likeErrorText, listingPath, mergeCards, nextPage, optimisticLike, publishedText, replaceCard, viewCountText } from '../../src/gallery/logic'
+import { DEFAULT_SORT, LANGUAGE_FILTERS, SCOPES, SEARCH_DEBOUNCE_MS, SEARCH_MAX, SORTS, STATE_FILTERS, applyLikeResult, authorText, canLike, canLoadMore, canOpen, clipSearch, emptyListText, errorText, feedbackCountText, isHiddenCard, likeCountText, likeErrorText, listingPath, mergeCards, nextPage, normalizeScope, optimisticLike, publishedText, replaceCard, viewCountText } from '../../src/gallery/logic'
 import { openListing } from '../../src/gallery/open'
 import { GALLERY_LIST_HELP } from '../../src/helpTopics'
 import { radius, spacing, useColors, wrapAnywhere } from '../../src/theme'
 
 const OPEN_FAILED_TEXT = '주소를 열 수 없습니다'
 
+// 선택 칩 하나 - 정렬·탭·필터가 같이 쓴다 (눌림 44pt, 선택은 accessibilityState.selected)
+function Chip({ label, accessibilityLabel, selected, onPress }) {
+  const colors = useColors()
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      accessibilityState={{ selected }}
+      onPress={onPress}
+      style={[styles.sortChip, { borderColor: selected ? colors.accent : colors.border, backgroundColor: selected ? colors.surface2 : colors.surface }]}
+    >
+      <Text style={[styles.sortText, { color: selected ? colors.accent : colors.text }]}>{label}</Text>
+    </Pressable>
+  )
+}
+
 // 카드 한 장 - 위쪽(제목·소개·상태·언어·의견 수)을 누르면 상세, [열기]는 운영 중이고 https 주소가 있을 때만 (따로 눌린다)
-function GalleryCard({ card, signedIn, onPress, onOpen, onLike }) {
+function GalleryCard({ card, signedIn, scope, onPress, onOpen, onLike }) {
   const colors = useColors()
   return (
     <View testID={`gallery-card-${card.g_l_id}`} style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -32,6 +48,7 @@ function GalleryCard({ card, signedIn, onPress, onOpen, onLike }) {
         <Text style={[styles.desc, wrapAnywhere, { color: colors.text }]}>{card.description}</Text>
         <View style={styles.meta}>
           <StateBadge state={card.state} />
+          {isHiddenCard(card, scope) && <Text accessibilityLabel="숨김됨, 신고로 숨겨져 공개 목록에는 나오지 않습니다" style={[styles.hiddenBadge, { color: colors.warn, borderColor: colors.warn }]}>숨김됨</Text>}
           {!!card.language && <Text style={[styles.metaText, { color: colors.muted }]}>{card.language}</Text>}
           <Text style={[styles.metaText, { color: colors.muted }]}>{feedbackCountText(card.feedback_count)}</Text>
         </View>
@@ -61,6 +78,13 @@ export default function GalleryListScreen() {
   const insets = useSafeAreaInsets()
   const { status } = useAuth()
   const signedIn = status === 'signed_in'
+  const params = useLocalSearchParams()
+  // 탭 - 내 정보의 [내 갤러리 글]이 ?scope=mine 으로 열면 그 탭에서 시작한다. 로그인 여부를 아직 모르면 요청을 미루고, 로그아웃이면 전체
+  const [wantedScope, setWantedScope] = useState(() => normalizeScope(params?.scope))
+  const waitingLogin = status === 'unknown' && wantedScope !== 'all'
+  const scope = normalizeScope(wantedScope, signedIn)
+  const [language, setLanguage] = useState('')
+  const [stateFilter, setStateFilter] = useState('')
   const [cards, setCards] = useState(null)
   const [sort, setSort] = useState(DEFAULT_SORT)
   const [text, setText] = useState('')
@@ -86,9 +110,10 @@ export default function GalleryListScreen() {
   // 처음 쪽을 받는다 - 늦게 온 응답은 버린다
   const load = useCallback(async () => {
     const id = ++loadSeq.current
+    if (waitingLogin) return
     setError('')
     try {
-      const page = await galleryApi.list(undefined, { sort, q })
+      const page = await galleryApi.list(undefined, { sort, q, scope, language, state: stateFilter })
       if (!alive.current || id !== loadSeq.current) return
       cardsRef.current = page
       setCards(page)
@@ -98,9 +123,9 @@ export default function GalleryListScreen() {
       if (!alive.current || id !== loadSeq.current) return
       setError(errorText(e))
     }
-  }, [sort, q])
+  }, [sort, q, scope, language, stateFilter, waitingLogin])
 
-  // 정렬·검색어·로그인 상태가 바뀌면 처음 쪽부터 다시 받는다
+  // 정렬·검색어·탭·필터·로그인 상태가 바뀌면 처음 쪽부터 다시 받는다
   useEffect(() => { load() }, [load, signedIn])
 
   // 검색칸 입력을 멈추고 잠시 뒤에만 목록에 반영한다
@@ -130,7 +155,7 @@ export default function GalleryListScreen() {
     setMoreError('')
     const id = loadSeq.current
     try {
-      const page = await galleryApi.list(next.after, { sort, q, offset: next.offset })
+      const page = await galleryApi.list(next.after, { sort, q, scope, language, state: stateFilter, offset: next.offset })
       if (!alive.current || id !== loadSeq.current) return
       const merged = mergeCards(cardsRef.current, page)
       cardsRef.current = merged
@@ -188,7 +213,7 @@ export default function GalleryListScreen() {
       </View>
     )
   } else if (cards.length === 0) {
-    empty = <Text style={[styles.emptyText, { color: colors.muted }]}>{emptyListText(q)}</Text>
+    empty = <Text style={[styles.emptyText, { color: colors.muted }]}>{emptyListText(q, { scope, language, state: stateFilter })}</Text>
   }
 
   const hasCards = !!cards && cards.length > 0
@@ -199,10 +224,17 @@ export default function GalleryListScreen() {
         testID="gallery-list"
         data={cards || []}
         keyExtractor={(card) => String(card.g_l_id)}
-        extraData={signedIn}
-        renderItem={({ item }) => <GalleryCard card={item} signedIn={signedIn} onPress={() => router.push(listingPath(item))} onOpen={open} onLike={like} />}
+        extraData={`${signedIn}-${scope}`}
+        renderItem={({ item }) => <GalleryCard card={item} signedIn={signedIn} scope={scope} onPress={() => router.push(listingPath(item))} onOpen={open} onLike={like} />}
         ListHeaderComponent={(
           <View style={styles.gap}>
+            {signedIn && (
+              <View style={styles.sorts}>
+                {SCOPES.map((item) => (
+                  <Chip key={item.value} label={item.label} accessibilityLabel={`보기 ${item.label}`} selected={scope === item.value} onPress={() => setWantedScope(item.value)} />
+                ))}
+              </View>
+            )}
             <TextInput
               testID="gallery-search"
               style={[styles.search, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -218,16 +250,17 @@ export default function GalleryListScreen() {
             />
             <View style={styles.sorts}>
               {SORTS.map((item) => (
-                <Pressable
-                  key={item.value}
-                  accessibilityRole="button"
-                  accessibilityLabel={`정렬 ${item.label}`}
-                  accessibilityState={{ selected: sort === item.value }}
-                  onPress={() => setSort(item.value)}
-                  style={[styles.sortChip, { borderColor: sort === item.value ? colors.accent : colors.border, backgroundColor: sort === item.value ? colors.surface2 : colors.surface }]}
-                >
-                  <Text style={[styles.sortText, { color: sort === item.value ? colors.accent : colors.text }]}>{item.label}</Text>
-                </Pressable>
+                <Chip key={item.value} label={item.label} accessibilityLabel={`정렬 ${item.label}`} selected={sort === item.value} onPress={() => setSort(item.value)} />
+              ))}
+            </View>
+            <View style={styles.sorts}>
+              {LANGUAGE_FILTERS.map((item) => (
+                <Chip key={item.value || 'all'} label={item.label} accessibilityLabel={`언어 ${item.label}`} selected={language === item.value} onPress={() => setLanguage(item.value)} />
+              ))}
+            </View>
+            <View style={styles.sorts}>
+              {STATE_FILTERS.map((item) => (
+                <Chip key={item.value || 'all'} label={item.label} accessibilityLabel={`상태 ${item.label}`} selected={stateFilter === item.value} onPress={() => setStateFilter(item.value)} />
               ))}
             </View>
             {likeError ? <Notice>{likeError}</Notice> : null}
@@ -263,6 +296,7 @@ const styles = StyleSheet.create({
   sorts: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.sm },
   sortChip: { borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.md, minHeight: 44, justifyContent: 'center' },
   sortText: { fontSize: 14, fontWeight: '600' },
+  hiddenBadge: { fontSize: 12, fontWeight: '700', borderWidth: 1, borderRadius: radius.pill, paddingHorizontal: spacing.sm, paddingVertical: 2 },
   open: { alignSelf: 'flex-start', minWidth: 88 },
   emptyText: { fontSize: 15, textAlign: 'center', paddingVertical: spacing.xl * 2 },
   spinner: { marginTop: spacing.xl * 2 },

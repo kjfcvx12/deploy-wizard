@@ -13,12 +13,13 @@ const reasonOrNull = (reason) => (typeof reason === 'string' && reason.trim() ? 
 
 // features/gallery/router.py 와 1:1 (웹 features/gallery/ui/api.js 와 같은 주소·메서드·본문, 공개 목록·상세는 토큰이 없어도 열린다)
 export const galleryApi = {
-  // after = 최신순 커서(g_l_id), opts = { sort, q, offset } (좋아요·접속자순은 offset 으로 이어 받는다)
+  // after = 최신순 커서(g_l_id), opts = { sort, q, offset, scope, language, state } (좋아요·접속자순은 offset 으로 이어 받는다)
   list: async (after, opts = {}) => {
     const hasAfter = after !== undefined && after !== null
     const query = listQuery({ after: hasAfter ? checkedId(after) : undefined, ...opts })
     return request(query ? `/api/gallery?${query}` : '/api/gallery')
   },
+  stats: async () => request('/api/me/gallery/stats'),
   like: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/like`, { method: 'POST' }),
   recapture: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}/recapture`, { method: 'POST' }),
   detail: async (g_l_id) => request(`/api/gallery/${checkedId(g_l_id)}`),
@@ -39,4 +40,11 @@ export const galleryApi = {
 export const nickApi = {
   get: async () => request('/api/me/nick'),
   put: async (nick) => request('/api/me/nick', { method: 'PUT', body: { nick } }),
+}
+
+// 내 데이터 내려받기·로그인 기기 (웹 features/auth/ui/api.js 의 exportMe·listSessions·deleteSession) - 앱은 JSON 을 받아 공유 시트로 넘긴다
+export const meDataApi = {
+  exportData: async () => request('/api/me/export'),
+  listSessions: async () => request('/api/me/sessions'),
+  deleteSession: async (id) => request(`/api/me/sessions/${encodeURIComponent(id)}`, { method: 'DELETE' }),
 }
