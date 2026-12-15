@@ -24,4 +24,4 @@ def test_render_empty_is_safe():
 def test_doc_is_up_to_date():
     expected=render_catalog_markdown(Explain_Service.services_explain_catalog())
 
-    assert Path(DOC_PATH).read_bytes().decode("utf-8") == expected
+    assert Path(DOC_PATH).read_bytes().decode("utf-8").replace("\r\n", "\n") == expected

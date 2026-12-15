@@ -41,7 +41,7 @@ def main(argv:list[str]) -> int:
     text=render_catalog_markdown(Explain_Service.services_explain_catalog())
 
     if "--check" in argv:
-        current=DOC_PATH.read_bytes().decode("utf-8") if DOC_PATH.is_file() else ""
+        current=DOC_PATH.read_bytes().decode("utf-8").replace("\r\n", "\n") if DOC_PATH.is_file() else ""
         if current != text:
             print("docs/deploy-errors.md 가 규칙표와 다릅니다. python scripts/gen_error_catalog.py 를 실행하세요.")
             return 1
