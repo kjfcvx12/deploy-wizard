@@ -85,3 +85,7 @@
 - 서버에서 이미지를 한 번 만든다: `docker build -t dw-screenshot:1 deploy/screenshot` (공식 playwright 이미지 2.4GB + 라이브러리, 디스크 약 3GB).
 - `.env` 에 `SCREENSHOT_ENABLED=true` 를 넣고 서비스를 재시작해야 켜진다 (기본 꺼짐). 이미지 이름은 `SCREENSHOT_IMAGE`(기본 `dw-screenshot:1`).
 - 사용자 앱의 자바스크립트가 컨테이너에서 돌기 때문에 인스턴스 메타데이터를 막는다: 메타데이터 홉 제한 1 (`server-stack.yaml` 의 `HttpPutResponseHopLimit: 1`). 2026-12-16 서버에 `modify-instance-metadata-options` 로 직접 적용했고, 컨테이너에서 토큰 요청이 실패(000)하고 서버 프로세스는 200 임을 확인했다. **스택 업데이트는 `LatestAmiId` 가 최신 AMI 로 풀리면 인스턴스가 교체될 수 있으니 변경 세트를 먼저 본다.**
+
+## 서버 내림 (2026-12-16)
+- 소유자 지시로 스택 `deploy-wizard-server` 를 지웠다: EC2·고정 IP 없음. 서버 안 DB 와 `.env` 키는 서버 밖에 백업이 없어 S3 DB 백업(`deploy-wizard-backup-…` 버킷, Retain)은 열 수 없다.
+- 다시 올리려면 `deploy/server-stack.yaml` 로 새 스택 → `deploy/bootstrap.sh` → DuckDNS IP 변경 → 새 `.env`(새 키) → 사용자는 계정을 다시 연결한다.
