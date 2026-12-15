@@ -7,6 +7,7 @@ import fnmatch
 from pathlib import Path
 
 from shared.proc import proc_run, Proc_Error
+from shared.masking import mask_text
 
 from features.repos.scheme import Repo_App, Repo_Detect, Repo_File, Repo_Collect, Repo_Remote
 
@@ -34,6 +35,10 @@ EXCLUDE_DIRS={".git", "node_modules", ".venv", "venv", "env", "__pycache__", "di
               ".next", ".nuxt", "target", "vendor", ".idea", ".vscode", "android", "ios"}
 EXCLUDE_FILES=[".env", ".env.*", "*.pem", "*.key", "*.p12", "*.pfx", "*.jks", "*.keystore",
                "id_rsa*", "id_ed25519*", "credentials*", "secrets.*", "*.pyc"]
+
+# 갤러리 초안용 리드미 후보 파일과 저장 길이 상한
+README_NAMES=["README.md", "README.rst", "README"]
+README_MAX=4000
 
 # 서버 앱일 가능성이 높은 폴더 이름
 BACKEND_DIR_NAMES={"backend", "server", "api", "app", "back"}
@@ -163,6 +168,21 @@ class Repo_Service:
         if path.is_dir():
             return path.name in EXCLUDE_DIRS
         return any(fnmatch.fnmatch(path.name.lower(), pattern.lower()) for pattern in EXCLUDE_FILES)
+
+
+    # 리드미 앞부분 - 루트의 README 후보 파일에서 최대 4000자, 비밀처럼 생긴 값은 가린다 (갤러리 초안용, 없거나 못 읽으면 None)
+    @staticmethod
+    def services_repo_readme(repo_path:Path) -> str | None:
+        for name in README_NAMES:
+            try:
+                path=repo_path / name
+                if path.is_file():
+                    text=path.read_text(encoding="utf-8", errors="replace")[:README_MAX]
+                    return mask_text(text) if text.strip() else None
+            except OSError:
+                continue
+
+        return None
 
 
     # 언어 판별 - 규칙만 쓴다. 결정적이고 빠르고 공짜 (기획서 02장)

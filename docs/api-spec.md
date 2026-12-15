@@ -827,6 +827,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 |--------|----------|------|------|------|
 | GET | `/api/gallery?after=` | 없음 (공개) | 공개 카드 목록, 최신순 한 쪽 최대 20장. `after`=`g_l_id` 커서(1 이상, 아니면 422) - 그보다 작은 번호만. 끝이면 `[]` | 200 `Gallery_Card[]` |
 | GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
+| GET | `/api/gallery/prefill/{d_id}` | 로그인(주인) | 게시 폼 초안 - 배포 때 저장한 리드미(`deploys.readme_excerpt`)로 규칙 요약(LLM 없음). 제목=첫 H1(없으면 저장소 이름, 60자 안), 소개=첫 글 문단(배지·이미지·링크·코드·표 제외, 200자 안, 없으면 `""`). 내 배포가 아니면 404 | 200 `Prefill_Draft {title, description}` |
 | GET | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 내 공개 상태와 의견 수 (배포 상세용) | 200 `Gallery_Mine` |
 | PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}`. 차단된 사용자는 403 (같은 차단 문구, 공개 끄기는 막지 않는다) | 200 `Gallery_Mine` |
 | DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |

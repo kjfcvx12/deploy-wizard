@@ -7,7 +7,7 @@ from shared.database import get_db
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 
-from features.gallery.scheme import Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Mine, Gallery_Feedback_Read, Feedback_Create, Report_Create
+from features.gallery.scheme import Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Mine, Prefill_Draft, Gallery_Feedback_Read, Feedback_Create, Report_Create
 from features.gallery.services import Gallery_Service
 
 
@@ -18,6 +18,12 @@ router=APIRouter(prefix='/api',tags=['Gallery'])
 @router.get('/gallery', response_model=list[Gallery_Card], dependencies=[Depends(Gallery_Service.services_gallery_public_limit)])
 async def router_gallery_list(after:int|None=Query(None, ge=1), db:AsyncSession=Depends(get_db)):
     return await Gallery_Service.services_gallery_list(db, after)
+
+
+# GET 게시 폼 초안 (주인) - 리드미로 미리 채운 제목·소개
+@router.get('/gallery/prefill/{d_id}', response_model=Prefill_Draft)
+async def router_gallery_prefill(d_id:int, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_login_user)):
+    return await Gallery_Service.services_gallery_prefill(db, d_id, Gallery_Service.services_gallery_owner_id(user))
 
 
 # GET 공개 상세 (로그인 없이, 로그인했다면 내 의견 표시, 목록과 같은 상한)

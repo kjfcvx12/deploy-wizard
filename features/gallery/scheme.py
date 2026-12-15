@@ -78,6 +78,12 @@ class Gallery_Mine(BaseModel):
     hidden: bool = False
 
 
+# 리드미로 미리 채운 제목·소개 초안 (고쳐서 게시한다, 소개는 비어 있을 수 있다)
+class Prefill_Draft(BaseModel):
+    title: str
+    description: str
+
+
 # 의견 쓰기 입력
 class Feedback_Create(BaseModel):
     kind: Literal['comment', 'suggestion']

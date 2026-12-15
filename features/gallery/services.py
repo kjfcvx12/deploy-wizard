@@ -17,7 +17,8 @@ from features.gallery.crud import Gallery_Crud
 from features.gallery.labels import gallery_label_build
 from features.gallery.limiter import GALLERY_PUBLIC_LIMITER
 from features.gallery.models import Gallery_Listing, Feedback
-from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Feedback_Create, Report_Create,
+from features.gallery.prefill import readme_prefill
+from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Detail, Gallery_Feedback_Read, Gallery_Mine, Prefill_Draft, Feedback_Create, Report_Create,
                                      GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
 
 
@@ -311,6 +312,22 @@ class Gallery_Service:
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
                                 detail=f"공개 상태 조회 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 게시 폼 초안 - 리드미가 있으면 제목=앱 이름, 설명=첫 글 문단, 없으면 저장소 이름. 내 배포가 아니면 404
+    @staticmethod
+    async def services_gallery_prefill(db:AsyncSession, d_id:int, u_id:int) -> Prefill_Draft:
+        try:
+            db_deploy=await Deploy_Service.services_deploy_get_owned(db, d_id, u_id)
+            repo_name=db_deploy.repo_url.rstrip("/").removesuffix(".git").rsplit("/", 1)[-1]
+            return readme_prefill(db_deploy.readme_excerpt, repo_name)
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"초안 만들기 실패 :{mask_text(str(e))[:200]}")
 
 
     # 공개 켜기·수정 - 없으면 만들고(내 배포·running·endpoint 필요), 있으면 제목·소개만 고친다 (멈춘 뒤에도 고칠 수 있다)

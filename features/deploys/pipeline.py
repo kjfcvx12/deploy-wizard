@@ -530,7 +530,8 @@ class Deploy_Pipeline:
 
             await Deploy_Pipeline.pipeline_update(d_id, language=detect.language, support_level=detect.support_level,
                                                   app_dir=detect.app_dir,
-                                                  front_dir=plan.front.app_dir if fullstack else None)
+                                                  front_dir=plan.front.app_dir if fullstack else None,
+                                                  readme_excerpt=await asyncio.to_thread(Repo_Service.services_repo_readme, repo_path))
 
             # 환경변수 이름 찾기 - 이름만 저장하고, 로그에도 개수만 남긴다
             # '백엔드만'도 함께 배포할 수 있는 레포면 분석 화면처럼 화면 폴더를 빼고 읽는다

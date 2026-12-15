@@ -35,7 +35,7 @@ ENSURE_COLUMNS={
     "deploys": ["auto_recover", "health_state", "last_health_at", "bad_commit_sha",
                 "cpu", "memory", "min_tasks", "max_tasks", "scale_metric", "scale_target", "planned_hours", "running_since", "plan_notified_at",
                 "u_id", "aws_binding", "db_mode", "db_delete_policy", "live_snapshot",
-                "app_mode", "front_dir", "back_port", "back_health_path"],
+                "app_mode", "front_dir", "back_port", "back_health_path", "readme_excerpt"],
     "aws_accounts": ["u_id"],
     "github_installations": ["u_id", "claim_verified_at"],
     "connections": ["u_id"],

@@ -93,6 +93,8 @@ class Deploy(Base):
     # 떠 있는 서비스가 있는 배포를 파이프라인이 다시 돌리기 시작할 때 남기는, 서비스가 지금 실제로 쓰는 값 (JSON 문자열, features/deploys/pipeline.py 의 LIVE_SNAPSHOT_FIELDS).
     # 파이프라인은 단계마다 기록(commit_sha·image_uri·port 등)을 새 빌드 값으로 덮으므로 DB 선택을 취소할 때 이 값으로 되돌린다. running 에 닿거나 서비스를 내리면 비운다. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
     live_snapshot: Mapped[Optional[str]] = mapped_column(Text)
+    # 갤러리 초안용 리드미 앞부분 (최대 4000자, mask_text 적용) - 분석 단계가 저장한다. shared/database.py 의 ENSURE_COLUMNS 와 같아야 한다
+    readme_excerpt: Mapped[Optional[str]] = mapped_column(Text)
 
     created_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(TIMESTAMP, server_default=func.now(), onupdate=func.now())
