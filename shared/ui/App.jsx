@@ -30,7 +30,7 @@ function Shell({ children }) {
     <div className="shell">
       <header className="topbar">
         <Link to="/" className="brand">
-          <span className="brand-mark">▲</span> AWS 자동 배포 마법사
+          <img className="brand-mark" src="/favicon.png" alt="" width="22" height="22" /> AWS 자동 배포 마법사
         </Link>
         <nav className="row">
           <Link to="/gallery" className="topbar-link">갤러리</Link>

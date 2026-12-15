@@ -64,7 +64,7 @@ export default function LoginPage() {
     <main className="login-page">
       <div className="card login-card">
         <div className="title-row login-title-row">
-          <h1 className="login-title"><span className="brand-mark">▲</span> AWS 자동 배포 마법사</h1>
+          <h1 className="login-title"><img className="brand-mark" src="/favicon.png" alt="" width="22" height="22" /> AWS 자동 배포 마법사</h1>
           {helpLines.length > 0 && <HelpButton topics={HELP_TOPICS} topicKey="login" lines={helpLines} />}
         </div>
 
