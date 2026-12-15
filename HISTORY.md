@@ -78,6 +78,7 @@ Running record of progress and experiments. Terse English, newest first. One ent
 | 2026-12-12 | M9 | Alert mail: `MAIL_REPLY_TO` dead reply address, `scripts/check_mail.py`, real Gmail SMTP test mail sent | owner confirmed name shown, address visible (Gmail limit); incident mail + push still unverified | [worklog](docs/worklog/2026-12-12.md) |
 | 2026-12-12 | M9 | Real incident mail drill: bad release -> `bad_release` incident -> mail -> auto rollback -> `resolved` mail (d_id 25) | PASS, owner got all mails; rollback took ~21 min; push (FCM) still unverified | [worklog](docs/worklog/2026-12-12.md) |
 | 2026-12-13 | M11 | Showcase gallery (`feat/gallery`): 5 tables, public read API + per-client rate limit, feedback/replies, reports (3 distinct = auto-hide), owner hide, block list, `scripts/gallery_admin.py`, account-delete/sweep cleanup, web + app screens; final-review fix wave (hide confirm, report notice, unpublish text, 390px topbar, blocked publish) | code done; pytest / test:web / build / jest / expo export pass (numbers in worklog); 17 local browser checks (web) OK; NOT checked: real second person over the internet, real device/app, real Google users, `gallery_admin.py` on real DB | [worklog](docs/worklog/2026-12-12.md) |
+| 2026-12-15 | M9 | Real-device push: Firebase + FCM V1 key in EAS, Android dev build installed, real Google login on phone, device registered, test push delivered | PASS (owner saw it on the phone). Push from a real incident and notification tap not checked |
 
 ## Experiments
 
