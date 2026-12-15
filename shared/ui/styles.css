@@ -626,7 +626,10 @@ details.env-group > summary { font-size: 14px; }
   display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px;
   padding: 8px 20px; color: var(--text); text-decoration: none; font-weight: 600; overflow-wrap: anywhere;
 }
-.me-menu-item + .me-menu-item { border-top: 1px solid var(--border); }
+.me-menu-item + .me-menu-item, .me-nick + .me-menu-item { border-top: 1px solid var(--border); }
+button.me-nick-row { width: 100%; background: none; border: 0; border-radius: 0; text-align: left; font: inherit; font-weight: 600; cursor: pointer; }
+.me-nick-row .me-nick-current { margin-left: auto; min-width: 0; overflow-wrap: anywhere; text-align: right; font-weight: 400; }
+.me-nick-row + .me-menu-item { border-top: 1px solid var(--border); }
 .me-menu-item:hover { color: var(--accent); }
 .me-menu-arrow { color: var(--muted); flex: none; }
 .me-result p { overflow-wrap: anywhere; }
@@ -732,6 +735,7 @@ dialog p { overflow-wrap: anywhere; }
 .gallery-like.on { color: var(--err); border-color: var(--err); }
 .owner-tools { margin-bottom: 16px; }
 .owner-tools > h2 { margin: 0 0 4px; }
+.me-nick { padding: 4px 20px 16px; border-top: 1px solid var(--border); }
 .me-nick .row { gap: 8px; align-items: center; }
 .me-nick input[type="text"] { flex: 1 1 200px; min-width: 0; }
 .me-nick .small { overflow-wrap: anywhere; }

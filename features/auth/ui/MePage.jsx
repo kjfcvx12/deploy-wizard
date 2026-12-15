@@ -73,9 +73,8 @@ function MeMenu({ user }) {
         </div>
       </section>
 
-      <NickCard />
-
       <nav className="card me-menu" aria-label="내 정보 메뉴">
+        <NickRow />
         {ME_MENU.map((item) => (
           <Link key={item.to} className="me-menu-item" to={item.to}>
             <span>{item.label}</span>
@@ -87,8 +86,9 @@ function MeMenu({ user }) {
   )
 }
 
-// 갤러리 별명 - 지금 별명(자동이면 자동이라고 표시)을 보이고 저장·초기화한다. 별명은 여기서만 고친다 (갤러리 화면에는 입력이 없다)
-function NickCard() {
+// 메뉴의 첫 줄 `갤러리 별명` - 줄에는 지금 별명(자동이면 (자동))이 보이고, 누르면 같은 카드 안에서 저장·초기화 입력이 펼쳐진다. 별명은 여기서만 고친다 (갤러리 화면에는 입력이 없다)
+function NickRow() {
+  const [open, setOpen] = useState(false)
   const [nick, setNick] = useState(null)
   const [isCustom, setIsCustom] = useState(false)
   const [value, setValue] = useState('')
@@ -150,29 +150,37 @@ function NickCard() {
     }
   }
 
+  const current = nick === null ? '' : `${nick}${isCustom ? '' : ' (자동)'}`
   return (
-    <section className="card me-nick" aria-label="갤러리 별명">
-      <h2>갤러리 별명</h2>
-      {loadFailed && (
-        <>
-          <p className="notice err" role="alert">별명을 불러오지 못했습니다.</p>
-          <div className="row"><button type="button" onClick={load}>다시 시도</button></div>
-        </>
+    <>
+      <button type="button" className="me-menu-item me-nick-row" onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-controls="me-nick-panel">
+        <span>갤러리 별명</span>
+        <span className="me-nick-current muted small">{current}</span>
+        <span className="me-menu-arrow" aria-hidden="true">{open ? '⌄' : '›'}</span>
+      </button>
+      {open && (
+        <div className="me-nick" id="me-nick-panel">
+          {loadFailed && (
+            <>
+              <p className="notice err" role="alert">별명을 불러오지 못했습니다.</p>
+              <div className="row"><button type="button" onClick={load}>다시 시도</button></div>
+            </>
+          )}
+          {!loadFailed && nick === null && <p className="muted small">불러오는 중…</p>}
+          {!loadFailed && nick !== null && (
+            <form onSubmit={(e) => { e.preventDefault(); send(false) }}>
+              <label htmlFor="me-nick-input" className="small muted">갤러리에 게시자로 보이는 이름 (2~20자, 비우면 자동 별명)</label>
+              <div className="row">
+                <input id="me-nick-input" type="text" value={value} maxLength={NICK_MAX} disabled={busy} autoComplete="off" onChange={(e) => setValue(e.target.value)} />
+                <button type="submit" className="primary" disabled={busy}>{busy ? '저장하는 중…' : '저장'}</button>
+                <button type="button" onClick={() => send(true)} disabled={busy || !isCustom}>초기화</button>
+              </div>
+            </form>
+          )}
+          {notice && <p className="notice ok" role="status">{notice}</p>}
+          {error && <p className="notice err" role="alert">{error}</p>}
+        </div>
       )}
-      {!loadFailed && nick === null && <p className="muted small">불러오는 중…</p>}
-      {!loadFailed && nick !== null && (
-        <form onSubmit={(e) => { e.preventDefault(); send(false) }}>
-          <p className="small">{`지금 별명: ${nick}${isCustom ? '' : ' (자동)'}`}</p>
-          <label htmlFor="me-nick-input" className="small muted">갤러리에 게시자로 보이는 이름 (2~20자, 비우면 자동 별명)</label>
-          <div className="row">
-            <input id="me-nick-input" type="text" value={value} maxLength={NICK_MAX} disabled={busy} autoComplete="off" onChange={(e) => setValue(e.target.value)} />
-            <button type="submit" className="primary" disabled={busy}>{busy ? '저장하는 중…' : '저장'}</button>
-            <button type="button" onClick={() => send(true)} disabled={busy || !isCustom}>초기화</button>
-          </div>
-        </form>
-      )}
-      {notice && <p className="notice ok" role="status">{notice}</p>}
-      {error && <p className="notice err" role="alert">{error}</p>}
-    </section>
+    </>
   )
 }
