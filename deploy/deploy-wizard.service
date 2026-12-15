@@ -1,0 +1,18 @@
+# 배포 마법사 API (한 대, 한 프로세스 - 작업이 프로세스 안에서 돈다)
+[Unit]
+Description=Deploy Wizard API
+After=network-online.target docker.service
+Wants=network-online.target
+
+[Service]
+User=dwizard
+Group=dwizard
+SupplementaryGroups=docker
+WorkingDirectory=/opt/deploy-wizard
+EnvironmentFile=/opt/deploy-wizard/.env
+ExecStart=/opt/deploy-wizard/.venv/bin/uvicorn main:app --host 127.0.0.1 --port 8081 --proxy-headers
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target

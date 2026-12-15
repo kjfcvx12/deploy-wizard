@@ -8,6 +8,8 @@ from typing import Optional
 
 class Deploy(Base):
     __tablename__ = "deploys"
+    # 지운 번호를 다시 쓰지 않는다 - 번호로 만드는 AWS 자원 이름이 다른 사람과 겹치지 않게 (SQLite 만 해당, MySQL 은 기본이 재사용 안 함)
+    __table_args__ = {"sqlite_autoincrement": True}
 
     d_id: Mapped[int] = mapped_column(primary_key=True)
     # 주인 (로그인 계획 Task 5) - 비면 인증 끔 시절의 배포. ENSURE_COLUMNS·ENSURE_INDEXES 와 같아야 한다
