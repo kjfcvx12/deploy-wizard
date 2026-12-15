@@ -1,5 +1,7 @@
 import asyncio
 import math
+import re
+from pathlib import Path
 from datetime import datetime, timedelta, timezone
 
 from fastapi import Depends, HTTPException, Request, status
@@ -24,6 +26,9 @@ from features.gallery.scheme import (Gallery_Publish, Gallery_Card, Gallery_Deta
                                      GALLERY_TITLE_MAX, GALLERY_DESCRIPTION_MAX, GALLERY_FEEDBACK_MAX, GALLERY_REASON_MAX)
 
 
+# 서버가 정하는 화면 파일 이름 (경로를 섞을 수 없게)
+SCREENSHOT_NAME_PATTERN=re.compile(r"^\d+\.(png|webp)$")
+
 # 한 쪽에 싣는 카드 수와, 걸러져 모자랄 때 한 번에 더 읽는 줄 수
 GALLERY_PAGE_SIZE=20
 GALLERY_BATCH_SIZE=40
@@ -33,6 +38,8 @@ GALLERY_DEAD_STATUSES=("deleting", "deleted")
 
 MESSAGE_NOT_PUBLISHABLE="실행 중인 서비스만 공개할 수 있습니다. 서비스가 실행 중이고 주소가 있을 때 다시 시도해 주세요"
 MESSAGE_NOT_FOUND="공개된 서비스가 없습니다"
+MESSAGE_SCREENSHOT_OWNER_ONLY="서비스 주인만 화면을 올릴 수 있습니다"
+MESSAGE_SCREENSHOT_NONE="올라온 화면이 없습니다"
 MESSAGE_NOT_PUBLIC="이 배포는 공개 중이 아닙니다"
 MESSAGE_PAT_GALLERY="개인 토큰으로는 갤러리 공개 설정을 바꿀 수 없습니다. 로그인해서 바꿔 주세요"
 MESSAGE_UNPUBLISHED="공개를 껐습니다. 이 서비스에 달린 의견도 함께 지워졌습니다"
@@ -99,7 +106,95 @@ class Gallery_Service:
     def services_gallery_card(db_listing:Gallery_Listing, info:dict, state:str, feedback_count:int) -> Gallery_Card:
         return Gallery_Card(g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description, language=info["language"],
                             url=Gallery_Service.services_gallery_url(info, state), state=state,
-                            published_at=db_listing.published_at, feedback_count=feedback_count)
+                            published_at=db_listing.published_at, feedback_count=feedback_count,
+                            screenshot_url=Gallery_Service.services_gallery_screenshot_url(db_listing))
+
+
+    # 화면 파일 경로 - 서버가 정한 "<번호>.png|webp" 이름만 받아 gallery_dir 안으로 한정한다 (아니면 None)
+    @staticmethod
+    def services_gallery_screenshot_file(db_listing:Gallery_Listing) -> Path | None:
+        name=db_listing.screenshot_path
+
+        if not name or not SCREENSHOT_NAME_PATTERN.match(name):
+            return None
+
+        return settings.gallery_path / name
+
+
+    # 화면 읽기 주소 - 파일이 있을 때만 (고친 시각을 ?v= 로 붙여 새 이미지를 바로 받게 한다)
+    @staticmethod
+    def services_gallery_screenshot_url(db_listing:Gallery_Listing) -> str | None:
+        path=Gallery_Service.services_gallery_screenshot_file(db_listing)
+
+        try:
+            if path is None or not path.is_file():
+                return None
+
+            return f"/api/gallery/{db_listing.g_l_id}/screenshot?v={int(path.stat().st_mtime)}"
+        except OSError:
+            return None
+
+
+    # 화면 올리기 (주인) - 검사·재인코딩한 WebP 를 저장하고 이전 화면 파일은 지운다. 숨김 목록은 409
+    @staticmethod
+    async def services_gallery_screenshot_put(db:AsyncSession, g_l_id:int, u_id:int, data:bytes) -> Gallery_Mine:
+        try:
+            await Gallery_Service.services_gallery_block_check(db, u_id)
+            db_listing=await Gallery_Crud.crud_listing_get_by_g_l_id(db, g_l_id)
+
+            if db_listing is None:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_NOT_FOUND)
+            if db_listing.u_id != u_id:
+                raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=MESSAGE_SCREENSHOT_OWNER_ONLY)
+            if db_listing.hidden_at is not None:
+                raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_HIDDEN_LOCKED)
+
+            try:
+                webp=await asyncio.to_thread(screenshot.screenshot_validate_upload, data)
+            except ValueError as e:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
+
+            old=Gallery_Service.services_gallery_screenshot_file(db_listing)
+            file_name=f"{g_l_id}.webp"
+            settings.gallery_path.mkdir(parents=True, exist_ok=True)
+            (settings.gallery_path / file_name).write_bytes(webp)
+
+            await Gallery_Crud.crud_listing_update(db, db_listing, {"screenshot_path": file_name})
+            await db.commit()
+
+            if old is not None and old.name != file_name:
+                old.unlink(missing_ok=True)
+
+            info=(await Deploy_Service.services_deploy_gallery_info(db, [db_listing.d_id]))[db_listing.d_id]
+            return await Gallery_Service.services_gallery_mine_build(db, db_listing, info)
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            await db.rollback()
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"화면 올리기 실패 :{mask_text(str(e))[:200]}")
+
+
+    # 화면 읽기 (공개) - 숨김·삭제·화면 없음은 404. (파일 경로, 이미지 종류)를 돌려준다
+    @staticmethod
+    async def services_gallery_screenshot_get(db:AsyncSession, g_l_id:int) -> tuple[Path, str]:
+        try:
+            db_listing, _info, _state=await Gallery_Service.services_gallery_listing_visible(db, g_l_id)
+            path=Gallery_Service.services_gallery_screenshot_file(db_listing)
+
+            if path is None or not path.is_file():
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MESSAGE_SCREENSHOT_NONE)
+
+            return path, "image/webp" if path.suffix == ".webp" else "image/png"
+
+        except HTTPException:
+            raise
+
+        except Exception as e:
+            raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                                detail=f"화면 조회 실패 :{mask_text(str(e))[:200]}")
 
 
     # 요청한 쪽의 키 - 기본은 직접 연결 주소. TRUSTED_PROXY_HEADER 를 켠 때만 그 헤더의 첫 쉼표 앞 값 (헤더가 없거나 비면 직접 주소, 그것도 없으면 "unknown")
@@ -296,7 +391,7 @@ class Gallery_Service:
         count=(await Gallery_Service.services_gallery_counts(db, [db_listing.g_l_id]))[db_listing.g_l_id]
         return Gallery_Mine(is_public=True, g_l_id=db_listing.g_l_id, title=db_listing.title, description=db_listing.description,
                             state=Gallery_Service.services_gallery_state(info) or 'stopped', feedback_count=count,
-                            hidden=db_listing.hidden_at is not None)
+                            hidden=db_listing.hidden_at is not None, screenshot_url=Gallery_Service.services_gallery_screenshot_url(db_listing))
 
 
     # 내 공개 상태 - 내 배포가 아니면 404
@@ -415,8 +510,13 @@ class Gallery_Service:
             if db_listing.hidden_at is not None:
                 raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=MESSAGE_HIDDEN_LOCKED)
 
+            old=Gallery_Service.services_gallery_screenshot_file(db_listing)
             await Gallery_Crud.crud_listing_delete(db, db_listing.g_l_id)
             await db.commit()
+
+            if old is not None:
+                old.unlink(missing_ok=True)
+
             return {"message": MESSAGE_UNPUBLISHED}
 
         except HTTPException:

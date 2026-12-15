@@ -12,7 +12,7 @@ from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make, 
 
 # M11 Task 2 - 공개 목록·상세, 주인의 공개 켜기·끄기 (로그인을 켠 모드, 사용자 A 가 주인, B 가 방문자)
 
-CARD_KEYS={"g_l_id", "title", "description", "language", "url", "state", "published_at", "feedback_count"}
+CARD_KEYS={"g_l_id", "title", "description", "language", "url", "state", "published_at", "feedback_count", "screenshot_url"}
 
 
 @pytest_asyncio.fixture
@@ -440,4 +440,4 @@ async def test_mine_status(client):
 
     mine=(await client.get(f"/api/deploys/{d_id}/gallery", headers=auth_header(a))).json()
     assert mine == {"is_public": True, "g_l_id": g_l_id, "title": "내 서비스", "description": "한 줄 소개입니다",
-                    "state": "running", "feedback_count": 1, "hidden": False}
+                    "state": "running", "feedback_count": 1, "hidden": False, "screenshot_url": None}

@@ -1,3 +1,4 @@
+import io
 import ipaddress
 import shutil
 import socket
@@ -5,6 +6,8 @@ import tempfile
 import uuid
 from pathlib import Path
 from urllib.parse import urlsplit
+
+from PIL import Image
 
 from shared.proc import proc_run, Proc_Error
 from shared.settings import settings
@@ -86,3 +89,52 @@ def screenshot_capture(url:str, out_path:Path, runner=proc_run, resolver=socket.
 
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
+
+
+# 올린 이미지 한도 - 1MB, 한 변 4096px, 앞부분 바이트로 종류를 가른다 (확장자는 믿지 않는다)
+UPLOAD_MAX_BYTES=1024 * 1024
+UPLOAD_MAX_SIDE=4096
+UPLOAD_KINDS=("PNG", "JPEG", "WEBP")
+
+
+# 앞부분 바이트로 본 이미지 종류 - PNG·JPEG·WEBP 가 아니면 None
+def screenshot_upload_kind(data:bytes) -> str | None:
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "PNG"
+    if data.startswith(b"\xff\xd8\xff"):
+        return "JPEG"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "WEBP"
+
+    return None
+
+
+# 올린 이미지 검사 - 허용 종류·크기를 보고 새 이미지에 픽셀만 옮겨 WebP 로 다시 인코딩한다 (EXIF 등 메타데이터 제거). 안 되면 ValueError(한국어)
+def screenshot_validate_upload(data:bytes) -> bytes:
+    if len(data) > UPLOAD_MAX_BYTES:
+        raise ValueError("이미지는 1MB 이하만 올릴 수 있습니다")
+    if screenshot_upload_kind(data) is None:
+        raise ValueError("PNG, JPEG, WebP 이미지만 올릴 수 있습니다")
+
+    try:
+        with Image.open(io.BytesIO(data)) as source:
+            if source.format not in UPLOAD_KINDS:
+                raise ValueError("PNG, JPEG, WebP 이미지만 올릴 수 있습니다")
+            if max(source.size) > UPLOAD_MAX_SIDE:
+                raise ValueError(f"이미지는 한 변이 {UPLOAD_MAX_SIDE}px 이하여야 합니다")
+
+            source.load()
+            has_alpha=source.mode in ("RGBA", "LA", "PA") or "transparency" in source.info
+            pixels=source.convert("RGBA" if has_alpha else "RGB")
+
+        clean=Image.new(pixels.mode, pixels.size)
+        clean.paste(pixels)
+        out=io.BytesIO()
+        clean.save(out, "WEBP", quality=85)
+        return out.getvalue()
+
+    except ValueError:
+        raise
+
+    except Exception:
+        raise ValueError("이미지를 읽을 수 없습니다. 다른 파일로 다시 올려 주세요")

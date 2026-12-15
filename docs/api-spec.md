@@ -13,7 +13,7 @@ Base URL: `http://localhost:8081` · 전부 JSON · 인증은 `AUTH_ENABLED`에 
 - **`AUTH_ENABLED=false` (기본)**: 지금처럼 토큰 없이 모든 API 가 동작한다(소유권 필터 없음). 웹·앱·MCP stdio 서버가 로그인 화면 전까지 그대로 쓴다. 보내온 `Authorization` 헤더는 무시한다 — 단 `/api/me`·`/api/auth/tokens*`는 꺼진 모드에서도 로그인 사용자가 있어야 한다.
 - **`AUTH_ENABLED=true`**: 아래 공개 경로를 뺀 모든 `/api/*`에 `Authorization: Bearer <토큰>`이 필요하다. 토큰은 액세스 JWT(`POST /api/auth/google`·`/refresh`가 준 것) 또는 개인 토큰(`dwp_…`, MCP 용). 사용자가 없거나 `active`가 아니면 401. 개인 토큰은 사용자의 이메일이 `AUTH_ALLOWED_EMAILS`에 아직 있어야 한다.
 - `SECRET_KEY`·`BLIND_INDEX_KEY`는 **어느 모드에서나** `.env`에 있어야 한다(암호화 열·블라인드 인덱스를 늘 쓴다). 없으면 서버가 시작하지 않는다(`서버를 시작하려면 .env 에 … 가 필요합니다` + 생성 명령). 켤 때는 `AUTH_JWT_KEY`도 있어야 한다(`로그인을 켜려면 .env 에 AUTH_JWT_KEY 가 필요합니다`).
-- **공개 경로** (`features/auth/services.py`의 `PUBLIC_PATHS`): `/api/health`, `/api/watches/webhook`(서명 검증), `/api/accounts/github/start`(서명된 5분 티켓)·`/api/accounts/github/callback`·`/api/accounts/github/oauth-callback`(서명된 `state` + nonce 쿠키로 보호, 아래 Accounts), `/api/accounts/aws/template`(사용자 정보 없는 정적 파일), `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/config`(로그인 설정, 비밀 없음), `/api/gallery`·`/api/gallery/{g_l_id}`(갤러리 공개 읽기, 아래 Gallery). 그 밖의 경로는 `tests/test_auth_current_user.py`가 모든 라우트를 훑어 인증 의존성이 걸려 있는지 확인한다 — 새 라우트도 빠지면 시험이 실패한다.
+- **공개 경로** (`features/auth/services.py`의 `PUBLIC_PATHS`): `/api/health`, `/api/watches/webhook`(서명 검증), `/api/accounts/github/start`(서명된 5분 티켓)·`/api/accounts/github/callback`·`/api/accounts/github/oauth-callback`(서명된 `state` + nonce 쿠키로 보호, 아래 Accounts), `/api/accounts/aws/template`(사용자 정보 없는 정적 파일), `/api/auth/google`, `/api/auth/refresh`, `/api/auth/logout`, `/api/auth/config`(로그인 설정, 비밀 없음), `/api/gallery`·`/api/gallery/{g_l_id}`·`/api/gallery/{g_l_id}/screenshot`(갤러리 공개 읽기, 아래 Gallery). 그 밖의 경로는 `tests/test_auth_current_user.py`가 모든 라우트를 훑어 인증 의존성이 걸려 있는지 확인한다 — 새 라우트도 빠지면 시험이 실패한다.
 - 401 응답에는 언제나 `WWW-Authenticate: Bearer` 헤더가 붙고 `detail`은 `로그인이 필요합니다`. 남의 자원은 403 이 아니라 **404**(존재를 숨긴다).
 
 ### 소유권 (로그인 계획 Task 5)
@@ -828,6 +828,8 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 | GET | `/api/gallery?after=` | 없음 (공개) | 공개 카드 목록, 최신순 한 쪽 최대 20장. `after`=`g_l_id` 커서(1 이상, 아니면 422) - 그보다 작은 번호만. 끝이면 `[]` | 200 `Gallery_Card[]` |
 | GET | `/api/gallery/{g_l_id}` | 없음 (선택 로그인) | 공개 상세 + 의견 목록. `Authorization` 이 유효하면 내 의견(`mine`)·주인(`is_owner`)을 알리고, 틀리거나 없으면 방문자로 본다 (401 을 내지 않는다) | 200 `Gallery_Detail` |
 | GET | `/api/gallery/prefill/{d_id}` | 로그인(주인) | 게시 폼 초안 - 배포 때 저장한 리드미(`deploys.readme_excerpt`)로 규칙 요약(LLM 없음). 제목=첫 H1(없으면 저장소 이름, 60자 안), 소개=첫 글 문단(배지·이미지·링크·코드·표 제외, 200자 안, 없으면 `""`). 내 배포가 아니면 404 | 200 `Prefill_Draft {title, description}` |
+| GET | `/api/gallery/{g_l_id}/screenshot` | 없음 (공개) | 홈페이지 화면 이미지(`image/webp`·`image/png`, `nosniff`, 5분 캐시). 숨김·삭제·화면 없음은 404. 목록·상세와 같은 IP 상한 | 200 이미지 |
+| PUT | `/api/gallery/{g_l_id}/screenshot` | 로그인(주인) | 화면 직접 올리기 - 본문은 이미지 바이트(`Content-Type` 무관), PNG·JPEG·WebP 만(앞부분 바이트로 판별), 1MB 이하(넘으면 413), 한 변 4096px 이하. 서버가 WebP 로 다시 인코딩해 메타데이터를 지운다. 주인 아님 403, 없음 404, 숨김 409, 이미지 아님 400 | 200 `Gallery_Mine` |
 | GET | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 내 공개 상태와 의견 수 (배포 상세용) | 200 `Gallery_Mine` |
 | PUT | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 켜기·제목/소개 수정, 본문 `{title, description}`. 차단된 사용자는 403 (같은 차단 문구, 공개 끄기는 막지 않는다) | 200 `Gallery_Mine` |
 | DELETE | `/api/deploys/{d_id}/gallery` | 로그인(주인) | 공개 끄기 - 목록 줄과 달린 의견·신고도 함께 지운다 | 200 `{ "message": "…" }` |
@@ -857,17 +859,17 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 - **신고**(`/feedbacks/{f_id}/report`, `/gallery/{g_l_id}/report`): 사용자당 대상당 한 번. `reason` 은 없거나 `null` 이어도 되지만 적었다면 공백뿐은 422, 200자 초과 422, 저장 전에 마스킹한다. 처음 신고면 `{"counted": true}`, **같은 사용자의 두 번째 신고는 200 `{"counted": false}`** 로 세지 않는다. 서로 다른 신고자가 `settings.gallery_auto_hide_reports`(기본 3)명이 되면 의견은 `status='hidden'`, 서비스는 `hidden_at`=지금 (목록·상세에서 사라지고 주인의 `GET /api/deploys/{d_id}/gallery` 에 `hidden: true`). 주인이 자기 서비스를 신고하면 400 `내 서비스는 신고할 수 없습니다`.
 - **숨기기**(`/feedbacks/{f_id}/hide`): 그 목록의 주인만 - 남의 목록의 의견이면 403 `서비스 주인만 의견을 숨길 수 있습니다`. 이미 숨긴 의견에 또 해도 200. 부모를 숨기면 그 답글도 읽을 때 같이 가려진다(공개 화면·`feedback_count` 에서 빠짐). 주인 답글도 숨길 수 있다.
 
-### `Gallery_Card` (목록 한 장 - 키는 이것뿐)
+### `Gallery_Card` (목록 한 장 - 키는 이것뿐. `screenshot_url` 은 화면 파일이 있을 때만 상대 경로(`?v=` 는 고친 시각), 없으면 `null` - 자동 캡처는 `SCREENSHOT_ENABLED` 가 켜진 서버만)
 ```json
 { "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
-  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2 }
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000" }
 ```
 `state` 는 `running|stopped|unresponsive`. `language` 는 없을 수 있다(null).
 
 ### `Gallery_Detail` = `Gallery_Card` + 의견
 ```json
 { "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "language": "node", "url": "https://abc.example.com",
-  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "is_owner": false,
+  "state": "running", "published_at": "2026-12-12T09:00:00", "feedback_count": 2, "screenshot_url": "/api/gallery/3/screenshot?v=1765000000", "is_owner": false,
   "feedbacks": [
     { "f_id": 11, "kind": "suggestion", "body": "다크 모드가 있으면 좋겠어요", "author_label": "사용자 1", "created_at": "2026-12-12T09:30:00",
       "hidden": false, "mine": false,
@@ -878,7 +880,7 @@ PATCH 는 보낸 항목만 바꾼다 (`notify_email`·`notify_push` 는 true/fal
 
 ### `Gallery_Mine` (주인용)
 ```json
-{ "is_public": true, "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "state": "running", "feedback_count": 2, "hidden": false }
+{ "is_public": true, "g_l_id": 3, "title": "내 서비스", "description": "한 줄 소개입니다", "state": "running", "feedback_count": 2, "hidden": false, "screenshot_url": null }
 ```
 공개 전에는 `{ "is_public": false, "g_l_id": null, "title": null, "description": null, "state": null, "feedback_count": 0, "hidden": false }`.
 

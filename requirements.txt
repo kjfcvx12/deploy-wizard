@@ -13,3 +13,4 @@ PyJWT[crypto]>=2.9.0
 pytest
 pytest-asyncio
 mcp==2.3.0
+pillow>=10.3.0

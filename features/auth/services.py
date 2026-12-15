@@ -35,7 +35,7 @@ PAT_TOUCH_SECONDS=60
 # 갤러리 공개 목록·상세(M11)는 로그인 없이 읽는다 - 응답은 허용 목록 스키마뿐이고, 로그인했다면 services_gallery_viewer 가 선택으로 읽는다
 PUBLIC_PATHS={"/api/health", "/api/watches/webhook", "/api/accounts/github/start", "/api/accounts/github/callback", "/api/accounts/github/oauth-callback", "/api/accounts/aws/template",
               "/api/auth/google", "/api/auth/refresh", "/api/auth/logout", "/api/auth/config",
-              "/api/gallery", "/api/gallery/{g_l_id}"}
+              "/api/gallery", "/api/gallery/{g_l_id}", "/api/gallery/{g_l_id}/screenshot"}
 
 MESSAGE_EXPIRED="로그인이 만료되었습니다. 다시 로그인해 주세요"
 MESSAGE_LOGIN_REQUIRED="로그인이 필요합니다"

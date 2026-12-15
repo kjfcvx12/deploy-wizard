@@ -47,6 +47,7 @@ class Gallery_Card(BaseModel):
     state: Literal['running', 'stopped', 'unresponsive']
     published_at: datetime
     feedback_count: int = 0
+    screenshot_url: str | None = None
 
 
 # 의견 한 건 - 작성자는 표시 이름만, 답글은 replies 로 묶는다
@@ -76,6 +77,7 @@ class Gallery_Mine(BaseModel):
     state: Literal['running', 'stopped', 'unresponsive'] | None = None
     feedback_count: int = 0
     hidden: bool = False
+    screenshot_url: str | None = None
 
 
 # 리드미로 미리 채운 제목·소개 초안 (고쳐서 게시한다, 소개는 비어 있을 수 있다)
