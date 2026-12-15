@@ -29,6 +29,7 @@ from features.databases import models as database_models
 from features.gallery import models as gallery_models
 
 from features.advice import router as advice
+from features.explains import router as explains
 from features.auth import router as auth
 from features.deploys import router as deploys
 from features.envvars import router as envvars
@@ -145,6 +146,7 @@ async def root():
 
 app.include_router(auth.router)
 app.include_router(advice.router)
+app.include_router(explains.router)
 app.include_router(deploys.router)
 app.include_router(envvars.router)
 app.include_router(accounts.router)

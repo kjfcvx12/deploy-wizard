@@ -360,6 +360,15 @@ Google `id_token`으로 로그인해 액세스 토큰(JWT, 900초)과 리프레�
 - `delete_deploy` 도구: 인자 `db_policy`. DB 가 있으면 미리보기가 정책의 결과를 그대로 보이고, 결과에 `database`(정책·남은 스냅샷·지운/남긴 개수)가 나온다. **`drop` 은 확인 토큰을 두 번 거친다** - 첫 확인(`confirm_step` `1/2`, 빨간 경고) 뒤에 두 번째 미리보기(`2/2`, "DB와 데이터가 영구 삭제됩니다 — 스냅샷도 남지 않아요")가 나오고, 두 번째 토큰으로만 `DELETE ...&confirm_drop=true` 를 보낸다. 직접 확인(elicitation)을 지원하는 클라이언트는 두 번 묻는다.
 - `analyze_repo` 결과에 `database`(분석 한 줄)가 더해진다.
 
+## Explains (배포 오류 목록)
+
+| 메서드 | 경로 | 설명 | 응답 |
+|---|---|---|---|
+| GET | `/api/explains/catalog` | 배포 오류 해설 목록 - 규칙표(`EXPLAIN_RULES`·`EXPLAIN_RULES_DB`)에서 그대로 나온다. 읽기 전용, 패턴·사용자 데이터 없음. 켬 모드는 로그인 필요 | 200 `Explain_Catalog_Item[]` |
+
+### `Explain_Catalog_Item`
+`id`(요약의 SHA-1 앞 10자 - 규칙 순서가 바뀌어도 같은 항목은 같은 값), `summary`, `cause`, `actions[]`.
+
 ## Env (환경변수 - 1단계 백엔드, 실제 AWS 검증 전)
 
 배포가 `analyzing`에서 소스를 읽어 환경변수 **이름**만 찾아 `deploy_env_vars`에 넣는다 (값은 읽지 않는다). 사용자가 값을 넣거나 건너뛴다. 첫 배포에서 값이 빈 필수 변수가 남아 있으면 `deploying` 직전에 `needs_input`으로 멈추고, 사용자가 `POST /env/continue`를 눌러야 이어 간다. 이미 서비스가 있는 재배포는 멈추지 않고 경고 로그만 남긴다.

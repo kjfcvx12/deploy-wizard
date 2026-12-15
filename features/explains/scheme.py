@@ -10,3 +10,11 @@ class Explain_Result(BaseModel):
     source: str = "none"
     # 에러 시그니처 캐시에서 그대로 가져왔는지 - LLM을 다시 부르지 않았다는 뜻
     cached: bool = False
+
+
+# 오류 해설 목록의 항목 하나 (규칙표에서 나온다, 패턴은 내보내지 않는다)
+class Explain_Catalog_Item(BaseModel):
+    id: str = Field(description="요약에서 만든 짧은 해시 - 순서가 바뀌어도 같은 항목은 같은 값")
+    summary: str
+    cause: str
+    actions: list[str] = []

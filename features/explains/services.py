@@ -5,7 +5,7 @@ from shared.settings import settings
 from shared.llm import LLM_Client, LLM_Unavailable
 from shared.masking import mask_text
 
-from features.explains.scheme import Explain_Result
+from features.explains.scheme import Explain_Result, Explain_Catalog_Item
 
 # 에러 해설 - 규칙 필터 먼저, 모르는 것만 LLM에 묻는다 (기획서 07장 비용 구조)
 # 같은 에러는 반드시 다시 만난다. 만날 때마다 아래 표에 추가한다 (기획서 06장 작업 규칙)
@@ -167,6 +167,17 @@ APP_RULES_START=next(i for i, rule in enumerate(EXPLAIN_RULES) if rule[1] == "�
 
 
 class Explain_Service:
+
+    # 규칙표를 목록으로 - 화면·문서가 같은 원본을 읽는다. 패턴은 내보내지 않고, id 는 요약의 해시라 규칙 순서가 바뀌어도 같다
+    @staticmethod
+    def services_explain_catalog() -> list[Explain_Catalog_Item]:
+        items=[]
+
+        for _pattern, summary, cause, actions in [*EXPLAIN_RULES, *EXPLAIN_RULES_DB]:
+            item_id=hashlib.sha1(summary.encode("utf-8")).hexdigest()[:10]
+            items.append(Explain_Catalog_Item(id=item_id, summary=summary, cause=cause, actions=list(actions)))
+
+        return items
 
     # 에러 해설 - 규칙에 걸리면 LLM을 부르지 않는다. 규칙에도 없으면 시그니처 캐시를 본다
     @staticmethod
