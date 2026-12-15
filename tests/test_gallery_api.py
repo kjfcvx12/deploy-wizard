@@ -13,7 +13,7 @@ from gallery_helpers import db_reset, deploy_make, listing_make, feedback_make, 
 # M11 Task 2 - 공개 목록·상세, 주인의 공개 켜기·끄기 (로그인을 켠 모드, 사용자 A 가 주인, B 가 방문자)
 
 CARD_KEYS={"g_l_id", "title", "description", "language", "url", "state", "published_at", "feedback_count", "screenshot_url",
-          "author_nick", "like_count", "view_count", "liked_by_me"}
+          "author_nick", "like_count", "view_count", "liked_by_me", "hidden"}
 
 
 @pytest_asyncio.fixture
