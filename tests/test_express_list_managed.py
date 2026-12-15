@@ -20,8 +20,8 @@ class Fake_Paginator:
 
     def paginate(self, **kwargs):
         self.asked.append(kwargs)
-        # 페이지를 둘로 쪼개 돌려준다
-        items=[{"ResourceARN": arn} for arn in self.arns]
+        # 페이지를 둘로 쪼개 돌려준다 (arn 이 (arn, 태그) 쌍이면 태그도 붙인다)
+        items=[{"ResourceARN": arn[0], "Tags": arn[1]} if isinstance(arn, tuple) else {"ResourceARN": arn} for arn in self.arns]
         half=len(items) // 2
         return [{"ResourceTagMappingList": items[:half]}, {"ResourceTagMappingList": items[half:]}]
 
@@ -201,3 +201,12 @@ def test_resource_label_hides_secret_arn():
 
     assert Express_Service.services_express_resource_label(secret) == "[secret] deploy-wizard/db-7"
     assert Express_Service.services_express_resource_label(repo) == f"[ecr_repository] arn:aws:ecr:ap-northeast-2:{ACCOUNT}:repository/dw-app"
+
+
+# CloudFormation 스택이 만든 리소스(서버 스택 등)는 managed-by 태그가 있어도 목록에서 뺀다 - 정리 스크립트가 서버를 건드리지 않게
+def test_express_list_managed_skips_cloudformation_stack_resources():
+    sg=f"arn:aws:ec2:ap-northeast-2:{ACCOUNT}:security-group/sg-0abc"
+    own=f"arn:aws:ec2:ap-northeast-2:{ACCOUNT}:security-group/sg-0def"
+    session=Fake_Session([(sg, [{"Key": "aws:cloudformation:stack-name", "Value": "deploy-wizard-server"}]), (own, [{"Key": "managed-by", "Value": "deploy-wizard"}])], Fake_Ecs({}))
+
+    assert [item.arn for item in Express_Service.services_express_list_managed(session)] == [own]

@@ -370,6 +370,9 @@ class Express_Service:
 
         for page in pages:
             for item in page["ResourceTagMappingList"]:
+                # CloudFormation 스택이 만든 리소스(운영 서버 스택 등)는 우리 배포 리소스가 아니다 - 정리 대상에서 뺀다
+                if any(tag.get("Key") == "aws:cloudformation:stack-name" for tag in item.get("Tags", [])):
+                    continue
                 resource=Express_Service.services_express_resource_of(item["ResourceARN"])
                 if resource is not None:
                     resources.append(resource)
