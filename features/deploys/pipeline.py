@@ -20,6 +20,7 @@ from features.repos.scheme import Repo_App, Repo_Detect
 from features.dockerfiles.services import Dockerfile_Service
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.builds.services import Build_Service
+from features.builds.builder import Builder_Service
 from features.express.services import Express_Service, Express_Error, SCALING_KEYS
 from features.explains.services import Explain_Service
 from features.accounts.services import Aws_Account_Service, Github_Service
@@ -259,7 +260,8 @@ class Deploy_Pipeline:
         if deploy.error_step == 'pushing' or not deploy.image_uri:
             # 빌드까지는 끝났던 경우, 또는 올려 둔 이미지를 작업 종료 때 지운 경우 - 로컬에 이미지가 남아 있으면 빌드도 건너뛴다
             image_tag=f"deploy-wizard-{d_id}:{deploy.commit_sha[:7]}"
-            exists=await asyncio.to_thread(Build_Service.services_build_image_exists, image_tag)
+            builder=Builder_Service.services_builder_get()
+            exists=await asyncio.to_thread(builder.services_builder_image_exists, image_tag)
             return 'pushing' if exists else 'building'
 
         # 이미지까지 올린 뒤 DB 준비에서 멈춘 배포는 DB 준비부터 (배포로 건너뛰면 DB 가 빠진다)
@@ -397,9 +399,10 @@ class Deploy_Pipeline:
         front_path=await Deploy_Pipeline.pipeline_stack_write(buffer.d_id, Stack_Render_Service.services_stack_write_front,
                                                               workspace, plan.read)
         buffer.buffer_add("화면을 빌드합니다")
+        builder=Builder_Service.services_builder_get()
 
         try:
-            await asyncio.to_thread(Build_Service.services_build_image, front_path, front_tag,
+            await asyncio.to_thread(builder.services_builder_build, front_path, front_tag,
                                     plan.front.support_level, buffer.buffer_add)
         except Proc_Error as e:
             if Build_Service.services_build_docker_unreachable(e.output):
@@ -412,12 +415,13 @@ class Deploy_Pipeline:
     @staticmethod
     async def pipeline_build_final(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, result:Dockerfile_Result,
                                    back_tag:str, front_tag:str, image_tag:str) -> None:
-        config=await asyncio.to_thread(Build_Service.services_build_image_config, back_tag)
+        builder=Builder_Service.services_builder_get()
+        config=await asyncio.to_thread(builder.services_builder_image_config, back_tag)
         final_path=await Deploy_Pipeline.pipeline_stack_write(buffer.d_id, Stack_Render_Service.services_stack_write_final,
                                                               workspace, plan.read, result.port, result.health_check_path,
                                                               back_tag, front_tag, config)
         buffer.buffer_add("화면과 백엔드를 한 이미지로 합칩니다")
-        await asyncio.to_thread(Build_Service.services_build_image, final_path, image_tag, "official", buffer.buffer_add)
+        await asyncio.to_thread(builder.services_builder_build, final_path, image_tag, "official", buffer.buffer_add)
 
 
     # 단계들
@@ -428,6 +432,9 @@ class Deploy_Pipeline:
 
         if not deploy:
             return
+
+        # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론하기 전에 멈춘다
+        builder=Builder_Service.services_builder_get()
 
         repo_url, branch=deploy.repo_url, deploy.branch
         cpu, memory=deploy.cpu, deploy.memory
@@ -610,7 +617,7 @@ class Deploy_Pipeline:
 
             while True:
                 try:
-                    await asyncio.to_thread(Build_Service.services_build_image, app_path, back_tag if fullstack else image_tag,
+                    await asyncio.to_thread(builder.services_builder_build, app_path, back_tag if fullstack else image_tag,
                                             detect.support_level, buffer.buffer_add, extra_instruction=ca_instruction)
                     break
 
@@ -648,7 +655,7 @@ class Deploy_Pipeline:
         if resume_index <= 4:
             await Deploy_Pipeline.pipeline_step(buffer, 'pushing', "ECR에 이미지를 올립니다")
             repository_name=f"deploy-wizard/{slug}-{d_id}"
-            image_uri=await asyncio.to_thread(Build_Service.services_build_push, session, image_tag, repository_name,
+            image_uri=await asyncio.to_thread(builder.services_builder_push, session, image_tag, repository_name,
                                               commit_sha[:7], buffer.buffer_add)
             buffer.buffer_add(image_uri)
             await Deploy_Pipeline.pipeline_update(d_id, image_uri=image_uri, repository_name=repository_name)
@@ -775,7 +782,7 @@ class Deploy_Pipeline:
                 buffer.buffer_add(f"이전 스냅샷 정리를 건너뜁니다 ({type(e).__name__})", 'warn')
 
         stack_tags=[back_tag, front_tag] if fullstack else []
-        await asyncio.to_thread(Build_Service.services_build_remove_local, [image_tag, image_uri, *stack_tags])
+        await asyncio.to_thread(builder.services_builder_remove_local, [image_tag, image_uri, *stack_tags])
 
 
     # 앱 로그 꼬리 붙이기 - 배포 로그에 남기고, 오류의 output 으로 해설·환경변수 이름 찾기에 넘긴다. 못 읽었으면 아무것도 하지 않는다
