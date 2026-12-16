@@ -7,7 +7,7 @@
 | `deploys` | 배포 기록, 파이프라인 조립, 다시 배포·삭제, 헬스체크 | models · scheme · crud · services · router · pipeline · ui | M3 M4 M5 |
 | `repos` | 주소 검증, 클론, `ls-remote`, 언어 판별(규칙), LLM에 보낼 요약, 제외 필터 | scheme · services | M3 |
 | `dockerfiles` | 템플릿, LLM 빈칸 채우기, 규칙 대체, 실험 경로, 자가수정, 캐시 | scheme · services · templates | M3 M5 |
-| `builds` | `docker build`, ECR 리포지토리·로그인·푸시 | services | M2 |
+| `builds` | `docker build`, ECR 리포지토리·로그인·푸시, 빌더 경계(`BUILDER`, 지금은 `local` 만) | services · builder | M2 |
 | `databases` | RDS PostgreSQL 자동 생성(서브넷 그룹·보안그룹·비밀·인스턴스), 멈춤 스냅샷→삭제·복원, 삭제 정책 3종, 컨테이너에 넣을 비밀 참조, 남은 자원 목록 | models · scheme · crud · services | M7 (2026-12-08 실제 합격) |
 | `stacks` | 화면 + 백엔드 함께 배포 - 판정(규칙만), 화면 코드의 API 호출 방식·개발 서버 중계 읽기, 빌드용 복사본과 `localhost` → `/api` 바꾸기, 화면·합치기 Dockerfile 과 nginx 설정 | scheme · services · scan · proxy · render · templates · ui | M8 (코드 있음, 실제 AWS 미확인) |
 | `express` | Express Mode 생성·갱신·조회·대기·삭제, 태그로 리소스 찾기 | scheme · services | M1 |

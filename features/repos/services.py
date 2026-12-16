@@ -147,7 +147,8 @@ class Repo_Service:
         Repo_Service.services_repo_remove(dest)
         dest.parent.mkdir(parents=True, exist_ok=True)
 
-        args=["git", "clone", "--depth", "1", "--single-branch"]
+        # 레포의 심볼릭 링크는 만들지 않는다 - 서버 파일(.env 등)을 따라 읽지 않게, 대상 경로가 적힌 일반 파일로 받는다
+        args=["git", "clone", "--depth", "1", "--single-branch", "-c", "core.symlinks=false"]
         if branch:
             args+=["--branch", branch]
         args+=["--", auth_url, str(dest)]
@@ -158,6 +159,17 @@ class Repo_Service:
         # 레포가 자기 .dockerignore 를 갖고 있고 .git 을 빼지 않았으면 빌드 때 토큰이 이미지에 딸려 들어갈 수 있다
         if token:
             proc_run(["git", "remote", "set-url", "origin", repo_url], cwd=str(dest), timeout=30)
+
+        # 링크였던 항목(모드 120000) 수만 알린다 - 경로는 로그에 남기지 않고, 목록을 못 읽어도 클론은 살린다
+        if on_line:
+            try:
+                entries=proc_run(["git", "ls-files", "-s"], cwd=str(dest), timeout=30).splitlines()
+            except Exception:
+                entries=[]
+
+            links=sum(1 for entry in entries if entry.startswith("120000 "))
+            if links:
+                on_line(f"심볼릭 링크 {links}개는 링크로 만들지 않고 일반 파일로 받았어요")
 
         return proc_run(["git", "rev-parse", "HEAD"], cwd=str(dest), timeout=30).strip()
 
@@ -293,11 +305,12 @@ class Repo_Service:
     # LLM에 보낼 것만 모은다 - 트리, 매니페스트, 진입점 1~2개 (기획서 02장)
     @staticmethod
     def services_repo_collect(app_path:Path, detect:Repo_App) -> Repo_Collect:
-        def read_file(path:Path) -> Repo_File:
+        # 파일 하나를 읽어 앱 폴더 기준 경로와 함께 담는다
+        def read_file(path:Path, base:Path=app_path) -> Repo_File:
             content=Repo_Service.services_repo_read_text(path)
             if len(content) > FILE_LIMIT:
                 content=content[:FILE_LIMIT] + "\n... (이하 생략)"
-            return Repo_File(path=path.relative_to(app_path).as_posix(), content=content)
+            return Repo_File(path=path.relative_to(base).as_posix(), content=content)
 
         manifest=read_file(app_path / detect.manifest)
 
@@ -310,11 +323,25 @@ class Repo_Service:
             except Exception:
                 pass
 
+        # main 은 레포가 정한 글이다 - 풀어 쓴 경로가 앱 폴더 안이고 제외 대상이 아닐 때만 읽는다
+        root=app_path.resolve()
         entry_files=[]
         for name in candidates:
-            path=app_path / name
-            if path.is_file() and not Repo_Service.services_repo_is_excluded(path):
-                entry_files.append(read_file(path))
+            if not isinstance(name, str):
+                continue
+
+            try:
+                path=(root / name).resolve()
+                if not path.is_relative_to(root) or not path.is_file():
+                    continue
+            except (OSError, ValueError, RuntimeError):
+                continue
+
+            parts=[part.lower() for part in path.relative_to(root).parts]
+            if ".git" in parts or EXCLUDE_DIRS.intersection(parts[:-1]) or Repo_Service.services_repo_is_excluded(path):
+                continue
+
+            entry_files.append(read_file(path, root))
             if len(entry_files) >= 2:
                 break
 

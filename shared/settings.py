@@ -48,6 +48,8 @@ class Settings(BaseSettings):
     gemini_api_key:str|None=Field(None, alias="GEMINI_API_KEY")
 
     # 빌드
+    # 이미지를 만드는 곳 - local 은 이 서버의 Docker (features/builds/builder.py)
+    builder:str=Field("local", alias="BUILDER")
     work_dir:str=Field("./data/work", alias="WORK_DIR")
     cache_dir:str=Field("./data/cache", alias="CACHE_DIR")
     docker_auth_dir:str=Field("./data/docker-auth", alias="DOCKER_AUTH_DIR")

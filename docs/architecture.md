@@ -300,7 +300,7 @@ tests/web/                   node:test 로직 테스트 (npm run test:web)
 ## 보안 메모
 
 - 레포 주소는 `https://github.com/소유자/레포`만 받고, git 인자는 리스트 + `--`로 넘긴다.
-- **빌드는 남의 코드를 실행하는 일이다.** 지금은 내 컴퓨터의 Docker에서 돌린다. 남이 쓰게 하는 시점(M6)에는 격리된 빌더(CodeBuild 등)로 옮겨야 한다.
+- **빌드는 남의 코드를 실행하는 일이다.** 지금은 서버(또는 내 컴퓨터)의 Docker에서 돌린다. Docker 작업은 `features/builds/builder.py` 를 거치며 분리 설계는 [`build-isolation.md`](./build-isolation.md). 클론은 `core.symlinks=false` 라 레포가 서버 파일을 가리키는 링크를 만들지 못한다. 남이 쓰게 하기 전에 빌드 전용 인스턴스로 옮겨야 한다 (아직 안 옮겼다).
 - 인증은 `AUTH_ENABLED`(기본 `false`)에 따른다. 꺼져 있으면 지금처럼 인증이 없고 로컬 전용이다 — 외부에 열지 않는다. 켜려면 위 "로그인과 소유권"의 순서와 소유자 결정 두 가지가 먼저다.
 - AWS 키는 받지도 저장하지도 않는다. 프로파일 이름만 `.env`에 둔다. (M6) 연결된 계정도 마찬가지 — 장기 키 대신 `role_arn`+`external_id`로 그때그때 `sts:AssumeRole` 임시 자격증명을 받는다.
 - (M6) `external_id`처럼 연결별로 다른 비밀값은 `shared/secrets.py`(Fernet, `SECRET_KEY`)로 암호화해 저장한다. GitHub App 개인키·웹훅 시크릿처럼 앱 전체에 하나뿐인 값은 `.env`에 그대로 둔다(`ANTHROPIC_API_KEY`와 같은 성격). GitHub 설치 액세스 토큰은 아예 저장하지 않는다 — 클론할 때마다 새로 발급.
