@@ -137,6 +137,35 @@ class Repo_Service:
             shutil.rmtree(path, onexc=clear_readonly)
 
 
+    # 레포 밖을 가리키는 링크를 지운다 - 서버 파일(.env 등)을 따라 읽지 않게. 지운 링크 수를 돌려준다
+    @staticmethod
+    def services_repo_drop_outside_links(root:Path) -> int:
+        real_root=Path(os.path.realpath(root))
+        outside=[]
+
+        for base, dirnames, filenames in os.walk(root):
+            links=set()
+            for name in dirnames + filenames:
+                path=os.path.join(base, name)
+                if os.path.islink(path) or os.path.isjunction(path):
+                    links.add(name)
+                    if not Path(os.path.realpath(path)).is_relative_to(real_root):
+                        outside.append(path)
+
+            # 정션은 os.walk 가 안으로 따라 들어가므로 링크 폴더는 목록에서 뺀다
+            dirnames[:]=[name for name in dirnames if name not in links]
+
+        # 다 모은 뒤에 지운다 - 사슬 링크 판정이 지우는 순서에 달라지지 않게
+        for path in outside:
+            # Windows 폴더 링크·정션은 rmdir. 대상이 아니라 링크 자체의 속성을 본다 (대상이 없어도 판정된다)
+            if getattr(os.lstat(path), "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_DIRECTORY:
+                os.rmdir(path)
+            else:
+                os.unlink(path)
+
+        return len(outside)
+
+
     # 레포 클론 (얕은 복제)
     @staticmethod
     def services_repo_clone(repo_url:str, branch:str|None, dest:Path, on_line=None, token:str|None=None) -> str:
@@ -158,6 +187,11 @@ class Repo_Service:
         # 레포가 자기 .dockerignore 를 갖고 있고 .git 을 빼지 않았으면 빌드 때 토큰이 이미지에 딸려 들어갈 수 있다
         if token:
             proc_run(["git", "remote", "set-url", "origin", repo_url], cwd=str(dest), timeout=30)
+
+        # 이 뒤로 레포 파일을 읽기 전에 밖을 가리키는 링크를 뺀다 (밖의 경로는 로그에 남기지 않는다)
+        dropped=Repo_Service.services_repo_drop_outside_links(dest)
+        if dropped and on_line:
+            on_line(f"저장소 밖을 가리키는 링크 {dropped}개를 뺐어요")
 
         return proc_run(["git", "rev-parse", "HEAD"], cwd=str(dest), timeout=30).strip()
 
