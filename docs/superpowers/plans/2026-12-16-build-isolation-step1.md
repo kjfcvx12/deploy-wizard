@@ -30,6 +30,8 @@
 
 ### Task 1: 레포 밖을 가리키는 링크 제거
 
+> 2026-12-16 변경: 아래의 걷고-지우는 방식은 버리고 `git clone -c core.symlinks=false` (링크를 아예 만들지 않음) 로 바꿨다. 긴 경로의 링크가 걸러내기를 피할 수 있었다. 아래 단계는 기록으로 남긴다 (`docs/build-isolation.md`).
+
 **Files:**
 - Modify: `features/repos/services.py` (`services_repo_clone` 과 새 메서드)
 - Test: `tests/test_repos_links.py` (새 파일)

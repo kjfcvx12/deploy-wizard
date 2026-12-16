@@ -76,6 +76,7 @@ def test_repo_clone_survives_link_listing_failure(tmp_path, local_url, monkeypat
     source=make_source_repo(tmp_path, "secret.txt")
     lines=[]
 
+    # 링크 목록 명령만 실패하게 하고 나머지는 진짜로 돌린다
     def fake_proc_run(args, **kwargs):
         if args[:2] == ["git", "ls-files"]:
             raise Proc_Error("명령 실패")
@@ -93,6 +94,7 @@ def test_repo_clone_survives_link_listing_failure(tmp_path, local_url, monkeypat
 def test_repo_clone_disables_symlinks_in_command(tmp_path, monkeypatch):
     calls=[]
 
+    # 명령을 적기만 하고 git 은 돌리지 않는다
     def fake_proc_run(args, cwd=None, timeout=600, on_line=None, stdin_text=None):
         calls.append(args)
         return "abc1234\n" if args[:2] == ["git", "rev-parse"] else ""

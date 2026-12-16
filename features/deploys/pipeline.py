@@ -260,7 +260,11 @@ class Deploy_Pipeline:
         if deploy.error_step == 'pushing' or not deploy.image_uri:
             # 빌드까지는 끝났던 경우, 또는 올려 둔 이미지를 작업 종료 때 지운 경우 - 로컬에 이미지가 남아 있으면 빌드도 건너뛴다
             image_tag=f"deploy-wizard-{d_id}:{deploy.commit_sha[:7]}"
-            builder=Builder_Service.services_builder_get()
+            # BUILDER 값이 틀리면 이미지가 있는지 알 수 없다 - 'pushing' 으로 두면 곧 멈출 때 이어할 지점이 남고, 고친 뒤 다시 확인한다
+            try:
+                builder=Builder_Service.services_builder_get()
+            except ValueError:
+                return 'pushing'
             exists=await asyncio.to_thread(builder.services_builder_image_exists, image_tag)
             return 'pushing' if exists else 'building'
 
@@ -433,9 +437,6 @@ class Deploy_Pipeline:
         if not deploy:
             return
 
-        # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론하기 전에 멈춘다
-        builder=Builder_Service.services_builder_get()
-
         repo_url, branch=deploy.repo_url, deploy.branch
         cpu, memory=deploy.cpu, deploy.memory
         # 증설 값은 4개가 다 있을 때만 쓴다 (일부만 있으면 보내지 않는다)
@@ -459,6 +460,8 @@ class Deploy_Pipeline:
 
         # 끊긴 연결·허락 없는 서버 계정은 시작 전에 막는다 - 클론·빌드를 헛돌리지 않는다. 오류 기록은 이 단계로 남는다
         buffer.step=resume
+        # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론·Docker 작업 전에, 이어할 단계를 남기고 멈춘다
+        builder=Builder_Service.services_builder_get()
         await Deploy_Pipeline.pipeline_check_aws(deploy)
         buffer.step='queued'
 
