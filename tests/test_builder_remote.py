@@ -13,7 +13,7 @@ from botocore.exceptions import ClientError
 from builder_fakes import Fake_Aws, Fake_Clock, Fake_Ec2, fake_run
 from features.accounts import services as accounts_module
 from features.builds import remote, remote_job
-from features.builds.remote import Remote_Builder
+from features.builds.remote import Builder_Unavailable, Remote_Builder
 from features.builds.services import Build_Service
 from features.builds.remote_job import Builder_Job, Builder_Store, JOBS, Log_Tail
 from shared.proc import Proc_Error
@@ -41,8 +41,8 @@ def aws(monkeypatch, tmp_path):
     JOBS.clear()
 
 
-# 가짜 시계로 갈아끼운다 - sleep 은 최소 5초씩 흐르고, 너무 오래 돌면 무한 대기로 보고 멈춘다
-def use_fake_clock(monkeypatch):
+# 가짜 시계로 갈아끼운다 - sleep 은 최소 5초씩 흐르고, 너무 오래 돌면 무한 대기로 보고 멈춘다. real_pause 가 있으면 진짜로도 그만큼 쉬어 에이전트 스레드가 따라오게 한다
+def use_fake_clock(monkeypatch, real_pause=0.0):
     clock=Fake_Clock()
     loops=[0]
 
@@ -51,6 +51,7 @@ def use_fake_clock(monkeypatch):
         loops[0]+=1
         assert loops[0]<5000, "무한 대기"
         clock.sleep(max(seconds, 5))
+        if real_pause: time.sleep(real_pause)
 
     monkeypatch.setattr(remote, "_now", clock.now)
     monkeypatch.setattr(remote, "_sleep", sleep)
@@ -96,7 +97,7 @@ def test_remote_build_launches_lazily(aws, tmp_path):
     userdata=call["UserData"]
     assert "password" not in userdata.lower() and "ecr" not in userdata.lower()
     assert "169.254.169.254" in userdata and "DOCKER-USER" in userdata and "shutdown -h now" in userdata
-    assert "sleep 50m" in userdata
+    assert f"sleep {settings.builder_max_minutes}m" in userdata and settings.builder_max_minutes==90
     assert "mem://" in userdata
 
     # 에이전트 소스가 줄바꿈 LF 로 올라가 있다
@@ -793,3 +794,224 @@ def test_remote_job_cap(aws, tmp_path, monkeypatch):
 
     Remote_Builder.services_builder_close(D_ID)
     assert not any(k.startswith(f"jobs/{job.job_id}/") for k in aws.http.objects)
+
+
+# --- 빌더 인프라 오류 (Builder_Unavailable) ---
+
+# 켜기 실패 - 빌더 문제다
+def test_remote_unavailable_launch_failed(aws, tmp_path, monkeypatch):
+    # 켜기만 거부하는 EC2
+    def deny(self, **kwargs):
+        raise ClientError({"Error":{"Code":"UnauthorizedOperation", "Message":"no"}}, "RunInstances")
+
+    monkeypatch.setattr(Fake_Ec2, "run_instances", deny)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "켜지 못했어요" in str(error.value)
+
+
+# 자리 세기 실패 - 빌더 문제다
+def test_remote_unavailable_slot_count_failed(aws, tmp_path, monkeypatch):
+    # 목록 조회만 실패하는 EC2
+    def deny(self, InstanceIds=None, Filters=None, NextToken=None):
+        raise ClientError({"Error":{"Code":"RequestLimitExceeded", "Message":"slow"}}, "DescribeInstances")
+
+    monkeypatch.setattr(Fake_Ec2, "describe_instances", deny)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable):
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+
+
+# 자리 기다림 시간 초과 - 빌더 문제다
+def test_remote_unavailable_slot_wait_timeout(aws, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "builder_max_running", 1)
+    aws.other_running=["i-other1"]
+    use_fake_clock(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "빌드가 몰려 있어요" in str(error.value)
+
+
+# 인스턴스가 중간에 사라지면 빌더 문제다
+def test_remote_unavailable_instance_died(aws, tmp_path, monkeypatch):
+    aws.die_on_launch=True
+    use_fake_clock(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "멈췄어요" in str(error.value)
+    Remote_Builder.services_builder_close(D_ID)
+
+
+# 서버 쪽 시간 초과는 빌더 문제이고, 그 뒤 새 단계는 "이미 꺼졌어요" (역시 빌더 문제)
+def test_remote_unavailable_server_timeout_then_stopped(aws, tmp_path, monkeypatch):
+    aws.start_agent=False
+    monkeypatch.setattr(settings, "build_timeout_official", 100)
+    use_fake_clock(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "시간 초과" in str(error.value)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "이미 꺼졌어요" in str(error.value)
+
+
+# 읽을 수 없는 결과 - 빌더 문제다
+def test_remote_unavailable_unreadable_result(aws, tmp_path):
+    aws.start_agent=False
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    aws.http.objects[f"jobs/{JOBS[D_ID].job_id}/result-1.json"]=b"not json"
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "빌드 결과를 읽을 수 없어요" in str(error.value)
+
+
+# docker 가 실패한 것(종료 코드, 124 포함)은 로컬과 같게 그냥 Proc_Error - 빌더 문제가 아니다
+def test_remote_docker_failures_are_plain_proc_error(aws, tmp_path):
+    aws.run.add(("docker", "build"), ["boom"], 1)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert not isinstance(error.value, Builder_Unavailable)
+
+    aws.run.rules.clear()
+    aws.run.add(("docker", "build"), ["slow"], 124)
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "시간 초과" in str(error.value) and not isinstance(error.value, Builder_Unavailable)
+
+
+# --- 작업 시간 한도와 단계 시간 ---
+
+# 작업 상한이 남은 시간보다 긴 단계 시간은 (남은 시간 - 여유) 로 줄인다
+def test_remote_step_timeout_is_clamped_to_job_cap(aws, tmp_path, monkeypatch):
+    aws.run.add(("docker", "build"), ["built"], 0)
+    clock=use_fake_clock(monkeypatch, 0.002)
+    app=make_app(tmp_path)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+    job=JOBS[D_ID]
+    assert step_of(aws, 1)["timeout"]==settings.build_timeout_official
+
+    monkeypatch.setattr(settings, "builder_max_minutes", 10)
+    clock.t=job.started_at+300
+    Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+    assert step_of(aws, 2)["timeout"]==300-remote.STEP_MARGIN_SECONDS
+
+
+# 남은 시간이 거의 없으면 단계를 내지 않고 끈다
+def test_remote_step_refused_when_cap_nearly_reached(aws, tmp_path, monkeypatch):
+    aws.run.add(("docker", "build"), ["built"], 0)
+    clock=use_fake_clock(monkeypatch, 0.002)
+    app=make_app(tmp_path)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+    job=JOBS[D_ID]
+
+    monkeypatch.setattr(settings, "builder_max_minutes", 10)
+    clock.t=job.started_at+600-(remote.STEP_MARGIN_SECONDS+30)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+    assert "작업 시간 한도" in str(error.value)
+    assert aws.terminate_calls==[[job.instance_id]] and job.stopped is True
+    assert f"jobs/{job.job_id}/step-2.json" not in aws.http.objects
+
+
+# 한도를 넘긴 뒤 인스턴스가 죽은 걸 알아채면 "멈췄어요" 가 아니라 "작업 시간 한도"
+def test_remote_dead_after_cap_says_job_cap(aws, tmp_path, monkeypatch):
+    aws.start_agent=False
+    monkeypatch.setattr(settings, "build_timeout_official", 100)
+    monkeypatch.setattr(settings, "builder_max_minutes", 15)
+    clock=use_fake_clock(monkeypatch)
+    calls=[0]
+    fake_sleep=remote._sleep
+
+    # 처음 기다릴 때 한도만큼 시간이 가고 인스턴스가 꺼진다
+    def sleep(seconds):
+        calls[0]+=1
+        if calls[0]==1:
+            clock.t+=15*60
+            for instance_id in aws.states: aws.states[instance_id]="terminated"
+        fake_sleep(seconds)
+
+    monkeypatch.setattr(remote, "_sleep", sleep)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "작업 시간 한도" in str(error.value) and "멈췄어요" not in str(error.value)
+
+
+# 시작 스크립트의 타이머와 에이전트 기한은 설정과 같은 분을 쓴다
+def test_remote_userdata_uses_builder_max_minutes(aws, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "builder_max_minutes", 77)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    userdata=aws.run_calls[0]["UserData"]
+    assert "sleep 77m; shutdown -h now" in userdata and "DW_DEADLINE_MIN=77" in userdata
+
+
+# --- 올리기 비밀번호 정리 (시간 초과·인스턴스 사망) ---
+
+# 막아 둔 docker push 를 푸는 신호를 만들고, push 가 불리면 on_push 를 부른 뒤 풀릴 때까지 멈춘다
+def block_push(aws, on_push=None):
+    release=threading.Event()
+
+    # docker push 에서 멈춤
+    def hook(call):
+        if call["args"][:2]==["docker", "push"]:
+            if on_push: on_push()
+            release.wait(30)
+
+    aws.run.hook=hook
+    return release
+
+
+# 올리기가 시간 초과로 끝나도 비밀번호 단계 객체는 지워지고 비밀번호는 어디에도 남지 않는다
+def test_remote_push_timeout_deletes_password_step(aws, tmp_path, monkeypatch):
+    stub_ecr(monkeypatch)
+    aws.run.add(("docker", "build"), ["built"], 0)
+    use_fake_clock(monkeypatch, 0.002)
+    got=[]
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    release=block_push(aws)
+    try:
+        with pytest.raises(Proc_Error) as error:
+            Remote_Builder.services_builder_push(D_ID, object(), "dw-7:abc", "dw-app", "v1", got.append)
+    finally:
+        release.set()
+
+    key=f"jobs/{JOBS[D_ID].job_id}/step-2.json"
+    assert "시간 초과" in str(error.value)
+    assert key in aws.delete_log and key not in aws.http.objects
+    assert PW not in str(error.value) and PW not in error.value.output and not any(PW in line for line in got)
+    assert all(PW.encode() not in data for k, _, data in aws.put_log if k!=key)
+
+
+# 올리는 중 인스턴스가 죽어도 마찬가지
+def test_remote_push_instance_death_deletes_password_step(aws, tmp_path, monkeypatch):
+    stub_ecr(monkeypatch)
+    aws.run.add(("docker", "build"), ["built"], 0)
+    got=[]
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+
+    # 올리는 도중 인스턴스가 꺼진다
+    def die():
+        for instance_id in list(aws.states): aws.states[instance_id]="terminated"
+
+    release=block_push(aws, die)
+    try:
+        with pytest.raises(Proc_Error) as error:
+            Remote_Builder.services_builder_push(D_ID, object(), "dw-7:abc", "dw-app", "v1", got.append)
+    finally:
+        release.set()
+
+    key=f"jobs/{JOBS[D_ID].job_id}/step-2.json"
+    assert "멈췄어요" in str(error.value)
+    assert key in aws.delete_log and key not in aws.http.objects
+    assert PW not in str(error.value) and PW not in error.value.output and not any(PW in line for line in got)
+    assert all(PW.encode() not in data for k, _, data in aws.put_log if k!=key)

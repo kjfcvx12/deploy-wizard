@@ -2,9 +2,10 @@ from pathlib import Path
 
 import pytest
 
+from shared.llm import LLM_Unavailable
 from shared.settings import settings
 from features.builds.builder import Builder_Service, Local_Builder
-from features.builds.remote import Remote_Builder
+from features.builds.remote import Builder_Unavailable, Remote_Builder
 from features.builds.services import Build_Service
 from features.deploys.pipeline import Deploy_Pipeline
 from features.deploys import pipeline as pipeline_module
@@ -171,7 +172,7 @@ async def test_pipeline_builder_open_before_steps_and_close_once(client, monkeyp
     body=(await client.get(f"/api/deploys/{d_id}")).json()
     assert body["status"] == "running", body["error_msg"]
     assert events[0] == ("open", d_id, None)
-    assert [e[0] for e in events] == ["open", "build", "push", "remove_local", "close"]
+    assert [e[0] for e in events] == ["open", "build", "push", "close", "remove_local", "close"]
     assert all(e[1] == d_id for e in events)
 
 
@@ -202,6 +203,56 @@ async def test_pipeline_builder_close_once_on_failure(client, monkeypatch, tmp_p
     assert events[0][0] == "open"
     assert events.count(("close", d_id)) == 1
     assert events[-1] == ("close", d_id)
+
+
+# 푸시가 끝나면 (DB 준비·배포 단계 전에) 빌더를 바로 닫는다 - 인스턴스를 배포 시간 내내 켜 두지 않는다
+@pytest.mark.asyncio
+async def test_pipeline_builder_closes_right_after_push(client, monkeypatch, tmp_path):
+    events=[]
+    monkeypatch.setattr(pipeline_module.settings, "work_dir", str(tmp_path))
+    monkeypatch.setattr(pipeline_module.settings, "builder", "local")
+    d_id, _=await prepare_steps(client, monkeypatch, fake_builder(events))
+    real_create=pipeline_module.Express_Service.services_express_create
+
+    # 배포 단계가 시작되면 적는다
+    def create(*a, **kw):
+        events.append(("deploy", d_id))
+        return real_create(*a, **kw)
+
+    monkeypatch.setattr(pipeline_module.Express_Service, "services_express_create", staticmethod(create))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    names=[e[0] for e in events]
+    assert names.index("push") < names.index("close") < names.index("deploy")
+    assert names[-1] == "close"
+
+
+# 빌더 인프라 오류 - 자가수정을 부르지 않고 횟수도 쓰지 않으며 원래 메시지로 실패한다 (Docker Desktop 안내도 없다)
+@pytest.mark.asyncio
+async def test_pipeline_builder_unavailable_skips_self_fix(client, monkeypatch, tmp_path):
+    events=[]
+    fixes=[]
+    message="빌드 인스턴스가 중간에 멈췄어요 (상태 terminated) - 다시 시도해 주세요"
+    monkeypatch.setattr(pipeline_module.settings, "work_dir", str(tmp_path))
+
+    # 불리면 적는 자가수정
+    async def fix(*a, **kw):
+        fixes.append(1)
+        raise LLM_Unavailable("LLM 없음")
+
+    monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_fix", staticmethod(fix))
+    d_id, _=await prepare_steps(client, monkeypatch, fake_builder(events, build_error=Builder_Unavailable(message, "log tail")))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    body=(await client.get(f"/api/deploys/{d_id}")).json()
+    assert body["status"] == "failed" and body["error_step"] == "building"
+    assert fixes == [] and body["fix_count"] == 0
+    assert body["error_msg"].startswith(message)
+    logs=(await client.get(f"/api/deploys/{d_id}/logs")).json()
+    assert not any("Docker Desktop" in log["message"] or "자가수정" in log["message"] for log in logs)
+    assert events.count(("build", d_id)) == 1 and events[-1] == ("close", d_id)
 
 
 # close 가 터지거나 빌더를 고를 수 없어도 파이프라인 정리는 아무것도 던지지 않는다

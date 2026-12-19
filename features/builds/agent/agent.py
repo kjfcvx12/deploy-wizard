@@ -27,6 +27,7 @@ PUT_TRIES=3
 # 로그 올리기 - 줄을 모아 두었다가 3초마다 덮어써 올린다 (마지막 2 MB 만)
 class Log_Uploader:
 
+    # 로그 올리기 준비 - 주소·가릴 비밀 값·올리는 간격을 받고 줄 보관함을 만든다
     def __init__(self, http, url, secrets=(), interval=POLL_SECONDS):
         self.http=http
         self.url=url
@@ -84,6 +85,7 @@ class Log_Uploader:
 # 에이전트 - 단계 파일을 차례로 받아 실행하고 결과를 올린다
 class Agent:
 
+    # 에이전트 준비 - 주소를 읽고 쓰는 도구·명령 실행기·작업 폴더와 시계(시험에서 바꾼다)를 받는다
     def __init__(self, http, run, workdir, sleep=time.sleep, now=time.time, interval=POLL_SECONDS):
         self.http=http
         self.run=run
@@ -120,7 +122,7 @@ class Agent:
             except Exception:
                 self.sleep(self.interval)
 
-    # 메인 루프 - step-1 부터 받아 실행하다 stop 이면 0, 기한이 지나면 3, 이어갈 수 없으면 1
+    # 메인 루프 - step-1 부터 받아 실행하다 stop 이나 올리기 단계가 끝나면 0, 기한이 지나면 3, 이어갈 수 없으면 1
     def agent_main(self, first_step_url, deadline_minutes):
         deadline=self.now()+deadline_minutes*60
         self.workdir.mkdir(parents=True, exist_ok=True)
@@ -133,6 +135,8 @@ class Agent:
             if step.get("kind")=="stop": return 0
             result=self.agent_run_step(step)
             if step.get("result_url"): self.agent_put_result(step["result_url"], result)
+            # 올리기가 마지막 단계다 - 결과가 어떻든 여기서 끝내야 시작 스크립트의 shutdown 이 돈다 (서버의 끄기가 실패해도)
+            if step.get("kind")=="push": return 0
             url=step.get("next_url")
             if not url: return 1
 
@@ -155,6 +159,7 @@ class Agent:
     def agent_exec(self, args, cwd, timeout, log, stdin_text=None, env=None, collect=None):
         log.log_add("$ "+" ".join(args))
 
+        # 출력 줄 하나 - 로그에 남기고 모아 둘 곳이 있으면 거기에도 담는다
         def on_line(line):
             log.log_add(line)
             if collect is not None: collect.append(line)
@@ -269,6 +274,7 @@ def agent_run_process(args, cwd=None, timeout=1800, on_line=None, stdin_text=Non
         return 127
     timed_out=[]
 
+    # 제한 시간이 지나면 프로세스를 죽이고 시간 초과로 적는다
     def kill():
         timed_out.append(True)
         proc.kill()
@@ -292,7 +298,7 @@ def agent_run_process(args, cwd=None, timeout=1800, on_line=None, stdin_text=Non
 def main():
     if len(sys.argv)<2: return 2
     agent=Agent(Http_Urllib(), agent_run_process, Path(os.environ.get("DW_WORKDIR", "/var/tmp/dw-agent")))
-    return agent.agent_main(sys.argv[1], int(os.environ.get("DW_DEADLINE_MIN", "50")))
+    return agent.agent_main(sys.argv[1], int(os.environ.get("DW_DEADLINE_MIN", "90")))
 
 
 if __name__=="__main__":

@@ -368,8 +368,8 @@ S3 - **작업 역할 세션**으로 부른다 (버킷 `BUILDER_BUCKET`, 키는 �
 | `generate_presigned_url` | `"get_object"` 또는 `"put_object"`, `Params={"Bucket", "Key"}`, `ExpiresIn=3600` (네트워크 호출 없음 - 로컬 서명) |
 
 - 작업 역할 권한(`BuilderJobRole`): `jobs/*` 의 `s3:GetObject`·`PutObject`·`DeleteObject` + 버킷의 `s3:ListBucket`. **`ListBucket` 에는 `s3:prefix` 조건이 없다** - 있으면 없는 키를 GET 할 때 404 가 아니라 403 이 온다. 서버는 403 을 "없음"으로 취급하지 않는다 (`store_get`). 서버 역할에는 S3 권한이 없다.
-- **왜 작업 역할을 쓰나**: 서버 인스턴스 프로파일 자격으로 서명한 주소는 그 자격이 갱신될 때 같이 죽는다 (최악 약 5분 뒤). 빌드는 최대 50분이라 주소가 그 안에 죽는다. 그래서 단계를 낼 때마다 작업 역할을 새로 assume 해(1시간짜리 세션) 서명한다. 이름이 `DeployWizard*` 라 서버 역할의 기존 `AssumeUserRoles` 문장(`role/DeployWizard*`)이 assume 을 이미 허용한다 - **이 이름 패턴에 기대고 있으니 역할 이름을 바꿀 때 서버 역할 정책도 같이 본다.**
-- 작업 전체 상한은 `BUILDER_MAX_MINUTES`(기본 50). 인스턴스 안의 `sleep <분>m; shutdown -h now` 타이머와 서버의 시간 초과 확인이 같이 지킨다. 서명 주소 유효 시간 3600초보다 짧다.
+- **왜 작업 역할을 쓰나**: 서버 인스턴스 프로파일 자격으로 서명한 주소는 그 자격이 갱신될 때 같이 죽는다 (최악 약 5분 뒤). 작업 전체는 최대 90분이라 한 번 서명한 주소로는 끝까지 못 간다. 그래서 단계를 낼 때마다 작업 역할을 새로 assume 해(1시간짜리 세션) 서명한다. 이름이 `DeployWizard*` 라 서버 역할의 기존 `AssumeUserRoles` 문장(`role/DeployWizard*`)이 assume 을 이미 허용한다 - **이 이름 패턴에 기대고 있으니 역할 이름을 바꿀 때 서버 역할 정책도 같이 본다.**
+- 작업 전체 상한은 `BUILDER_MAX_MINUTES`(기본 90, 설정 검증 없음). 인스턴스 안의 `sleep <분>m; shutdown -h now` 타이머와 서버의 시간 초과 확인이 같이 지킨다. **서명 주소 3600초보다 길어도 안전한 이유**: 주소와 작업 역할 세션(`DurationSeconds=3600`)은 단계를 낼 때마다 새로 만들어 3600초를 새로 받고, 한 단계는 제한시간(최대 1800초)+여유(120초, 첫 단계는 +600초) 안에 끝나므로 그 단계의 주소는 단계가 도는 동안 항상 살아 있다. 서버는 단계 시간을 (작업 상한까지 남은 시간 - 여유)로 줄이고, 60초도 못 쓰면 새 단계를 내지 않고 인스턴스를 끈다(`builder_clamp_timeout`). 한도를 넘긴 뒤 인스턴스가 사라진 걸 알면 "멈췄어요"가 아니라 "작업 시간 한도"로 알린다. 최악 비용은 t3.medium 90분 약 $0.06 이다.
 
 botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemplate`(`LaunchTemplateId`·`LaunchTemplateName`·`Version`)·`MinCount`·`MaxCount`·`UserData`·`ClientToken`·`TagSpecifications`(`ResourceType`·`Tags`) 있음. `TerminateInstances` 입력 = `InstanceIds`(+`DryRun`·`Force`·`SkipOsShutdown`). `DescribeInstances` 입력 = `Filters`(`Name`·`Values`)·`InstanceIds`·`NextToken`·`MaxResults`. `AssumeRole` = `RoleArn`·`RoleSessionName`·`DurationSeconds`·`ExternalId`(선택) 등. S3 `GetObject` = `Bucket`·`Key`·`Range`, `PutObject` = `Bucket`·`Key`·`Body`, `DeleteObject` = `Bucket`·`Key`, `DeleteObjects` = `Bucket`·`Delete`(`Objects`·`Quiet`), `ListObjectsV2` = `Bucket`·`Prefix`·`ContinuationToken` (응답에 `Contents`·`IsTruncated`·`NextContinuationToken`).
 
@@ -377,8 +377,10 @@ botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemp
 - [ ] 스택 업데이트(`CAPABILITY_NAMED_IAM`)가 이 템플릿으로 되는지, 서버 인스턴스가 교체되지 않는지 (변경 세트 먼저)
 - [ ] `docker build --progress plain` 이 AL2023 의 docker 에서 되는지 (BuildKit 여부, 로그 모양)
 - [ ] `systemctl start docker` 뒤에 `DOCKER-USER` 체인이 있는지 (`iptables -I DOCKER-USER ... 169.254.169.254 -j DROP`), `iptables-nft` 설치 포함
-- [ ] UserData 의 `sleep 50m` 모양 (`nohup bash -c 'sleep 50m; shutdown -h now'`) 이 셸에서 그대로 도는지
-- [ ] `RunInstances` 조건 키: 인스턴스 문장의 `aws:RequestTag/managed-by`·`aws:RequestTag/dw-role`·`ec2:IsLaunchTemplateResource` (UserData 를 덮어쓸 때도 참인지), 나머지 리소스 문장(볼륨·네트워크 인터페이스·서브넷·이미지·이 보안 그룹)이 조건 없이 충분한지, `CreateTags` 의 `ec2:CreateAction=RunInstances`, `TerminateInstances` 의 두 태그 조건
+- [ ] UserData 의 `sleep 90m` 모양 (`nohup bash -c 'sleep 90m; shutdown -h now'`) 이 셸에서 그대로 도는지
+- [ ] `RunInstances` 조건 키: 인스턴스 문장의 `aws:RequestTag/managed-by`·`aws:RequestTag/dw-role`·`ec2:LaunchTemplate` (`ArnEquals`, 시작 템플릿 ARN 하나로 고정 - 처음엔 `ec2:IsLaunchTemplateResource` 였는데 UserData 를 덮어쓰면 거짓일 수 있어 바꿨다. 이 키가 인스턴스 리소스에서 값을 받는지 확인), 나머지 리소스 문장(볼륨·네트워크 인터페이스·서브넷·이미지·이 보안 그룹)이 조건 없이 충분한지, `CreateTags` 의 `ec2:CreateAction=RunInstances`, `TerminateInstances` 의 두 태그 조건
+- [ ] EBS 루트 볼륨 `Encrypted: true` 를 계정 기본 키(`aws/ebs`)로 쓰는데, 계정 기본 키를 바꿔 둔 계정이면 `RunInstances` 에 KMS 권한이 더 필요할 수 있다
+- [ ] `RunInstances` 가 `snapshot/*` 리소스 ARN 을 요구하는지 (AMI 의 스냅샷 - 서버 역할 문장에 없다)
 - [ ] 서버 인스턴스 프로파일에서 작업 역할을 assume 하면 세션이 정말 1시간(3600초)인지, 서명 주소가 그만큼 사는지
 - [ ] 이 역할로 없는 키를 GET 하면 403 이 아니라 404 인지 (서버·에이전트가 의존한다)
 - [ ] 켜지는 데 걸리는 시간 (1~3분은 추정)과 실제 비용

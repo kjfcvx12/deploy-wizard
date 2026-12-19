@@ -47,7 +47,7 @@
 | `MAIL_*` | 메일 알림을 쓸 때. 채운 뒤 `python scripts/check_mail.py --send` 로 시험 메일 1통 |
 | `TRUSTED_PROXY_HEADER` | 갤러리 공개 읽기(분당 60회/클라이언트)의 클라이언트 키로 읽을 헤더 이름(예: `X-Forwarded-For`). **프록시·ALB 뒤에서는 꼭 설정한다** - 비우면 모든 방문자가 프록시 주소 하나로 보여 상한이 전체 공통이 되고 모두 429 를 받는다. 값은 첫 쉼표 앞 주소를 쓰므로 **프록시가 이 헤더를 덮어쓰거나 정리해 클라이언트가 보낸 값이 앞에 남지 않게** 해야 한다(안 그러면 방문자가 상한을 속일 수 있다). 서버가 프록시 없이 직접 열려 있으면 비워 둔다 |
 | `BUILDER` | `local`(기본, 서버의 Docker 에서 빌드) 또는 `remote`(빌드마다 새 EC2 를 켠다 - 실제 AWS 미검증). 아래 "원격 빌더 켜기" |
-| `BUILDER_BUCKET`, `BUILDER_LAUNCH_TEMPLATE_ID`, `BUILDER_JOB_ROLE_ARN` | `BUILDER=remote` 일 때만. 스택 출력값 `BuilderBucketName`, `BuilderLaunchTemplateId`, `BuilderJobRoleArn` 을 그대로 넣는다. 빠지면 시작 전에 한국어 오류. 그 밖의 `BUILDER_MAX_RUNNING`(2)·`BUILDER_MAX_MINUTES`(50)·`BUILDER_POLL_SECONDS`·`BUILDER_CONTEXT_MAX_MB`(300)는 `.env.example` 기본값을 쓴다 |
+| `BUILDER_BUCKET`, `BUILDER_LAUNCH_TEMPLATE_ID`, `BUILDER_JOB_ROLE_ARN` | `BUILDER=remote` 일 때만. 스택 출력값 `BuilderBucketName`, `BuilderLaunchTemplateId`, `BuilderJobRoleArn` 을 그대로 넣는다. 빠지면 시작 전에 한국어 오류. 그 밖의 `BUILDER_MAX_RUNNING`(2)·`BUILDER_MAX_MINUTES`(90)·`BUILDER_POLL_SECONDS`·`BUILDER_CONTEXT_MAX_MB`(300)는 `.env.example` 기본값을 쓴다 |
 | `AWS_TEMPLATE_URL` | (선택) 퀵 생성 링크용 템플릿 주소. `python scripts/publish_template.py --yes` 가 출력하는 `AWS_TEMPLATE_URL=` 줄을 그대로 넣는다. 비우면 예전 수동 안내(템플릿 다운로드 + 콘솔 업로드 + ARN 붙여넣기)만 쓴다. `TEMPLATE_VERSION` 을 올릴 때마다 다시 발행하고 값을 바꾼다 |
 
 ### 비밀값 보관

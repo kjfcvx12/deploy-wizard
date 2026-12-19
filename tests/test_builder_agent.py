@@ -288,3 +288,17 @@ def test_agent_rejects_option_like_tag(tmp_path):
     assert agent.agent_main("mem://jobs/j1/step-1.json", 50)==0
     assert result_of(http, 1)["ok"] is False
     assert run.calls==[]
+
+
+# push 단계 뒤에는 stop 을 기다리지 않고 결과만 올린 채 0 으로 끝난다 (성공이든 실패든)
+@pytest.mark.parametrize("login_code, ok", [(0, True), (1, False)])
+def test_agent_push_ends_loop_with_zero(tmp_path, login_code, ok):
+    http=Memory_Http()
+    put_step(http, 1, "push", tag="dw-1:abc", image_uri="r/dw:abc", registry="r", username="AWS", password="s3cret-pw")
+    run=fake_run([(("docker", "login"), ["x"], login_code)])
+    agent, clock=make_agent(tmp_path, http, run)
+    start=clock.now()
+    assert agent.agent_main("mem://jobs/j1/step-1.json", 50)==0
+    assert result_of(http, 1)["ok"] is ok
+    assert clock.now()==start
+    assert "jobs/j1/step-2.json" not in http.gets and "mem://jobs/j1/step-2.json" not in http.gets

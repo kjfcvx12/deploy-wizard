@@ -21,6 +21,7 @@ from features.dockerfiles.services import Dockerfile_Service
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.builds.services import Build_Service
 from features.builds.builder import Builder_Service
+from features.builds.remote import Builder_Unavailable
 from features.express.services import Express_Service, Express_Error, SCALING_KEYS
 from features.explains.services import Explain_Service
 from features.accounts.services import Aws_Account_Service, Github_Service
@@ -422,7 +423,8 @@ class Deploy_Pipeline:
             await asyncio.to_thread(builder.services_builder_build, buffer.d_id, front_path, front_tag,
                                     plan.front.support_level, buffer.buffer_add)
         except Proc_Error as e:
-            if Build_Service.services_build_docker_unreachable(e.output):
+            # 빌더 인프라 오류와 Docker 에 못 닿는 오류는 화면 코드 탓이 아니다 - 감싸지 않는다
+            if isinstance(e, Builder_Unavailable) or Build_Service.services_build_docker_unreachable(e.output):
                 raise
             raise Proc_Error(f"{FRONT_BUILD_FAILED}. {Stack_Service.services_stack_show(plan.front.app_dir)} 의 코드를 "
                              "확인해 주세요 (자동으로 고치지 않아요)", e.output)
@@ -476,7 +478,7 @@ class Deploy_Pipeline:
         # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론·Docker 작업 전에, 이어할 단계를 남기고 멈춘다
         builder=Builder_Service.services_builder_get()
         # 빌더 준비 - 원격일 때만 서버 계정 세션을 넘긴다 (원격 빌더가 작업 파일 주소를 만들 때 쓴다). 로컬은 세션 없이(None) 아무 일도 하지 않는다
-        builder_session=Aws_Account_Service.services_aws_account_builder_server_session() if settings.builder.strip().lower() == "remote" else None
+        builder_session=Aws_Account_Service.services_aws_account_builder_server_session() if Builder_Service.services_builder_is_remote() else None
         await asyncio.to_thread(builder.services_builder_open, d_id, builder_session)
         await Deploy_Pipeline.pipeline_check_aws(deploy)
         buffer.step='queued'
@@ -641,6 +643,10 @@ class Deploy_Pipeline:
                     break
 
                 except Proc_Error as e:
+                    # 빌더 인프라 오류(인스턴스·자리·시간)는 Dockerfile 문제가 아니다 - LLM 호출·수정 횟수를 쓰지 않고 원래 메시지로 멈춘다
+                    if isinstance(e, Builder_Unavailable):
+                        raise
+
                     # Docker 엔진에 못 닿는 오류는 Dockerfile 문제가 아니다 - LLM 호출·수정 횟수를 쓰지 않는다
                     if Build_Service.services_build_docker_unreachable(e.output):
                         buffer.buffer_add("Docker 엔진에 연결할 수 없어 Dockerfile 자가수정을 하지 않습니다 - Docker Desktop 을 켠 뒤 [다시 배포]", 'warn')
@@ -678,6 +684,8 @@ class Deploy_Pipeline:
                                               commit_sha[:7], buffer.buffer_add)
             buffer.buffer_add(image_uri)
             await Deploy_Pipeline.pipeline_update(d_id, image_uri=image_uri, repository_name=repository_name)
+            # 올리기가 끝났으니 빌더를 바로 닫는다 - 인스턴스를 DB 준비·배포 시간 내내 켜 두지 않는다 (나중 정리는 이미 닫힌 빌더에 아무 일도 안 한다)
+            await Deploy_Pipeline.pipeline_builder_close(d_id)
         else:
             image_uri, repository_name=deploy.image_uri, deploy.repository_name
             buffer.buffer_add(f"이미 올린 이미지를 그대로 씁니다 :{image_uri}")

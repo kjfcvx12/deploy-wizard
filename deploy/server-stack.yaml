@@ -73,7 +73,9 @@ Resources:
                 Effect: Allow
                 Action: ec2:RunInstances
                 Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${BuilderLaunchTemplate}
-              # 인스턴스: 우리 태그를 달고 시작 템플릿에서 만든 것만. (ec2:IsLaunchTemplateResource 가 UserData 덮어쓰기와 함께일 때 참이 되는지는 실제 시험 전까지 미확인)
+              # 인스턴스: 우리 태그를 달고 이 시작 템플릿에서 만든 것만. ec2:LaunchTemplate 이 템플릿 ARN 하나로 못 박는다.
+              # (처음 쓴 ec2:IsLaunchTemplateResource 는 UserData 를 덮어쓰면 거짓이 되어 모든 RunInstances 가 AccessDenied 일 수 있어 바꿨다.
+              #  ec2:LaunchTemplate 이 인스턴스 리소스에서 값을 받는지는 실제 시험(Task 7) 전까지 미확인이다)
               - Sid: BuilderRunInstance
                 Effect: Allow
                 Action: ec2:RunInstances
@@ -82,8 +84,8 @@ Resources:
                   StringEquals:
                     aws:RequestTag/managed-by: deploy-wizard
                     aws:RequestTag/dw-role: builder
-                  Bool:
-                    ec2:IsLaunchTemplateResource: 'true'
+                  ArnEquals:
+                    ec2:LaunchTemplate: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${BuilderLaunchTemplate}
               # 나머지 리소스 종류에는 조건을 걸지 않는다 (종류마다 지원하는 조건 키가 달라 확신이 없다). 보안 그룹만 이 빌더 것으로 좁힌다
               - Sid: BuilderRunOtherResources
                 Effect: Allow
@@ -319,7 +321,7 @@ Resources:
           Value: deploy-wizard
 
   # IamInstanceProfile 을 일부러 넣지 않는다 - 빌드 인스턴스에는 AWS 자격이 없다.
-  # TagSpecifications 도 넣지 않는다 - 인스턴스 태그(managed-by, dw-role, dw-deploy)는 서버의 RunInstances 가 붙이고 서버 역할 조건이 그것을 요구한다.
+  # 인스턴스 태그는 넣지 않는다 - 인스턴스 태그(managed-by, dw-role, dw-deploy)는 서버의 RunInstances 가 붙이고 서버 역할 조건이 그것을 요구한다.
   # ImageId 는 스택을 만들거나 업데이트할 때의 최신 AL2023 으로 고정된다 ($Latest 버전은 스택 업데이트 때 바뀐다)
   BuilderLaunchTemplate:
     Type: AWS::EC2::LaunchTemplate

@@ -56,7 +56,7 @@ class Settings(BaseSettings):
     builder_job_role_arn:str=Field("", alias="BUILDER_JOB_ROLE_ARN")
     # 원격 빌더 - 동시에 켜 둘 빌더 수, 작업 전체 상한(분), 결과를 기다리며 확인하는 간격(초), 올릴 빌드 폴더 상한(MB)
     builder_max_running:int=Field(2, alias="BUILDER_MAX_RUNNING")
-    builder_max_minutes:int=Field(50, alias="BUILDER_MAX_MINUTES")
+    builder_max_minutes:int=Field(90, alias="BUILDER_MAX_MINUTES")
     builder_poll_seconds:float=Field(3.0, alias="BUILDER_POLL_SECONDS")
     builder_context_max_mb:int=Field(300, alias="BUILDER_CONTEXT_MAX_MB")
     work_dir:str=Field("./data/work", alias="WORK_DIR")

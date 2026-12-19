@@ -59,6 +59,12 @@ class Local_Builder:
 
 class Builder_Service:
 
+    # 지금 설정이 원격 빌더(BUILDER=remote)인지 - 파이프라인이 서버 계정 세션을 넘길지 정할 때 쓴다
+    @staticmethod
+    def services_builder_is_remote() -> bool:
+        return Remote_Builder.builder_is_remote()
+
+
     # 설정(BUILDER)에 맞는 빌더 - 모르는 값은 local 로 넘어가지 않고 멈춘다. remote 는 필요한 설정이 비면 빠진 이름을 알려 주며 멈춘다
     @staticmethod
     def services_builder_get() -> type[Local_Builder]|type[Remote_Builder]:

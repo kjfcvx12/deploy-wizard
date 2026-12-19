@@ -44,6 +44,7 @@ JOBS_LOCK=threading.Lock()
 # 로그 읽기 상태 - 새 바이트를 받아 줄로 쪼개고, 마스킹·길이 제한 뒤 최근 2 MB 만 보관한다
 class Log_Tail:
 
+    # 로그 읽기 준비 - 가릴 비밀 값을 받고 읽은 위치·보관 줄을 비운다
     def __init__(self, secrets=()):
         self.secrets=[secret for secret in secrets if secret]
         self.offset=0

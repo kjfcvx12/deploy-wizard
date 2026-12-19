@@ -138,8 +138,8 @@ class Fake_S3:
         self.aws=aws
         self.session=session
 
-    @staticmethod
     # S3 오류 모양
+    @staticmethod
     def error(code, operation):
         return ClientError({"Error":{"Code":code, "Message":code}, "ResponseMetadata":{"HTTPStatusCode":404}}, operation)
 

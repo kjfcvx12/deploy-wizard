@@ -26,6 +26,7 @@ from features.builds.services import Build_Service
 AGENT_SOURCE=Path(__file__).parent/"agent"/"agent.py"
 STATE_CHECK_SECONDS=15
 STEP_MARGIN_SECONDS=120
+MIN_STEP_SECONDS=60
 FIRST_STEP_EXTRA_SECONDS=600
 INSPECT_TIMEOUT_SECONDS=60
 DEAD_STATES=("shutting-down", "terminated", "stopping", "stopped")
@@ -43,6 +44,11 @@ SWEEP_ERROR_PREFIXES=("빌드 인스턴스 확인 못 함", "빌드 인스턴스
 SWEEP_ERROR_CHARS=160
 
 logger=logging.getLogger(__name__)
+
+
+# 빌더 자체(인스턴스·자리·시간·결과 읽기)의 문제 - 사용자 코드 탓이 아니라서 Dockerfile 자가수정을 하지 않는다. docker 종료 코드 실패는 그냥 Proc_Error
+class Builder_Unavailable(Proc_Error):
+    pass
 
 
 # 지금 시각(초) - 시험에서 가짜 시계로 바꾼다
@@ -192,7 +198,7 @@ class Remote_Builder:
                     MinCount=1, MaxCount=1, ClientToken=job.job_id, UserData=userdata,
                     TagSpecifications=[{"ResourceType":"instance", "Tags":tags}])
             except (ClientError, BotoCoreError) as e:
-                raise Proc_Error(f"빌드 인스턴스를 켜지 못했어요 :{mask_text(str(e))[:300]}")
+                raise Builder_Unavailable(f"빌드 인스턴스를 켜지 못했어요 :{mask_text(str(e))[:300]}")
 
         result=Remote_Builder.services_builder_wait_slot(job, on_line, launch)
         job.instance_id=result["Instances"][0]["InstanceId"]
@@ -271,7 +277,7 @@ class Remote_Builder:
             try:
                 page=ec2.describe_instances(**params)
             except (ClientError, BotoCoreError) as e:
-                raise Proc_Error(f"빌드 자리를 확인하지 못했어요 :{mask_text(str(e))[:300]}")
+                raise Builder_Unavailable(f"빌드 자리를 확인하지 못했어요 :{mask_text(str(e))[:300]}")
             count+=sum(len(reservation.get("Instances", [])) for reservation in page.get("Reservations", []))
             token=page.get("NextToken")
             if not token:
@@ -293,7 +299,7 @@ class Remote_Builder:
 
             now=_now()
             if now-begin>=SLOT_WAIT_SECONDS:
-                raise Proc_Error(f"빌드가 몰려 있어요 :{SLOT_WAIT_SECONDS//60}분을 기다렸지만 빌드 자리가 나지 않았어요. 잠시 뒤 다시 시도해 주세요")
+                raise Builder_Unavailable(f"빌드가 몰려 있어요 :{SLOT_WAIT_SECONDS//60}분을 기다렸지만 빌드 자리가 나지 않았어요. 잠시 뒤 다시 시도해 주세요")
             if on_line and (last_log is None or now-last_log>=SLOT_LOG_EVERY_SECONDS):
                 last_log=now
                 on_line(f"빌드 자리를 기다립니다 ({count}/{settings.builder_max_running})")
@@ -386,10 +392,12 @@ class Remote_Builder:
                     Remote_Builder.builder_drain_log(job, prefix+f"log-{n}.txt", tail, on_line)
                     if raw is not None:
                         break
-                    raise Proc_Error(f"빌드 인스턴스가 중간에 멈췄어요 (상태 {state}) - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
+                    if job.started_at and now-job.started_at>=settings.builder_max_minutes*60:
+                        raise Builder_Unavailable(f"작업 시간 한도 ({settings.builder_max_minutes}분)를 넘어 빌드 인스턴스가 꺼졌어요 - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
+                    raise Builder_Unavailable(f"빌드 인스턴스가 중간에 멈췄어요 (상태 {state}) - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
             if now-begin>=limit:
                 Remote_Builder.builder_terminate(job)
-                raise Proc_Error(f"시간 초과 ({limit}초) :빌드 인스턴스가 응답하지 않아 껐어요", tail.tail_text(TAIL_CHARS))
+                raise Builder_Unavailable(f"시간 초과 ({limit}초) :빌드 인스턴스가 응답하지 않아 껐어요", tail.tail_text(TAIL_CHARS))
 
             _sleep(poll)
 
@@ -402,7 +410,19 @@ class Remote_Builder:
         try:
             return Remote_Builder.services_builder_parse_result(raw, secrets), tail
         except ValueError as e:
-            raise Proc_Error(f"빌드 결과를 읽을 수 없어요 :{e}", tail.tail_text(TAIL_CHARS))
+            raise Builder_Unavailable(f"빌드 결과를 읽을 수 없어요 :{e}", tail.tail_text(TAIL_CHARS))
+
+
+    # 단계 시간을 작업 상한(켠 때부터 builder_max_minutes)의 남은 시간에서 여유를 뺀 만큼으로 줄인다 - 그 시간이 너무 짧으면 인스턴스를 끄고 Builder_Unavailable
+    @staticmethod
+    def builder_clamp_timeout(job:Builder_Job, timeout:int) -> int:
+        left=settings.builder_max_minutes*60-(_now()-job.started_at)
+        allowed=int(left-STEP_MARGIN_SECONDS)
+        if allowed<MIN_STEP_SECONDS:
+            Remote_Builder.builder_terminate(job)
+            raise Builder_Unavailable(f"작업 시간 한도 ({settings.builder_max_minutes}분)에 가까워 새 단계를 낼 수 없어 빌드 인스턴스를 껐어요 - 다시 시도해 주세요")
+
+        return min(timeout, allowed)
 
 
     # 단계 하나 내고 결과를 기다린다 - 인스턴스를 (아직이면) 켜고, 서명 주소를 새로 받아 step-N 을 올린다
@@ -410,15 +430,16 @@ class Remote_Builder:
     def builder_run_step(job:Builder_Job, kind:str, fields:dict, timeout:int,
                          on_line:Callable[[str], None]|None=None, context:Path|None=None, secrets=()) -> tuple[dict, Log_Tail]:
         if job.stopped:
-            raise Proc_Error("빌드 인스턴스가 이미 꺼졌어요 - 다시 시도해 주세요")
-        if job.launched and _now()-job.started_at>settings.builder_max_minutes*60:
-            Remote_Builder.builder_terminate(job)
-            raise Proc_Error(f"작업 시간 한도 ({settings.builder_max_minutes}분)를 넘어 빌드 인스턴스를 껐어요 - 다시 시도해 주세요")
+            raise Builder_Unavailable("빌드 인스턴스가 이미 꺼졌어요 - 다시 시도해 주세요")
+        if job.launched:
+            timeout=Remote_Builder.builder_clamp_timeout(job, timeout)
 
         n=job.step+1
         prefix=f"jobs/{job.job_id}/"
         Builder_Store.store_assume(job)
-        Remote_Builder.builder_ensure_started(job, on_line)
+        if not job.launched:
+            Remote_Builder.builder_ensure_started(job, on_line)
+            timeout=Remote_Builder.builder_clamp_timeout(job, timeout)
 
         step={"kind":kind, **fields, "timeout":timeout}
         if context is not None:

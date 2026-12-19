@@ -11,6 +11,7 @@ from shared.database import Base, async_engine, AsyncSessionLocal
 from features.deploys.pipeline import Deploy_Pipeline, LIVE_SNAPSHOT_FIELDS
 from features.deploys import pipeline as pipeline_module
 from features.deploys.crud import Deploy_Crud
+from features.builds.remote import Builder_Unavailable
 from features.express.scheme import Express_Status
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.envvars.scheme import Env_Update
@@ -226,6 +227,25 @@ async def test_pipeline_fullstack_front_build_failure(client, monkeypatch):
     assert "화면 빌드에 실패했어요" in deploy.error_msg and "frontend" in deploy.error_msg
     assert json.loads(deploy.explain)["summary"] == "화면(프론트) 빌드가 실패했습니다."
     assert [folder for folder, _ in seen["builds"]] == ["front"]
+
+
+# 빌더 인프라 오류(Builder_Unavailable)도 화면 코드 탓이 아니다 - 감싸지 않고 그대로 올려 빌드 단계에서 이어하게 한다
+@pytest.mark.asyncio
+async def test_pipeline_fullstack_front_build_builder_unavailable(client, monkeypatch):
+    stub_world(monkeypatch, FULL)
+
+    def build(*_a, **_kw):
+        raise Builder_Unavailable("빌드 인스턴스가 중간에 멈췄어요 (상태 terminated) - 다시 시도해 주세요", "tail")
+
+    monkeypatch.setattr(pipeline_module.Build_Service, "services_build_image", staticmethod(build))
+    d_id=await create_deploy(client, app_mode="fullstack")
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    deploy=await row(d_id)
+    assert (deploy.status, deploy.error_step) == ("failed", "building")
+    assert deploy.error_msg.startswith("빌드 인스턴스가 중간에 멈췄어요")
+    assert "화면 빌드에 실패" not in deploy.error_msg
 
 
 # Docker 에 못 닿는 오류는 화면 코드 탓이 아니다 - 그대로 올린다
