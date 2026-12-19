@@ -130,6 +130,18 @@ def test_build_login_failure_keeps_reason(monkeypatch):
     assert "stub received bad data" in str(info.value)
 
 
+# ECR 로그인 정보는 (이름, 비밀번호, https 뺀 주소) 로 나오고, 로그인은 그것을 stdin 으로 쓴다 (동작 그대로)
+def test_builds_ecr_credentials_and_login_unchanged(docker_calls):
+    assert Build_Service.services_build_ecr_credentials(Fake_Session())==("AWS", "secret-pw", "123.dkr.ecr.ap-northeast-2.amazonaws.com")
+
+    registry=Build_Service.services_build_login(Fake_Session(), {"DOCKER_CONFIG": "x"})
+
+    assert registry == "123.dkr.ecr.ap-northeast-2.amazonaws.com"
+    call=docker_calls[-1]
+    assert call["args"] == ["docker", "login", "--username", "AWS", "--password-stdin", registry]
+    assert call["stdin"] == "secret-pw" and call["env"] == {"DOCKER_CONFIG": "x"}
+
+
 # Docker 엔진 연결 불가 판별 - 윈도 named pipe·리눅스 소켓은 true, 일반 빌드 오류는 false
 @pytest.mark.parametrize("output, expected", [
     ("ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.", True),

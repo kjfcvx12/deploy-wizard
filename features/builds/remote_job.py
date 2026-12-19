@@ -43,7 +43,8 @@ JOBS_LOCK=threading.Lock()
 # 로그 읽기 상태 - 새 바이트를 받아 줄로 쪼개고, 마스킹·길이 제한 뒤 최근 2 MB 만 보관한다
 class Log_Tail:
 
-    def __init__(self):
+    def __init__(self, secrets=()):
+        self.secrets=[secret for secret in secrets if secret]
         self.offset=0
         self.pending=b""
         self.skipping=False
@@ -55,8 +56,10 @@ class Log_Tail:
     def tail_clean(raw:bytes) -> str:
         return mask_text(raw.decode("utf-8", "replace").rstrip("\r"))[:LINE_MAX_CHARS]
 
-    # 줄 하나를 보관하고 2 MB 를 넘는 앞쪽은 버린다 (빈 줄은 로컬 빌더처럼 건너뛴다)
+    # 줄 하나를 보관하고 2 MB 를 넘는 앞쪽은 버린다 (빈 줄은 로컬 빌더처럼 건너뛴다). 알려진 비밀 값은 먼저 가린다
     def tail_add(self, raw:bytes) -> str|None:
+        for secret in self.secrets:
+            raw=raw.replace(secret.encode("utf-8"), b"***")
         line=self.tail_clean(raw)
         if not line:
             return None
@@ -105,7 +108,7 @@ class Log_Tail:
 
     # 처음부터 다시 읽은 전체 로그로 보관분을 바꾼다 (보여 주지는 않는다)
     def tail_restart(self, data:bytes) -> None:
-        self.__init__()
+        self.__init__(self.secrets)
         self.tail_feed(data)
         self.tail_finish()
 
@@ -132,6 +135,12 @@ class Builder_Store:
     @staticmethod
     def store_assume(job:Builder_Job) -> None:
         job.job_session=get_assumed_session(settings.builder_job_role_arn, None, job.session)
+
+    # 객체 하나 지우기 - 이 작업의 키만 (없어도 오류 아님)
+    @staticmethod
+    def store_delete(job:Builder_Job, key:str) -> None:
+        Builder_Store.store_check(job, key)
+        Builder_Store.store_client(job).delete_object(Bucket=settings.builder_bucket, Key=key)
 
     # 서명 주소를 만드는 S3 클라이언트 - 리전 주소 + SigV4
     @staticmethod

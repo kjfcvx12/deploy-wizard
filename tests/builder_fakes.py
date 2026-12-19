@@ -154,10 +154,19 @@ class Fake_S3:
             data=data[start:]
         return {"Body":Fake_Body(data)}
 
-    # 객체 쓰기 - bytes 나 파일 객체
+    # 객체 쓰기 - bytes 나 파일 객체. 올린 순서와 그때 이미 있던 키를 적어 둔다
     def put_object(self, Bucket, Key, Body):
         self.aws.s3_by.append(self.session.name)
-        self.aws.http.objects[Key]=Body if isinstance(Body, bytes) else Body.read()
+        data=Body if isinstance(Body, bytes) else Body.read()
+        self.aws.put_log.append((Key, frozenset(self.aws.http.objects), data))
+        self.aws.http.objects[Key]=data
+        return {}
+
+    # 객체 하나 삭제 - 지운 키를 적어 둔다
+    def delete_object(self, Bucket, Key):
+        self.aws.s3_by.append(self.session.name)
+        self.aws.delete_log.append(Key)
+        self.aws.http.objects.pop(Key, None)
         return {}
 
     # 접두사 목록
@@ -189,10 +198,18 @@ class Fake_Ec2:
         self.aws.ec2_by.append(self.session.name)
         return {"Instances":[{"InstanceId":self.aws.launch(kwargs)}]}
 
-    # 상태 조회
-    def describe_instances(self, InstanceIds=None, Filters=None):
+    # 상태 조회 - 필터만 주면 돌고 있는(pending·running) 빌더 목록 (다른 서버의 빌더 포함, page_size 면 쪼개 준다)
+    def describe_instances(self, InstanceIds=None, Filters=None, NextToken=None):
         self.aws.ec2_by.append(self.session.name)
         self.aws.describe_calls.append({"InstanceIds":InstanceIds, "Filters":Filters})
+        if InstanceIds is None and Filters is not None:
+            if self.aws.count_delay: time.sleep(self.aws.count_delay)
+            running=list(self.aws.other_running)+[i for i, state in self.aws.states.items() if state in ("pending", "running")]
+            start=int(NextToken or 0)
+            size=self.aws.page_size or len(running) or 1
+            page={"Reservations":[{"Instances":[{"InstanceId":i, "State":{"Name":"running"}}]} for i in running[start:start+size]]}
+            if start+size<len(running): page["NextToken"]=str(start+size)
+            return page
         ids=InstanceIds if InstanceIds is not None else list(self.aws.states)
         for instance_id in ids:
             if instance_id not in self.aws.states:
@@ -229,6 +246,11 @@ class Fake_Aws:
         self.presigns=[]
         self.s3_by=[]
         self.ec2_by=[]
+        self.put_log=[]
+        self.delete_log=[]
+        self.other_running=[]
+        self.page_size=0
+        self.count_delay=0.0
 
     # get_assumed_session 자리에 들어가는 가짜 - 작업 역할 세션을 돌려준다
     def assume(self, role_arn, external_id, base_session=None):

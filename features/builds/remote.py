@@ -4,6 +4,7 @@ import os
 import shlex
 import tarfile
 import tempfile
+import threading
 import time
 import uuid
 from pathlib import Path
@@ -12,7 +13,7 @@ from typing import Callable
 import boto3
 from botocore.exceptions import BotoCoreError, ClientError
 
-from shared.masking import mask_text
+from shared.masking import MASK, mask_text
 from shared.proc import Proc_Error
 from shared.settings import settings
 
@@ -31,6 +32,12 @@ DEAD_STATES=("shutting-down", "terminated", "stopping", "stopped")
 RESULT_MAX_BYTES=64*1024
 TAIL_CHARS=20000
 MB=1024*1024
+PUSH_TIMEOUT_SECONDS=1800
+SLOT_WAIT_SECONDS=600
+SLOT_LOG_EVERY_SECONDS=30
+RESULT_MESSAGE_CHARS=200
+CONFIG_KEYS=("User", "Entrypoint", "Cmd")
+LAUNCH_LOCK=threading.Lock()
 
 logger=logging.getLogger(__name__)
 
@@ -173,17 +180,64 @@ class Remote_Builder:
 
         tags=[{"Key":settings.managed_tag_key, "Value":settings.managed_tag_value},
               {"Key":"dw-role", "Value":"builder"}, {"Key":"dw-deploy", "Value":str(job.d_id)}]
-        try:
-            result=job.session.client("ec2").run_instances(
-                LaunchTemplate={"LaunchTemplateId":settings.builder_launch_template_id, "Version":"$Latest"},
-                MinCount=1, MaxCount=1, ClientToken=job.job_id, UserData=userdata,
-                TagSpecifications=[{"ResourceType":"instance", "Tags":tags}])
-        except (ClientError, BotoCoreError) as e:
-            raise Proc_Error(f"빌드 인스턴스를 켜지 못했어요 :{mask_text(str(e))[:300]}")
 
+        # 켜기 - 자리 확인과 같은 락 안에서 부른다
+        def launch():
+            try:
+                return job.session.client("ec2").run_instances(
+                    LaunchTemplate={"LaunchTemplateId":settings.builder_launch_template_id, "Version":"$Latest"},
+                    MinCount=1, MaxCount=1, ClientToken=job.job_id, UserData=userdata,
+                    TagSpecifications=[{"ResourceType":"instance", "Tags":tags}])
+            except (ClientError, BotoCoreError) as e:
+                raise Proc_Error(f"빌드 인스턴스를 켜지 못했어요 :{mask_text(str(e))[:300]}")
+
+        result=Remote_Builder.services_builder_wait_slot(job, on_line, launch)
         job.instance_id=result["Instances"][0]["InstanceId"]
         job.launched=True
         job.started_at=_now()
+
+
+    # 지금 돌고 있는 빌더 수 - 우리 태그가 붙은 pending·running 인스턴스 (쪽 나뉜 목록도 끝까지 센다)
+    @staticmethod
+    def builder_running_count(job:Builder_Job) -> int:
+        filters=[{"Name":"tag:managed-by", "Values":[settings.managed_tag_value]}, {"Name":"tag:dw-role", "Values":["builder"]},
+                 {"Name":"instance-state-name", "Values":["pending", "running"]}]
+        ec2=job.session.client("ec2")
+        count=0
+        token=None
+        while True:
+            params={"Filters":filters}
+            if token: params["NextToken"]=token
+            try:
+                page=ec2.describe_instances(**params)
+            except (ClientError, BotoCoreError) as e:
+                raise Proc_Error(f"빌드 자리를 확인하지 못했어요 :{mask_text(str(e))[:300]}")
+            count+=sum(len(reservation.get("Instances", [])) for reservation in page.get("Reservations", []))
+            token=page.get("NextToken")
+            if not token:
+                return count
+
+
+    # 빌드 자리 기다리기 - 자리가 나면 (확인과 같은 락 안에서) launch 를 불러 그 값을 돌려준다. 10분을 넘기면 켜지 않고 Proc_Error
+    @staticmethod
+    def services_builder_wait_slot(job:Builder_Job, on_line:Callable[[str], None]|None=None, launch:Callable[[], object]|None=None):
+        poll=max(settings.builder_poll_seconds, 1.0)
+        begin=_now()
+        last_log=None
+
+        while True:
+            with LAUNCH_LOCK:
+                count=Remote_Builder.builder_running_count(job)
+                if count<settings.builder_max_running:
+                    return launch() if launch else None
+
+            now=_now()
+            if now-begin>=SLOT_WAIT_SECONDS:
+                raise Proc_Error(f"빌드가 몰려 있어요 :{SLOT_WAIT_SECONDS//60}분을 기다렸지만 빌드 자리가 나지 않았어요. 잠시 뒤 다시 시도해 주세요")
+            if on_line and (last_log is None or now-last_log>=SLOT_LOG_EVERY_SECONDS):
+                last_log=now
+                on_line(f"빌드 자리를 기다립니다 ({count}/{settings.builder_max_running})")
+            _sleep(poll)
 
 
     # 인스턴스 상태 이름 - 알 수 없으면(방금 켜서 아직 안 보임·조회 오류) None
@@ -218,33 +272,42 @@ class Remote_Builder:
             on_line("(빌드 로그가 2 MB 를 넘어 이후 출력은 끝난 뒤에 한꺼번에 보여 드려요)")
 
 
-    # 결과 객체를 읽는다 - 64 KB 이하의 JSON 객체에 ok(bool) 가 있어야 한다. 정해진 키만 쓴다
+    # 결과 객체 검증 - 64 KB 이하 JSON 객체, ok(bool)·exit_code(int)·config(dict|None) 만 쓰고 모르는 키는 버린다. 어기면 ValueError
     @staticmethod
-    def builder_read_result(raw:bytes, tail:Log_Tail) -> dict:
+    def services_builder_parse_result(raw:bytes, secrets=()) -> dict:
+        if len(raw)>RESULT_MAX_BYTES:
+            raise ValueError("결과가 너무 커요")
         try:
-            if len(raw)>RESULT_MAX_BYTES: raise ValueError("too large")
             data=json.loads(raw.decode("utf-8"))
-            if not isinstance(data, dict) or not isinstance(data.get("ok"), bool): raise ValueError("shape")
-        except ValueError:
-            raise Proc_Error("빌드 결과를 읽을 수 없어요", tail.tail_text(TAIL_CHARS))
+        except (ValueError, RecursionError):
+            raise ValueError("JSON 이 아니에요")
 
-        exit_code=data.get("exit_code")
-        return {"ok":data["ok"],
-                "exit_code":exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else 1,
-                "message":mask_text(str(data.get("message") or ""))[:200],
-                "config":data.get("config") if isinstance(data.get("config"), dict) else None}
+        exit_code=data.get("exit_code") if isinstance(data, dict) else None
+        config=data.get("config") if isinstance(data, dict) else None
+        if not isinstance(data, dict) or not isinstance(data.get("ok"), bool):
+            raise ValueError("ok 가 없거나 참/거짓이 아니에요")
+        if not isinstance(exit_code, int) or isinstance(exit_code, bool):
+            raise ValueError("exit_code 가 정수가 아니에요")
+        if config is not None and not isinstance(config, dict):
+            raise ValueError("config 가 객체가 아니에요")
+
+        message=str(data.get("message") or "")
+        for secret in secrets:
+            if secret: message=message.replace(secret, "***")
+
+        return {"ok":data["ok"], "exit_code":exit_code, "message":mask_text(message)[:RESULT_MESSAGE_CHARS], "config":config}
 
 
     # 단계 결과 기다리기 - 로그를 줄로 내보내며 result-N 을 기다린다. 인스턴스가 사라지거나 제한시간이 지나면 Proc_Error
     @staticmethod
-    def builder_wait_result(job:Builder_Job, n:int, timeout:int, on_line:Callable[[str], None]|None=None) -> tuple[dict, Log_Tail]:
+    def builder_wait_result(job:Builder_Job, n:int, timeout:int, on_line:Callable[[str], None]|None=None, secrets=()) -> tuple[dict, Log_Tail]:
         prefix=f"jobs/{job.job_id}/"
         limit=timeout+STEP_MARGIN_SECONDS+(FIRST_STEP_EXTRA_SECONDS if n==1 else 0)
         poll=settings.builder_poll_seconds
         check_every=STATE_CHECK_SECONDS if poll>0 else 0
         begin=_now()
         last_check=begin
-        tail=Log_Tail()
+        tail=Log_Tail(secrets)
 
         while True:
             # 결과를 먼저 읽는다 - 에이전트는 로그를 마지막으로 올린 뒤에 결과를 올리므로 그 뒤에 읽은 로그는 빠짐없다
@@ -276,15 +339,21 @@ class Remote_Builder:
             full=Builder_Store.store_get(job, prefix+f"log-{n}.txt")
             if full: tail.tail_restart(full)
 
-        return Remote_Builder.builder_read_result(raw, tail), tail
+        try:
+            return Remote_Builder.services_builder_parse_result(raw, secrets), tail
+        except ValueError as e:
+            raise Proc_Error(f"빌드 결과를 읽을 수 없어요 :{e}", tail.tail_text(TAIL_CHARS))
 
 
     # 단계 하나 내고 결과를 기다린다 - 인스턴스를 (아직이면) 켜고, 서명 주소를 새로 받아 step-N 을 올린다
     @staticmethod
     def builder_run_step(job:Builder_Job, kind:str, fields:dict, timeout:int,
-                         on_line:Callable[[str], None]|None=None, context:Path|None=None) -> tuple[dict, Log_Tail]:
+                         on_line:Callable[[str], None]|None=None, context:Path|None=None, secrets=()) -> tuple[dict, Log_Tail]:
         if job.stopped:
             raise Proc_Error("빌드 인스턴스가 이미 꺼졌어요 - 다시 시도해 주세요")
+        if job.launched and _now()-job.started_at>settings.builder_max_minutes*60:
+            Remote_Builder.builder_terminate(job)
+            raise Proc_Error(f"작업 시간 한도 ({settings.builder_max_minutes}분)를 넘어 빌드 인스턴스를 껐어요 - 다시 시도해 주세요")
 
         n=job.step+1
         prefix=f"jobs/{job.job_id}/"
@@ -303,7 +372,15 @@ class Remote_Builder:
         Builder_Store.store_put(job, prefix+f"step-{n}.json", json.dumps(step).encode("utf-8"))
         job.step=n
 
-        return Remote_Builder.builder_wait_result(job, n, timeout, on_line)
+        try:
+            return Remote_Builder.builder_wait_result(job, n, timeout, on_line, secrets)
+        finally:
+            # 비밀번호가 든 단계 객체는 결과가 온 뒤(실패해도) 바로 지운다
+            if secrets:
+                try:
+                    Builder_Store.store_delete(job, prefix+f"step-{n}.json")
+                except Exception as e:
+                    logger.warning("빌더 단계 객체 삭제 실패 (배포 %s): %s", job.d_id, mask_text(str(e)))
 
 
     # 원격 인스턴스에서 빌드 - 출력 전체를 돌려주고, 실패하면 로그 꼬리와 함께 Proc_Error
@@ -346,19 +423,38 @@ class Remote_Builder:
         if not result["ok"] or result["config"] is None:
             raise Proc_Error(f"이미지 설정을 읽지 못했어요 :{result['message']}", tail.tail_text(TAIL_CHARS))
 
-        config={key:result["config"].get(key) for key in ("User", "Entrypoint", "Cmd")}
+        config={key:result["config"].get(key) for key in CONFIG_KEYS}
+        for key, value in config.items():
+            if not (value is None or isinstance(value, str) or (isinstance(value, list) and all(isinstance(item, str) for item in value))):
+                raise ValueError(f"이미지 설정 {key} 의 모양이 올바르지 않아요 - 다시 시도해 주세요")
         text=json.dumps(config)
-        if mask_text(text)!=text:
+        if MASK in text or mask_text(text)!=text:
             raise ValueError("백엔드 이미지의 시작 명령을 읽을 수 없어요 - 명령에 비밀값을 직접 적지 말고 환경변수로 넣어 주세요")
 
         return config
 
 
-    # 원격 이미지를 ECR 에 올리고 이미지 주소를 돌려준다 - 다음 작업(올리기·결과 검증)에서 채운다
+    # 원격 이미지를 ECR 에 올리고 이미지 주소를 돌려준다 - 서버가 사용자 세션으로 저장소·로그인 정보를 만들고, 비밀번호는 빌드 뒤 올리기 단계 객체로만 보낸다. 주소는 서버가 정한다
     @staticmethod
     def services_builder_push(d_id:int, session:boto3.Session, image_tag:str, repository_name:str, version:str,
                               on_line:Callable[[str], None]|None=None) -> str:
-        raise NotImplementedError("원격 빌더의 이미지 올리기는 아직 준비 중이에요")
+        job=Remote_Builder.builder_job(d_id)
+        if job.step==0:
+            raise Proc_Error("올릴 이미지가 없어요 - 빌드부터 다시 해 주세요")
+
+        repository_uri=Build_Service.services_build_ensure_repository(session, repository_name)
+        username, password, registry=Build_Service.services_build_ecr_credentials(session)
+        image_uri=f"{repository_uri}:{version}"
+        result, tail=Remote_Builder.builder_run_step(
+            job, "push", {"tag":image_tag, "image_uri":image_uri, "registry":registry, "username":username, "password":password},
+            PUSH_TIMEOUT_SECONDS, on_line, secrets=[password])
+
+        if result["exit_code"]==124:
+            raise Proc_Error(f"시간 초과 ({PUSH_TIMEOUT_SECONDS}초) :ECR 푸시", tail.tail_text(TAIL_CHARS))
+        if not result["ok"]:
+            raise Proc_Error(f"ECR 푸시 실패 (exit {result['exit_code']}) :{result['message']}", tail.tail_text(TAIL_CHARS))
+
+        return image_uri
 
 
     # 원격 인스턴스의 이미지는 인스턴스와 함께 사라진다 - 지울 것이 없다

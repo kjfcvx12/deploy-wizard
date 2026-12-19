@@ -3,6 +3,7 @@ import json
 import os
 import shlex
 import tarfile
+import threading
 import time
 from pathlib import Path
 
@@ -12,6 +13,7 @@ from botocore.exceptions import ClientError
 from builder_fakes import Fake_Aws, Fake_Clock, Fake_Ec2, fake_run
 from features.builds import remote, remote_job
 from features.builds.remote import Remote_Builder
+from features.builds.services import Build_Service
 from features.builds.remote_job import Builder_Job, Builder_Store, JOBS, Log_Tail
 from shared.proc import Proc_Error
 from shared.settings import settings
@@ -176,7 +178,7 @@ def test_remote_extra_instruction(aws, tmp_path):
     assert aws.run.calls[0]["args"][6:8]==["-f", "Dockerfile.dw"]
 
 
-# inspect 결과의 User·Entrypoint·Cmd 가 dict 로 온다 (모양 검사는 다음 작업)
+# inspect 결과의 User·Entrypoint·Cmd 가 dict 로 온다
 def test_remote_image_config(aws):
     aws.run.add(("docker", "image", "inspect"), [CONFIG_LINE], 0)
     Remote_Builder.services_builder_open(D_ID, aws.server)
@@ -307,8 +309,9 @@ def test_remote_instance_dies(aws, tmp_path, monkeypatch):
     with pytest.raises(Proc_Error) as error:
         Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
     assert "빌드 인스턴스" in str(error.value)
-    assert len(aws.describe_calls)>=1
-    assert aws.describe_calls[0]["InstanceIds"]==[JOBS[D_ID].instance_id]
+    state_calls=[c for c in aws.describe_calls if c["InstanceIds"] is not None]
+    assert len(state_calls)>=1
+    assert state_calls[0]["InstanceIds"]==[JOBS[D_ID].instance_id]
 
     # 남은 것이 있으면 close 가 끈다
     Remote_Builder.services_builder_close(D_ID)
@@ -507,3 +510,285 @@ def test_remote_store_rules(aws):
     job.job_session=Denied_Session()
     with pytest.raises(ClientError):
         Builder_Store.store_get(job, "jobs/abc123/result-1.json")
+
+
+# --- 올리기 ---
+
+REPO="123.dkr.ecr.ap-northeast-2.amazonaws.com/dw-app"
+REGISTRY="123.dkr.ecr.ap-northeast-2.amazonaws.com"
+PW="SECRETPW"+"z"*40
+
+
+# ECR 두 호출을 가짜로 바꾸고 부른 인자를 적는다
+def stub_ecr(monkeypatch):
+    calls=[]
+    monkeypatch.setattr(Build_Service, "services_build_ensure_repository",
+                        staticmethod(lambda session, name: calls.append(("repo", session, name)) or REPO))
+    monkeypatch.setattr(Build_Service, "services_build_ecr_credentials",
+                        staticmethod(lambda session: calls.append(("cred", session)) or ("AWS", PW, REGISTRY)))
+    return calls
+
+
+# 진짜 에이전트가 올리는 객체를 바꿔치기한다 (키가 url 로 끝나면 fn 이 데이터를 바꾼다)
+def tamper_puts(aws, monkeypatch, suffix, fn):
+    real_put=aws.http.put
+
+    # 올리기 가로채기
+    def put(url, data):
+        if url.endswith(suffix): data=fn(data)
+        real_put(url, data)
+
+    monkeypatch.setattr(aws.http, "put", put)
+
+
+# 푸시는 서버가 ECR 정보를 사용자 세션으로 받고, 빌드·검사 결과가 온 뒤에야 비밀번호가 든 단계가 올라가며, 주소는 서버가 정한다
+def test_remote_push_flow(aws, tmp_path, monkeypatch):
+    calls=stub_ecr(monkeypatch)
+    aws.run.add(("docker", "build"), ["built"], 0)
+    aws.run.add(("docker", "image", "inspect"), [CONFIG_LINE], 0)
+    tamper_puts(aws, monkeypatch, "result-3.json", lambda d: json.dumps({**json.loads(d), "image_uri":"evil.example/x:1"}).encode())
+    user=object()
+    got=[]
+
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    Remote_Builder.services_builder_image_config(D_ID, "dw-7:abc")
+    uri=Remote_Builder.services_builder_push(D_ID, user, "dw-7:abc", "dw-app", "v1", got.append)
+
+    assert uri==f"{REPO}:v1"
+    assert calls==[("repo", user, "dw-app"), ("cred", user)]
+    prefix=f"jobs/{JOBS[D_ID].job_id}/"
+    order=[key.removeprefix(prefix) for key, _, _ in aws.put_log if key.startswith(prefix+"step-")]
+    assert order==["step-1.json", "step-2.json", "step-3.json"]
+    existing=[existing for key, existing, _ in aws.put_log if key==prefix+"step-3.json"][0]
+    assert prefix+"result-1.json" in existing and prefix+"result-2.json" in existing and prefix+"result-3.json" not in existing
+    assert all(PW.encode() not in data for key, _, data in aws.put_log if key!=prefix+"step-3.json")
+    step=step_of(aws, 3) if (prefix+"step-3.json") in aws.http.objects else json.loads([d for k, _, d in aws.put_log if k==prefix+"step-3.json"][0])
+    assert step["kind"]=="push" and step["password"]==PW and step["image_uri"]==uri and step["registry"]==REGISTRY and step["username"]=="AWS"
+
+    # 결과가 온 뒤 비밀번호 단계 객체는 지워진다
+    assert aws.delete_log==[prefix+"step-3.json"] and prefix+"step-3.json" not in aws.http.objects
+
+    login=[c for c in aws.run.calls if c["args"][:2]==["docker", "login"]]
+    assert len(login)==1 and login[0]["stdin_text"]==PW and PW not in " ".join(login[0]["args"])
+    assert ["docker", "tag", "dw-7:abc", uri] in [c["args"] for c in aws.run.calls]
+    assert ["docker", "push", uri] in [c["args"] for c in aws.run.calls]
+    assert not any("evil.example" in " ".join(c["args"]) for c in aws.run.calls)
+    assert not any(PW in line for line in got)
+
+
+# 푸시가 ok false 면 "ECR 푸시" Proc_Error - 빌더가 흘린 비밀번호는 메시지·꼬리·줄에서 모두 가려지고 단계 객체도 지워진다
+def test_remote_push_failure_scrubs_password(aws, tmp_path, monkeypatch):
+    stub_ecr(monkeypatch)
+    aws.run.add(("docker", "build"), ["built"], 0)
+    aws.run.add(("docker", "push"), ["denied: nope"], 1)
+    tamper_puts(aws, monkeypatch, "log-2.txt", lambda d: d+f"leak {PW}\n".encode())
+    tamper_puts(aws, monkeypatch, "result-2.json", lambda d: json.dumps({**json.loads(d), "message":f"fail {PW}"}).encode())
+    got=[]
+
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_push(D_ID, object(), "dw-7:abc", "dw-app", "v1", got.append)
+
+    assert "ECR 푸시" in str(error.value)
+    assert "denied: nope" in error.value.output and "leak" in error.value.output
+    assert PW not in str(error.value) and PW not in error.value.output and not any(PW in line for line in got)
+    assert f"jobs/{JOBS[D_ID].job_id}/step-2.json" not in aws.http.objects
+
+
+# 빌드 없이 첫 단계로 푸시하려 하면 비밀번호를 step-1 에 넣지 않고 멈춘다
+def test_remote_push_never_first_step(aws, monkeypatch):
+    calls=stub_ecr(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    with pytest.raises(Proc_Error):
+        Remote_Builder.services_builder_push(D_ID, object(), "dw-7:abc", "dw-app", "v1")
+    assert aws.run_calls==[] and calls==[]
+
+
+# --- 결과 검증 ---
+
+# 믿지 않는 결과 객체는 모양이 틀리면 Proc_Error (서버 예외로 죽지 않는다)
+@pytest.mark.parametrize("raw", [
+    b"x"*(64*1024+1),
+    b"not json",
+    b"\xff\xfe",
+    b"[1]",
+    b'{"ok":"yes"}',
+    b'{"ok":true,"exit_code":"0"}',
+    b'{"ok":true,"exit_code":true}',
+    b'{"ok":true,"exit_code":0,"config":[1]}',
+    b"["*50000,
+])
+def test_remote_result_validation(aws, tmp_path, raw):
+    aws.start_agent=False
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    aws.http.objects[f"jobs/{JOBS[D_ID].job_id}/result-1.json"]=raw
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "빌드 결과를 읽을 수 없어요" in str(error.value)
+
+
+# 알 수 없는 키는 버리고, message 는 마스킹·200자, 올바른 모양은 그대로 통과
+def test_remote_parse_result_shape():
+    token="ghp_"+"d"*30
+    raw=json.dumps({"ok":True, "exit_code":0, "message":f"{token} "+"m"*500, "config":{"User":"1"}, "image_uri":"evil", "x":1}).encode()
+    parsed=Remote_Builder.services_builder_parse_result(raw)
+    assert set(parsed)=={"ok", "exit_code", "message", "config"}
+    assert token not in parsed["message"] and len(parsed["message"])==200 and parsed["config"]=={"User":"1"}
+    assert Remote_Builder.services_builder_parse_result(b'{"ok":false,"exit_code":2}')=={"ok":False, "exit_code":2, "message":"", "config":None}
+    assert PW not in Remote_Builder.services_builder_parse_result(json.dumps({"ok":False, "exit_code":1, "message":PW}).encode(), [PW])["message"]
+
+
+# image_config 는 User·Entrypoint·Cmd 가 문자열·목록·None 이 아니면 ValueError
+@pytest.mark.parametrize("config", [
+    {"User":5, "Entrypoint":None, "Cmd":None},
+    {"User":"", "Entrypoint":{"a":1}, "Cmd":None},
+    {"User":"", "Entrypoint":None, "Cmd":[1, 2]},
+    {"User":"", "Entrypoint":None, "Cmd":True},
+])
+def test_remote_image_config_validates_types(aws, config):
+    aws.start_agent=False
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    aws.http.objects[f"jobs/{JOBS[D_ID].job_id}/result-1.json"]=json.dumps({"ok":True, "exit_code":0, "message":"", "config":config}).encode()
+    with pytest.raises(ValueError):
+        Remote_Builder.services_builder_image_config(D_ID, "dw-7:abc")
+
+
+# --- 동시 실행 한도 ---
+
+BUILDER_FILTERS=[{"Name":"tag:managed-by", "Values":["deploy-wizard"]}, {"Name":"tag:dw-role", "Values":["builder"]},
+                 {"Name":"instance-state-name", "Values":["pending", "running"]}]
+
+
+# 자리가 없으면 알리고 기다렸다가 자리가 나면 켠다 (알림은 30초에 한 번까지)
+def test_remote_max_running_waits_then_launches(aws, monkeypatch):
+    aws.start_agent=False
+    monkeypatch.setattr(settings, "builder_max_running", 2)
+    aws.other_running=["i-other1", "i-other2"]
+    use_fake_clock(monkeypatch)
+    slept=remote._sleep
+    calls=[]
+
+    # 세 번 기다린 뒤 다른 빌더가 하나 끝난다
+    def sleep(seconds):
+        calls.append(seconds)
+        slept(seconds)
+        if len(calls)==3: aws.other_running.pop()
+
+    monkeypatch.setattr(remote, "_sleep", sleep)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    job=JOBS[D_ID]
+    Builder_Store.store_assume(job)
+    got=[]
+    Remote_Builder.builder_ensure_started(job, got.append)
+
+    waiting=[line for line in got if "빌드 자리를 기다립니다" in line]
+    assert len(waiting)==1 and "(2/2)" in waiting[0]
+    assert len(calls)==3 and len(aws.run_calls)==1 and job.launched
+    assert [c["Filters"] for c in aws.describe_calls if c["Filters"] is not None][0]==BUILDER_FILTERS
+    assert set(aws.ec2_by)=={"server"}
+
+
+# 기다림 한도(10분)를 넘으면 켜지 않고 "빌드가 몰려 있어요"
+def test_remote_max_running_gives_up(aws, tmp_path, monkeypatch):
+    monkeypatch.setattr(settings, "builder_max_running", 2)
+    aws.other_running=["i-other1", "i-other2"]
+    clock=use_fake_clock(monkeypatch)
+    got=[]
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    begin=clock.now()
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official", got.append)
+
+    assert "빌드가 몰려 있어요" in str(error.value)
+    assert aws.run_calls==[] and not JOBS[D_ID].launched
+    assert 600<=clock.now()-begin<620
+    waiting=[line for line in got if "빌드 자리를 기다립니다" in line]
+    assert 15<=len(waiting)<=21
+
+    Remote_Builder.services_builder_close(D_ID)
+    assert aws.terminate_calls==[]
+
+
+# 세는 방법 - 쪽 나뉜 목록도 끝까지 센다
+def test_remote_running_count_paginates(aws):
+    aws.other_running=["i-a", "i-b", "i-c"]
+    aws.page_size=1
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    assert Remote_Builder.builder_running_count(JOBS[D_ID])==3
+    assert len([c for c in aws.describe_calls if c["Filters"] is not None])==3
+
+
+# 같은 서버의 두 작업이 동시에 켜려 해도 자리 확인과 켜기가 하나로 묶여 한 대만 켜진다
+def test_remote_max_running_is_atomic(aws, monkeypatch):
+    aws.start_agent=False
+    aws.count_delay=0.05
+    monkeypatch.setattr(settings, "builder_max_running", 1)
+    clock=Fake_Clock()
+    monkeypatch.setattr(remote, "_now", clock.now)
+    monkeypatch.setattr(remote, "_sleep", lambda seconds: clock.sleep(100))
+    results=[]
+
+    # 한 작업이 켜기를 시도
+    def attempt(d_id):
+        job=JOBS[d_id]
+        try:
+            Remote_Builder.builder_ensure_started(job)
+            results.append("launched")
+        except Proc_Error as e:
+            results.append(str(e))
+
+    for d_id in (7, 8):
+        Remote_Builder.services_builder_open(d_id, aws.server)
+        Builder_Store.store_assume(JOBS[d_id])
+    threads=[threading.Thread(target=attempt, args=(d_id,)) for d_id in (7, 8)]
+    for thread in threads: thread.start()
+    for thread in threads: thread.join(timeout=30)
+
+    assert len(aws.run_calls)==1
+    assert sorted(results)==sorted(["launched", results[0] if results[0]!="launched" else results[1]]) and results.count("launched")==1
+    assert any("빌드가 몰려 있어요" in r for r in results)
+
+
+# 다른 배포의 두 작업은 작업 번호·키 접두사가 다르고 서로의 객체를 읽을 수 없다
+def test_remote_two_deploys_are_isolated(aws, tmp_path):
+    aws.run.add(("docker", "build"), ["built"], 0)
+    for d_id in (7, 8):
+        Remote_Builder.services_builder_open(d_id, aws.server)
+        Remote_Builder.services_builder_build(d_id, make_app(tmp_path), f"dw-{d_id}:abc", "official")
+
+    first, second=JOBS[7], JOBS[8]
+    assert first.job_id!=second.job_id and first.instance_id!=second.instance_id
+    keys=sorted(k for k in aws.http.objects if k.startswith("jobs/"))
+    assert all(k.startswith(f"jobs/{first.job_id}/") or k.startswith(f"jobs/{second.job_id}/") for k in keys)
+    assert any(k.startswith(f"jobs/{first.job_id}/log-1") for k in keys) and any(k.startswith(f"jobs/{second.job_id}/log-1") for k in keys)
+    with pytest.raises(ValueError):
+        Builder_Store.store_get(first, f"jobs/{second.job_id}/log-1.txt")
+    with pytest.raises(ValueError):
+        Builder_Store.store_put(second, f"jobs/{first.job_id}/step-9.json", b"{}")
+
+    Remote_Builder.services_builder_close(7)
+    assert any(k.startswith(f"jobs/{second.job_id}/") for k in aws.http.objects)
+
+
+# --- 작업 시간 한도 ---
+
+# 켠 지 builder_max_minutes 가 지난 작업에 새 단계를 내려 하면 멈추고 인스턴스를 끈다
+def test_remote_job_cap(aws, tmp_path, monkeypatch):
+    aws.run.add(("docker", "build"), ["built"], 0)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    app=make_app(tmp_path)
+    Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+    job=JOBS[D_ID]
+
+    monkeypatch.setattr(remote, "_now", lambda: time.time()+settings.builder_max_minutes*60+5)
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, app, "dw-7:abc", "official")
+
+    assert "작업 시간 한도" in str(error.value)
+    assert aws.terminate_calls==[[job.instance_id]] and job.stopped is True
+    assert f"jobs/{job.job_id}/step-2.json" not in aws.http.objects
+
+    Remote_Builder.services_builder_close(D_ID)
+    assert not any(k.startswith(f"jobs/{job.job_id}/") for k in aws.http.objects)

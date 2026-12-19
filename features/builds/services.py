@@ -115,14 +115,19 @@ class Build_Service:
         return env
 
 
+    # ECR 로그인 정보 - (사용자 이름, 비밀번호, 레지스트리 주소). 토큰은 12시간이면 만료되니 매번 새로 받는다
+    @staticmethod
+    def services_build_ecr_credentials(session:boto3.Session) -> tuple[str, str, str]:
+        auth=session.client("ecr").get_authorization_token()["authorizationData"][0]
+        username, password=base64.b64decode(auth["authorizationToken"]).decode("utf-8").split(":", 1)
+
+        return username, password, auth["proxyEndpoint"].removeprefix("https://")
+
+
     # ECR 로그인 - 토큰은 12시간이면 만료된다. 매번 새로 받는다 (기획서 06장)
     @staticmethod
     def services_build_login(session:boto3.Session, env:dict[str, str]|None=None) -> str:
-        ecr=session.client("ecr")
-
-        auth=ecr.get_authorization_token()["authorizationData"][0]
-        username, password=base64.b64decode(auth["authorizationToken"]).decode("utf-8").split(":", 1)
-        registry=auth["proxyEndpoint"].removeprefix("https://")
+        username, password, registry=Build_Service.services_build_ecr_credentials(session)
 
         # 비밀번호는 인자가 아니라 stdin으로 넘긴다 (프로세스 목록·로그에 남지 않게)
         try:
