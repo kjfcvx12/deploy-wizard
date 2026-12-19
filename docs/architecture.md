@@ -153,6 +153,10 @@ DB가 없는 기능(`repos`, `builds` …)은 `services.py`만 있다.
 - `[다시 배포]`는 처음부터 돌지 않는다. `error_step` 앞의 단계는 저장된 값(커밋, 판별 결과, Dockerfile, 이미지 주소)이 있으면 건너뛴다 (`pipeline_resume_from`). `pushing` 실패는 로컬 이미지가 남아 있을 때만 `building`도 건너뛴다 — `docker image inspect`로 확인한다.
 - (M6) ECR 푸시·Express Mode 배포에 쓸 AWS 세션은 `Deploy_Pipeline.pipeline_get_aws_session(deploy.aws_account_id)` → `Aws_Account_Service.services_aws_account_build_session`이 만든다. `aws_account_id`가 없으면 지금까지처럼 개발 세션(M1~M5 그대로), 있으면 그 계정으로 `sts:AssumeRole`. `services_deploy_delete`도 같은 함수로 세션을 만든다 — 삭제가 항상 배포에 쓴 것과 같은 계정을 지우도록. ECS 실행·인프라 역할 ARN도 같은 기준으로 고른다: 연결된 계정이면 `pipeline_get_role_arns` → `services_aws_account_role_arns`가 그 계정의 역할(CFN 템플릿이 만든 것)을 주고, 없으면 `.env`의 `ECS_*_ROLE_ARN`.
 
+### 원격 빌더 흐름 (`features/builds/remote.py`, `BUILDER=remote`, 2026-12-20 - 실제 AWS 미검증)
+
+설계는 [`superpowers/specs/2026-12-17-remote-builder-design.md`](./superpowers/specs/2026-12-17-remote-builder-design.md), 호출 모양은 [`aws-notes.md`](./aws-notes.md) "원격 빌더 호출". 파이프라인 시작에서 `open` 이 작업(`Builder_Job`, 모듈 전역 `JOBS[d_id]`)을 **등록만** 하고, 인스턴스는 첫 `build`·`image_config`·`push` 호출에서 **그때 켠다** (배포 단계만 도는 이어하기는 켜지 않는다). 서버는 빌드 폴더 tar.gz 와 단계 객체를 S3 `jobs/<작업 번호>/` 에 올리고, 인스턴스의 에이전트가 서명 주소로 단계를 받아 `docker build`·`inspect`·`push` 를 하며 로그·결과를 올린다. 서버 쪽 S3 접근은 서버 역할이 아니라 단계마다 새로 assume 한 작업 역할(`DeployWizardBuilderJob`)로 한다. ECR 로그인 토큰은 빌드가 **끝난 뒤** `push` 단계 객체에만 담는다 (UserData·첫 단계에는 없다). 정리는 파이프라인의 `close`(성공·실패 모두), 서버 시작 때의 정리(`main.py`, 태그가 맞는 빌더 인스턴스를 전부 끈다), `session_end.py`·`cleanup.py`, 인스턴스 안의 자체 종료 타이머(`BUILDER_MAX_MINUTES`, 기본 90)가 한다. 올리기가 끝나면 파이프라인이 곧바로 `close` 해 인스턴스를 배포 시간 내내 켜 두지 않는다 (에이전트도 올리기 단계 뒤에는 0 으로 끝나 UserData 의 마지막 `shutdown` 이 돈다). 빌더 인프라 오류(`Builder_Unavailable`: 켜기·자리·사망·시간 초과·결과 읽기)는 Dockerfile 자가수정·"화면 빌드 실패" 문구로 이어지지 않는다 - docker 종료 코드 실패만 로컬과 같게 `Proc_Error`.
+
 ### 화면 + 백엔드 함께 배포 (`features/stacks`, M8)
 
 설계는 [`superpowers/specs/2026-12-09-fullstack-design.md`](./superpowers/specs/2026-12-09-fullstack-design.md). **실제 AWS 로는 아직 돌리지 않았다** (가짜 시험과 내 PC 의 Docker 확인 `scripts/stack_local_check.py` 뿐). `deploys.app_mode='fullstack'`일 때만 아래 흐름이고, 비어 있거나 `single`이면 앱 하나를 배포한다 (`single`은 백엔드를 주 앱으로 고르고, 비어 있으면 `repos` 판별 규칙의 첫 앱 그대로 - 화면이 레포 루트에 있는 모양에서는 그 첫 앱이 화면일 수 있다). 새 상태값은 없다.
@@ -300,7 +304,7 @@ tests/web/                   node:test 로직 테스트 (npm run test:web)
 ## 보안 메모
 
 - 레포 주소는 `https://github.com/소유자/레포`만 받고, git 인자는 리스트 + `--`로 넘긴다.
-- **빌드는 남의 코드를 실행하는 일이다.** 지금은 서버(또는 내 컴퓨터)의 Docker에서 돌린다. Docker 작업은 `features/builds/builder.py` 를 거치며 분리 설계는 [`build-isolation.md`](./build-isolation.md). 클론은 `core.symlinks=false` 라 레포가 서버 파일을 가리키는 링크를 만들지 못한다. 남이 쓰게 하기 전에 빌드 전용 인스턴스로 옮겨야 한다 (아직 안 옮겼다).
+- **빌드는 남의 코드를 실행하는 일이다.** 기본(`BUILDER=local`)은 서버(또는 내 컴퓨터)의 Docker에서 돌린다. Docker 작업은 `features/builds/builder.py` 를 거치며 분리 설계는 [`build-isolation.md`](./build-isolation.md). `BUILDER=remote` 는 빌드 전용 인스턴스로 옮기는 코드로, **실제 AWS 로는 아직 안 돌렸다** (아래 "원격 빌더 흐름"). 클론은 `core.symlinks=false` 라 레포가 서버 파일을 가리키는 링크를 만들지 못한다. 남이 쓰게 하기 전에 원격 빌더를 실제로 확인해야 한다.
 - 인증은 `AUTH_ENABLED`(기본 `false`)에 따른다. 꺼져 있으면 지금처럼 인증이 없고 로컬 전용이다 — 외부에 열지 않는다. 켜려면 위 "로그인과 소유권"의 순서와 소유자 결정 두 가지가 먼저다.
 - AWS 키는 받지도 저장하지도 않는다. 프로파일 이름만 `.env`에 둔다. (M6) 연결된 계정도 마찬가지 — 장기 키 대신 `role_arn`+`external_id`로 그때그때 `sts:AssumeRole` 임시 자격증명을 받는다.
 - (M6) `external_id`처럼 연결별로 다른 비밀값은 `shared/secrets.py`(Fernet, `SECRET_KEY`)로 암호화해 저장한다. GitHub App 개인키·웹훅 시크릿처럼 앱 전체에 하나뿐인 값은 `.env`에 그대로 둔다(`ANTHROPIC_API_KEY`와 같은 성격). GitHub 설치 액세스 토큰은 아예 저장하지 않는다 — 클론할 때마다 새로 발급.

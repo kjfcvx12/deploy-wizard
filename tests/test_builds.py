@@ -130,6 +130,18 @@ def test_build_login_failure_keeps_reason(monkeypatch):
     assert "stub received bad data" in str(info.value)
 
 
+# ECR 로그인 정보는 (이름, 비밀번호, https 뺀 주소) 로 나오고, 로그인은 그것을 stdin 으로 쓴다 (동작 그대로)
+def test_builds_ecr_credentials_and_login_unchanged(docker_calls):
+    assert Build_Service.services_build_ecr_credentials(Fake_Session())==("AWS", "secret-pw", "123.dkr.ecr.ap-northeast-2.amazonaws.com")
+
+    registry=Build_Service.services_build_login(Fake_Session(), {"DOCKER_CONFIG": "x"})
+
+    assert registry == "123.dkr.ecr.ap-northeast-2.amazonaws.com"
+    call=docker_calls[-1]
+    assert call["args"] == ["docker", "login", "--username", "AWS", "--password-stdin", registry]
+    assert call["stdin"] == "secret-pw" and call["env"] == {"DOCKER_CONFIG": "x"}
+
+
 # Docker 엔진 연결 불가 판별 - 윈도 named pipe·리눅스 소켓은 true, 일반 빌드 오류는 false
 @pytest.mark.parametrize("output, expected", [
     ("ERROR: failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine; check if the path is correct and if the daemon is running: open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified.", True),
@@ -213,3 +225,20 @@ def test_build_image_config_rejects_unusable_output(monkeypatch, output):
 
     with pytest.raises(ValueError):
         Build_Service.services_build_image_config("img:1")
+
+
+# 덧붙일 줄이 있으면 Dockerfile.dw 를 쓰고 -f 인자를 돌려준다 (원본은 그대로)
+@pytest.mark.parametrize("original", ["FROM node:22\nUSER node\n", "FROM node:22\nUSER node"])
+def test_builds_extra_dockerfile(tmp_path, original):
+    (tmp_path / "Dockerfile").write_text(original, encoding="utf-8", newline="\n")
+
+    assert Build_Service.services_build_extra_dockerfile(tmp_path, "ADD x /y") == ["-f", "Dockerfile.dw"]
+    assert (tmp_path / "Dockerfile.dw").read_text(encoding="utf-8") == "FROM node:22\nUSER node\nADD x /y\n"
+    assert (tmp_path / "Dockerfile").read_text(encoding="utf-8") == original
+
+
+# 덧붙일 줄이 없으면 빈 목록이고 파일도 만들지 않는다
+@pytest.mark.parametrize("extra", [None, ""])
+def test_builds_extra_dockerfile_none(tmp_path, extra):
+    assert Build_Service.services_build_extra_dockerfile(tmp_path, extra) == []
+    assert not (tmp_path / "Dockerfile.dw").exists()

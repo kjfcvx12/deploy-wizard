@@ -21,6 +21,7 @@ from features.dockerfiles.services import Dockerfile_Service
 from features.dockerfiles.scheme import Dockerfile_Result
 from features.builds.services import Build_Service
 from features.builds.builder import Builder_Service
+from features.builds.remote import Builder_Unavailable
 from features.express.services import Express_Service, Express_Error, SCALING_KEYS
 from features.explains.services import Explain_Service
 from features.accounts.services import Aws_Account_Service, Github_Service
@@ -225,7 +226,20 @@ class Deploy_Pipeline:
 
         finally:
             buffer.stopped=True
-            await flusher
+            try:
+                await flusher
+            finally:
+                await Deploy_Pipeline.pipeline_builder_close(d_id)
+
+
+    # 빌더 정리 - 빌더를 고를 수 없거나 정리가 실패해도 배포 결과를 바꾸지 않는다 (여러 번 불러도 안전)
+    @staticmethod
+    async def pipeline_builder_close(d_id:int) -> None:
+        try:
+            builder=Builder_Service.services_builder_get()
+            await asyncio.to_thread(builder.services_builder_close, d_id)
+        except Exception as e:
+            logger.warning("빌더 정리 실패 d_id=%s : %s", d_id, mask_text(str(e)))
 
 
     # 이어서 시작할 단계 - 실패 지점 앞 단계는 저장된 값이 남아 있으면 다시 하지 않는다
@@ -265,7 +279,7 @@ class Deploy_Pipeline:
                 builder=Builder_Service.services_builder_get()
             except ValueError:
                 return 'pushing'
-            exists=await asyncio.to_thread(builder.services_builder_image_exists, image_tag)
+            exists=await asyncio.to_thread(builder.services_builder_image_exists, d_id, image_tag)
             return 'pushing' if exists else 'building'
 
         # 이미지까지 올린 뒤 DB 준비에서 멈춘 배포는 DB 준비부터 (배포로 건너뛰면 DB 가 빠진다)
@@ -406,10 +420,11 @@ class Deploy_Pipeline:
         builder=Builder_Service.services_builder_get()
 
         try:
-            await asyncio.to_thread(builder.services_builder_build, front_path, front_tag,
+            await asyncio.to_thread(builder.services_builder_build, buffer.d_id, front_path, front_tag,
                                     plan.front.support_level, buffer.buffer_add)
         except Proc_Error as e:
-            if Build_Service.services_build_docker_unreachable(e.output):
+            # 빌더 인프라 오류와 Docker 에 못 닿는 오류는 화면 코드 탓이 아니다 - 감싸지 않는다
+            if isinstance(e, Builder_Unavailable) or Build_Service.services_build_docker_unreachable(e.output):
                 raise
             raise Proc_Error(f"{FRONT_BUILD_FAILED}. {Stack_Service.services_stack_show(plan.front.app_dir)} 의 코드를 "
                              "확인해 주세요 (자동으로 고치지 않아요)", e.output)
@@ -420,12 +435,12 @@ class Deploy_Pipeline:
     async def pipeline_build_final(buffer:Deploy_Log_Buffer, workspace:Path, plan:Stack_Plan, result:Dockerfile_Result,
                                    back_tag:str, front_tag:str, image_tag:str) -> None:
         builder=Builder_Service.services_builder_get()
-        config=await asyncio.to_thread(builder.services_builder_image_config, back_tag)
+        config=await asyncio.to_thread(builder.services_builder_image_config, buffer.d_id, back_tag)
         final_path=await Deploy_Pipeline.pipeline_stack_write(buffer.d_id, Stack_Render_Service.services_stack_write_final,
                                                               workspace, plan.read, result.port, result.health_check_path,
                                                               back_tag, front_tag, config)
         buffer.buffer_add("화면과 백엔드를 한 이미지로 합칩니다")
-        await asyncio.to_thread(builder.services_builder_build, final_path, image_tag, "official", buffer.buffer_add)
+        await asyncio.to_thread(builder.services_builder_build, buffer.d_id, final_path, image_tag, "official", buffer.buffer_add)
 
 
     # 단계들
@@ -462,6 +477,9 @@ class Deploy_Pipeline:
         buffer.step=resume
         # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론·Docker 작업 전에, 이어할 단계를 남기고 멈춘다
         builder=Builder_Service.services_builder_get()
+        # 빌더 준비 - 원격일 때만 서버 계정 세션을 넘긴다 (원격 빌더가 작업 파일 주소를 만들 때 쓴다). 로컬은 세션 없이(None) 아무 일도 하지 않는다
+        builder_session=Aws_Account_Service.services_aws_account_builder_server_session() if Builder_Service.services_builder_is_remote() else None
+        await asyncio.to_thread(builder.services_builder_open, d_id, builder_session)
         await Deploy_Pipeline.pipeline_check_aws(deploy)
         buffer.step='queued'
 
@@ -620,11 +638,15 @@ class Deploy_Pipeline:
 
             while True:
                 try:
-                    await asyncio.to_thread(builder.services_builder_build, app_path, back_tag if fullstack else image_tag,
+                    await asyncio.to_thread(builder.services_builder_build, d_id, app_path, back_tag if fullstack else image_tag,
                                             detect.support_level, buffer.buffer_add, extra_instruction=ca_instruction)
                     break
 
                 except Proc_Error as e:
+                    # 빌더 인프라 오류(인스턴스·자리·시간)는 Dockerfile 문제가 아니다 - LLM 호출·수정 횟수를 쓰지 않고 원래 메시지로 멈춘다
+                    if isinstance(e, Builder_Unavailable):
+                        raise
+
                     # Docker 엔진에 못 닿는 오류는 Dockerfile 문제가 아니다 - LLM 호출·수정 횟수를 쓰지 않는다
                     if Build_Service.services_build_docker_unreachable(e.output):
                         buffer.buffer_add("Docker 엔진에 연결할 수 없어 Dockerfile 자가수정을 하지 않습니다 - Docker Desktop 을 켠 뒤 [다시 배포]", 'warn')
@@ -658,10 +680,12 @@ class Deploy_Pipeline:
         if resume_index <= 4:
             await Deploy_Pipeline.pipeline_step(buffer, 'pushing', "ECR에 이미지를 올립니다")
             repository_name=f"deploy-wizard/{slug}-{d_id}"
-            image_uri=await asyncio.to_thread(builder.services_builder_push, session, image_tag, repository_name,
+            image_uri=await asyncio.to_thread(builder.services_builder_push, d_id, session, image_tag, repository_name,
                                               commit_sha[:7], buffer.buffer_add)
             buffer.buffer_add(image_uri)
             await Deploy_Pipeline.pipeline_update(d_id, image_uri=image_uri, repository_name=repository_name)
+            # 올리기가 끝났으니 빌더를 바로 닫는다 - 인스턴스를 DB 준비·배포 시간 내내 켜 두지 않는다 (나중 정리는 이미 닫힌 빌더에 아무 일도 안 한다)
+            await Deploy_Pipeline.pipeline_builder_close(d_id)
         else:
             image_uri, repository_name=deploy.image_uri, deploy.repository_name
             buffer.buffer_add(f"이미 올린 이미지를 그대로 씁니다 :{image_uri}")
@@ -785,7 +809,7 @@ class Deploy_Pipeline:
                 buffer.buffer_add(f"이전 스냅샷 정리를 건너뜁니다 ({type(e).__name__})", 'warn')
 
         stack_tags=[back_tag, front_tag] if fullstack else []
-        await asyncio.to_thread(builder.services_builder_remove_local, [image_tag, image_uri, *stack_tags])
+        await asyncio.to_thread(builder.services_builder_remove_local, d_id, [image_tag, image_uri, *stack_tags])
 
 
     # 앱 로그 꼬리 붙이기 - 배포 로그에 남기고, 오류의 output 으로 해설·환경변수 이름 찾기에 넘긴다. 못 읽었으면 아무것도 하지 않는다

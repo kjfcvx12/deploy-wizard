@@ -50,6 +50,15 @@ class Settings(BaseSettings):
     # 빌드
     # 이미지를 만드는 곳 - local 은 이 서버의 Docker (features/builds/builder.py)
     builder:str=Field("local", alias="BUILDER")
+    # 원격 빌더 (BUILDER=remote 일 때만) - 작업 파일을 주고받는 S3 버킷, 빌더 인스턴스 시작 템플릿 id, 서명 주소를 만드는 역할 ARN. 스택 출력값으로 채운다
+    builder_bucket:str=Field("", alias="BUILDER_BUCKET")
+    builder_launch_template_id:str=Field("", alias="BUILDER_LAUNCH_TEMPLATE_ID")
+    builder_job_role_arn:str=Field("", alias="BUILDER_JOB_ROLE_ARN")
+    # 원격 빌더 - 동시에 켜 둘 빌더 수, 작업 전체 상한(분), 결과를 기다리며 확인하는 간격(초), 올릴 빌드 폴더 상한(MB)
+    builder_max_running:int=Field(2, alias="BUILDER_MAX_RUNNING")
+    builder_max_minutes:int=Field(90, alias="BUILDER_MAX_MINUTES")
+    builder_poll_seconds:float=Field(3.0, alias="BUILDER_POLL_SECONDS")
+    builder_context_max_mb:int=Field(300, alias="BUILDER_CONTEXT_MAX_MB")
     work_dir:str=Field("./data/work", alias="WORK_DIR")
     cache_dir:str=Field("./data/cache", alias="CACHE_DIR")
     docker_auth_dir:str=Field("./data/docker-auth", alias="DOCKER_AUTH_DIR")
