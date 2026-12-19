@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from botocore.exceptions import ClientError
 
-from builder_fakes import Fake_Aws, Fake_Clock, fake_run
+from builder_fakes import Fake_Aws, Fake_Clock, Fake_Ec2, fake_run
 from features.builds import remote, remote_job
 from features.builds.remote import Remote_Builder
 from features.builds.remote_job import Builder_Job, Builder_Store, JOBS, Log_Tail
@@ -333,6 +333,88 @@ def test_remote_step_timeout(aws, tmp_path, monkeypatch):
     with pytest.raises(Proc_Error):
         Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
     assert len(aws.run_calls)==1
+
+
+# 끄기가 실패하면 stopped 로 적지 않고, close 가 다시 시도한다. 성공한 끄기는 되풀이하지 않는다
+def test_remote_close_retries_failed_terminate(aws, tmp_path, monkeypatch):
+    aws.start_agent=False
+    monkeypatch.setattr(settings, "build_timeout_official", 100)
+    use_fake_clock(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+
+    real=Fake_Ec2.terminate_instances
+    attempts=[]
+
+    # 첫 시도만 일시 오류
+    def flaky(self, InstanceIds):
+        attempts.append(list(InstanceIds))
+        if len(attempts)==1:
+            raise ClientError({"Error":{"Code":"RequestLimitExceeded", "Message":"slow down"}}, "TerminateInstances")
+        return real(self, InstanceIds)
+
+    monkeypatch.setattr(Fake_Ec2, "terminate_instances", flaky)
+    with pytest.raises(Proc_Error) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "시간 초과" in str(error.value)
+    job=JOBS[D_ID]
+    assert job.stopped is False and len(attempts)==1
+
+    Remote_Builder.services_builder_close(D_ID)
+    assert len(attempts)==2 and aws.terminate_calls==[[job.instance_id]]
+    assert job.stopped is True
+
+    Remote_Builder.services_builder_close(D_ID)
+    assert len(attempts)==2
+
+
+# 인스턴스가 이미 없다는 오류(NotFound)는 끈 것으로 적는다
+def test_remote_terminate_not_found_counts_as_stopped(aws, monkeypatch):
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    job=JOBS[D_ID]
+    job.launched=True
+    job.instance_id="i-0000000000000dead"
+
+    # 없는 인스턴스
+    def gone(self, InstanceIds):
+        raise ClientError({"Error":{"Code":"InvalidInstanceID.NotFound", "Message":"gone"}}, "TerminateInstances")
+
+    monkeypatch.setattr(Fake_Ec2, "terminate_instances", gone)
+    Remote_Builder.builder_terminate(job)
+    assert job.stopped is True
+
+
+# 결과를 올리자마자 인스턴스가 꺼진 같은 확인 시점이면 결과를 쓴다 (멈췄다는 오류가 아니다)
+def test_remote_result_wins_over_dead_state(aws, tmp_path, monkeypatch):
+    aws.start_agent=False
+    use_fake_clock(monkeypatch)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    job=JOBS[D_ID]
+    key=f"jobs/{job.job_id}/result-1.json"
+    reads=[]
+    real_get=Builder_Store.store_get
+
+    # 첫 결과 읽기는 아직 없음, 상태 확인 때 결과가 올라와 있고 인스턴스는 꺼진 상태
+    def get(job_, key_, offset=0):
+        if key_==key:
+            reads.append(1)
+            if len(reads)==2:
+                aws.http.objects[key]=json.dumps({"ok":True, "exit_code":0, "message":"빌드 완료", "config":None}).encode()
+        return real_get(job_, key_, offset)
+
+    monkeypatch.setattr(Builder_Store, "store_get", staticmethod(get))
+    real_run=Fake_Ec2.run_instances
+
+    # 켜지면 곧바로 꺼진 상태로
+    def run(self, **kwargs):
+        result=real_run(self, **kwargs)
+        aws.states[result["Instances"][0]["InstanceId"]]="terminated"
+        return result
+
+    monkeypatch.setattr(Fake_Ec2, "run_instances", run)
+    output=Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert len(reads)==2
+    assert isinstance(output, str)
+    assert aws.describe_calls
 
 
 # --- 빌드 폴더 ---

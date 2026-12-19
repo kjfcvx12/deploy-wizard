@@ -77,15 +77,19 @@ class Remote_Builder:
         return None
 
 
-    # 켠 인스턴스를 끈다 - 이미 끈 작업이면 건너뛴다. 실패는 경고만
+    # 켠 인스턴스를 끈다 - 끄기에 성공했거나 이미 없는 인스턴스면 끈 것으로 적고, 실패하면 경고만 남겨 다음에 다시 시도한다
     @staticmethod
     def builder_terminate(job:Builder_Job) -> None:
         if not job.launched or job.stopped:
             return
 
-        job.stopped=True
         try:
             job.session.client("ec2").terminate_instances(InstanceIds=[job.instance_id])
+            job.stopped=True
+        except ClientError as e:
+            if str(e.response.get("Error", {}).get("Code", "")).startswith("InvalidInstanceID.NotFound"):
+                job.stopped=True
+            logger.warning("빌드 인스턴스 종료 실패 %s: %s", job.instance_id, mask_text(str(e)))
         except Exception as e:
             logger.warning("빌드 인스턴스 종료 실패 %s: %s", job.instance_id, mask_text(str(e)))
 
@@ -254,6 +258,11 @@ class Remote_Builder:
                 last_check=now
                 state=Remote_Builder.builder_instance_state(job)
                 if state in DEAD_STATES:
+                    # 결과를 올린 직후 꺼졌을 수 있다 - 결과와 로그를 한 번 더 읽고, 결과가 있으면 그것을 쓴다
+                    raw=Builder_Store.store_get(job, prefix+f"result-{n}.json")
+                    Remote_Builder.builder_drain_log(job, prefix+f"log-{n}.txt", tail, on_line)
+                    if raw is not None:
+                        break
                     raise Proc_Error(f"빌드 인스턴스가 중간에 멈췄어요 (상태 {state}) - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
             if now-begin>=limit:
                 Remote_Builder.builder_terminate(job)
