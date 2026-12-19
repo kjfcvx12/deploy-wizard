@@ -1,0 +1,358 @@
+import json
+import logging
+import os
+import shlex
+import tarfile
+import tempfile
+import time
+import uuid
+from pathlib import Path
+from typing import Callable
+
+import boto3
+from botocore.exceptions import BotoCoreError, ClientError
+
+from shared.masking import mask_text
+from shared.proc import Proc_Error
+from shared.settings import settings
+
+from features.builds.remote_job import Builder_Job, Builder_Store, JOBS, JOBS_LOCK, LOG_MAX_BYTES, Log_Tail
+from features.builds.services import Build_Service
+
+# 원격 빌더 - 빌드마다 새 EC2 인스턴스를 켜고 S3 의 단계 객체로 일을 시킨다 (설계: docs/superpowers/specs/2026-12-17-remote-builder-design.md)
+# 서버 쪽 S3 접근은 작업 역할 세션, EC2 는 서버 자신의 세션. 인스턴스가 올리는 로그·결과는 믿지 않는 입력이다
+
+AGENT_SOURCE=Path(__file__).parent/"agent"/"agent.py"
+STATE_CHECK_SECONDS=15
+STEP_MARGIN_SECONDS=120
+FIRST_STEP_EXTRA_SECONDS=600
+INSPECT_TIMEOUT_SECONDS=60
+DEAD_STATES=("shutting-down", "terminated", "stopping", "stopped")
+RESULT_MAX_BYTES=64*1024
+TAIL_CHARS=20000
+MB=1024*1024
+
+logger=logging.getLogger(__name__)
+
+
+# 지금 시각(초) - 시험에서 가짜 시계로 바꾼다
+def _now() -> float:
+    return time.time()
+
+
+# 기다리기 - 시험에서 가짜 시계로 바꾼다
+def _sleep(seconds:float) -> None:
+    time.sleep(seconds)
+
+
+class Remote_Builder:
+
+    # 빌더 준비 - 작업을 등록만 한다 (인스턴스는 첫 빌드·이미지 설정·올리기에서 켠다)
+    @staticmethod
+    def services_builder_open(d_id:int, session:boto3.Session|None=None) -> None:
+        if session is None:
+            raise ValueError("원격 빌더에는 서버 AWS 세션이 필요해요")
+
+        Remote_Builder.services_builder_close(d_id)
+        with JOBS_LOCK:
+            JOBS[d_id]=Builder_Job(d_id, uuid.uuid4().hex, session)
+
+
+    # 빌더 정리 - 여러 번 불러도 안전하다. 켠 인스턴스를 끄고 이 작업의 S3 객체를 지운다 (실패는 경고만 남기고 삼킨다)
+    @staticmethod
+    def services_builder_close(d_id:int) -> None:
+        with JOBS_LOCK:
+            job=JOBS.pop(d_id, None)
+        if job is None:
+            return None
+
+        Remote_Builder.builder_terminate(job)
+        if job.job_session is not None:
+            try:
+                Builder_Store.store_assume(job)
+                Builder_Store.store_clear(job)
+            except Exception as e:
+                logger.warning("빌더 작업 객체 정리 실패 (배포 %s): %s", d_id, mask_text(str(e)))
+
+        return None
+
+
+    # 켠 인스턴스를 끈다 - 이미 끈 작업이면 건너뛴다. 실패는 경고만
+    @staticmethod
+    def builder_terminate(job:Builder_Job) -> None:
+        if not job.launched or job.stopped:
+            return
+
+        job.stopped=True
+        try:
+            job.session.client("ec2").terminate_instances(InstanceIds=[job.instance_id])
+        except Exception as e:
+            logger.warning("빌드 인스턴스 종료 실패 %s: %s", job.instance_id, mask_text(str(e)))
+
+
+    # 작업 찾기 - open 이 안 불렸으면 한국어 오류
+    @staticmethod
+    def builder_job(d_id:int) -> Builder_Job:
+        with JOBS_LOCK:
+            job=JOBS.get(d_id)
+        if job is None:
+            raise ValueError("빌더가 준비되지 않았어요 - 배포를 처음부터 다시 시작해 주세요")
+
+        return job
+
+
+    # 빌드 폴더를 .git 을 뺀 tar.gz 임시 파일로 만든다 - 심볼릭 링크는 건너뛰고, 상한을 넘으면 만들지 않고 ValueError
+    @staticmethod
+    def services_builder_context(app_path:Path) -> Path:
+        limit=settings.builder_context_max_mb*MB
+        handle, name=tempfile.mkstemp(prefix="dw-ctx-", suffix=".tar.gz")
+        os.close(handle)
+        total=0
+
+        try:
+            with tarfile.open(name, mode="w:gz") as tar:
+                for folder, dirs, files in os.walk(app_path):
+                    dirs[:]=sorted(d for d in dirs if d!=".git" and not os.path.islink(os.path.join(folder, d)))
+                    relative=os.path.relpath(folder, app_path)
+                    if relative!=".":
+                        tar.add(folder, arcname=relative.replace(os.sep, "/"), recursive=False)
+                    for file_name in sorted(files):
+                        path=os.path.join(folder, file_name)
+                        if os.path.islink(path) or not os.path.isfile(path):
+                            continue
+                        total+=os.path.getsize(path)
+                        if total>limit:
+                            raise ValueError(f"빌드 폴더가 {total/MB:.0f} MB 를 넘어요 (상한 {settings.builder_context_max_mb} MB) - 큰 파일을 빼거나 .dockerignore 로 줄여 주세요")
+                        tar.add(path, arcname=os.path.relpath(path, app_path).replace(os.sep, "/"), recursive=False)
+        except BaseException:
+            Path(name).unlink(missing_ok=True)
+            raise
+
+        return Path(name)
+
+
+    # 인스턴스 시작 스크립트 - 주소는 shlex.quote 로 감싼다. 로그인 토큰 같은 비밀은 넣지 않는다 (올리기 단계 객체로만 온다)
+    @staticmethod
+    def services_builder_userdata(agent_url:str, step_url:str, max_minutes:int) -> str:
+        minutes=max(1, int(max_minutes))
+        return "\n".join([
+            "#!/bin/bash",
+            "set -u",
+            "fail() { shutdown -h now; exit 1; }",
+            f"nohup bash -c 'sleep {minutes}m; shutdown -h now' >/dev/null 2>&1 &",
+            "dnf install -y docker iptables-nft || fail",
+            "systemctl start docker || fail",
+            "iptables -I DOCKER-USER -d 169.254.169.254 -j DROP || fail",
+            f"curl -fsS --retry 5 --retry-delay 3 -o /opt/dw-agent.py {shlex.quote(agent_url)} || fail",
+            f"DW_DEADLINE_MIN={minutes} python3 /opt/dw-agent.py {shlex.quote(step_url)}",
+            "shutdown -h now",
+            "",
+        ])
+
+
+    # 인스턴스 켜기 - 이미 켰으면 아무 일 없다. 에이전트 소스를 올리고 시작 템플릿으로 한 대만 켠다
+    @staticmethod
+    def builder_ensure_started(job:Builder_Job, on_line:Callable[[str], None]|None=None) -> None:
+        if job.launched:
+            return
+
+        prefix=f"jobs/{job.job_id}/"
+        source=AGENT_SOURCE.read_bytes().replace(b"\r\n", b"\n")
+        Builder_Store.store_put(job, prefix+"agent.py", source)
+        userdata=Remote_Builder.services_builder_userdata(
+            Builder_Store.store_presign(job, prefix+"agent.py", "GET"),
+            Builder_Store.store_presign(job, prefix+"step-1.json", "GET"),
+            settings.builder_max_minutes)
+
+        if on_line:
+            on_line("빌드 인스턴스를 켜는 중이에요 (1~3분 걸려요)")
+
+        tags=[{"Key":settings.managed_tag_key, "Value":settings.managed_tag_value},
+              {"Key":"dw-role", "Value":"builder"}, {"Key":"dw-deploy", "Value":str(job.d_id)}]
+        try:
+            result=job.session.client("ec2").run_instances(
+                LaunchTemplate={"LaunchTemplateId":settings.builder_launch_template_id, "Version":"$Latest"},
+                MinCount=1, MaxCount=1, ClientToken=job.job_id, UserData=userdata,
+                TagSpecifications=[{"ResourceType":"instance", "Tags":tags}])
+        except (ClientError, BotoCoreError) as e:
+            raise Proc_Error(f"빌드 인스턴스를 켜지 못했어요 :{mask_text(str(e))[:300]}")
+
+        job.instance_id=result["Instances"][0]["InstanceId"]
+        job.launched=True
+        job.started_at=_now()
+
+
+    # 인스턴스 상태 이름 - 알 수 없으면(방금 켜서 아직 안 보임·조회 오류) None
+    @staticmethod
+    def builder_instance_state(job:Builder_Job) -> str|None:
+        try:
+            result=job.session.client("ec2").describe_instances(InstanceIds=[job.instance_id])
+        except (ClientError, BotoCoreError) as e:
+            logger.warning("빌드 인스턴스 상태 조회 실패 %s: %s", job.instance_id, mask_text(str(e)))
+            return None
+
+        for reservation in result.get("Reservations", []):
+            for instance in reservation.get("Instances", []):
+                return instance.get("State", {}).get("Name")
+
+        return None
+
+
+    # 새 로그 바이트를 읽어 줄로 내보낸다 - 2 MB 를 넘어 인스턴스가 앞부분을 잘라 내면 이어 읽을 수 없으니 알리고 멈춘다
+    @staticmethod
+    def builder_drain_log(job:Builder_Job, key:str, tail:Log_Tail, on_line:Callable[[str], None]|None) -> None:
+        if tail.offset>=LOG_MAX_BYTES:
+            return
+
+        data=Builder_Store.store_get(job, key, tail.offset)
+        if not data:
+            return
+
+        for line in tail.tail_feed(data):
+            if on_line: on_line(line)
+        if tail.offset>=LOG_MAX_BYTES and on_line:
+            on_line("(빌드 로그가 2 MB 를 넘어 이후 출력은 끝난 뒤에 한꺼번에 보여 드려요)")
+
+
+    # 결과 객체를 읽는다 - 64 KB 이하의 JSON 객체에 ok(bool) 가 있어야 한다. 정해진 키만 쓴다
+    @staticmethod
+    def builder_read_result(raw:bytes, tail:Log_Tail) -> dict:
+        try:
+            if len(raw)>RESULT_MAX_BYTES: raise ValueError("too large")
+            data=json.loads(raw.decode("utf-8"))
+            if not isinstance(data, dict) or not isinstance(data.get("ok"), bool): raise ValueError("shape")
+        except ValueError:
+            raise Proc_Error("빌드 결과를 읽을 수 없어요", tail.tail_text(TAIL_CHARS))
+
+        exit_code=data.get("exit_code")
+        return {"ok":data["ok"],
+                "exit_code":exit_code if isinstance(exit_code, int) and not isinstance(exit_code, bool) else 1,
+                "message":mask_text(str(data.get("message") or ""))[:200],
+                "config":data.get("config") if isinstance(data.get("config"), dict) else None}
+
+
+    # 단계 결과 기다리기 - 로그를 줄로 내보내며 result-N 을 기다린다. 인스턴스가 사라지거나 제한시간이 지나면 Proc_Error
+    @staticmethod
+    def builder_wait_result(job:Builder_Job, n:int, timeout:int, on_line:Callable[[str], None]|None=None) -> tuple[dict, Log_Tail]:
+        prefix=f"jobs/{job.job_id}/"
+        limit=timeout+STEP_MARGIN_SECONDS+(FIRST_STEP_EXTRA_SECONDS if n==1 else 0)
+        poll=settings.builder_poll_seconds
+        check_every=STATE_CHECK_SECONDS if poll>0 else 0
+        begin=_now()
+        last_check=begin
+        tail=Log_Tail()
+
+        while True:
+            # 결과를 먼저 읽는다 - 에이전트는 로그를 마지막으로 올린 뒤에 결과를 올리므로 그 뒤에 읽은 로그는 빠짐없다
+            raw=Builder_Store.store_get(job, prefix+f"result-{n}.json")
+            Remote_Builder.builder_drain_log(job, prefix+f"log-{n}.txt", tail, on_line)
+            if raw is not None:
+                break
+
+            now=_now()
+            if now-last_check>=check_every:
+                last_check=now
+                state=Remote_Builder.builder_instance_state(job)
+                if state in DEAD_STATES:
+                    raise Proc_Error(f"빌드 인스턴스가 중간에 멈췄어요 (상태 {state}) - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
+            if now-begin>=limit:
+                Remote_Builder.builder_terminate(job)
+                raise Proc_Error(f"시간 초과 ({limit}초) :빌드 인스턴스가 응답하지 않아 껐어요", tail.tail_text(TAIL_CHARS))
+
+            _sleep(poll)
+
+        for line in tail.tail_finish():
+            if on_line: on_line(line)
+        if tail.offset>=LOG_MAX_BYTES:
+            full=Builder_Store.store_get(job, prefix+f"log-{n}.txt")
+            if full: tail.tail_restart(full)
+
+        return Remote_Builder.builder_read_result(raw, tail), tail
+
+
+    # 단계 하나 내고 결과를 기다린다 - 인스턴스를 (아직이면) 켜고, 서명 주소를 새로 받아 step-N 을 올린다
+    @staticmethod
+    def builder_run_step(job:Builder_Job, kind:str, fields:dict, timeout:int,
+                         on_line:Callable[[str], None]|None=None, context:Path|None=None) -> tuple[dict, Log_Tail]:
+        if job.stopped:
+            raise Proc_Error("빌드 인스턴스가 이미 꺼졌어요 - 다시 시도해 주세요")
+
+        n=job.step+1
+        prefix=f"jobs/{job.job_id}/"
+        Builder_Store.store_assume(job)
+        Remote_Builder.builder_ensure_started(job, on_line)
+
+        step={"kind":kind, **fields, "timeout":timeout}
+        if context is not None:
+            with open(context, "rb") as source:
+                Builder_Store.store_put(job, prefix+f"ctx-{n}.tar.gz", source)
+            step["context_url"]=Builder_Store.store_presign(job, prefix+f"ctx-{n}.tar.gz", "GET")
+        step["log_url"]=Builder_Store.store_presign(job, prefix+f"log-{n}.txt", "PUT")
+        step["result_url"]=Builder_Store.store_presign(job, prefix+f"result-{n}.json", "PUT")
+        step["next_url"]=Builder_Store.store_presign(job, prefix+f"step-{n+1}.json", "GET")
+
+        Builder_Store.store_put(job, prefix+f"step-{n}.json", json.dumps(step).encode("utf-8"))
+        job.step=n
+
+        return Remote_Builder.builder_wait_result(job, n, timeout, on_line)
+
+
+    # 원격 인스턴스에서 빌드 - 출력 전체를 돌려주고, 실패하면 로그 꼬리와 함께 Proc_Error
+    @staticmethod
+    def services_builder_build(d_id:int, app_path:Path, image_tag:str, support_level:str,
+                               on_line:Callable[[str], None]|None=None, extra_instruction:str|None=None) -> str:
+        job=Remote_Builder.builder_job(d_id)
+        timeout=settings.build_timeout_official
+        if support_level=="experimental":
+            timeout=settings.build_timeout_experimental
+
+        file_args=Build_Service.services_build_extra_dockerfile(app_path, extra_instruction)
+        archive=Remote_Builder.services_builder_context(app_path)
+        try:
+            result, tail=Remote_Builder.builder_run_step(
+                job, "build", {"tag":image_tag, "dockerfile":"Dockerfile.dw" if file_args else "Dockerfile"}, timeout, on_line, archive)
+        finally:
+            archive.unlink(missing_ok=True)
+
+        output=tail.tail_output()
+        if result["exit_code"]==124:
+            raise Proc_Error(f"시간 초과 ({timeout}초) :docker build", tail.tail_text(TAIL_CHARS))
+        if not result["ok"]:
+            raise Proc_Error(f"명령 실패 (exit {result['exit_code']}) :docker build", tail.tail_text(TAIL_CHARS))
+
+        return output
+
+
+    # 원격에는 이어하기용 이미지가 남지 않는다 (인스턴스가 사라진다) - 푸시 실패 뒤 다시 배포는 빌드부터
+    @staticmethod
+    def services_builder_image_exists(d_id:int, image_tag:str) -> bool:
+        return False
+
+
+    # 원격 이미지의 USER·ENTRYPOINT·CMD - 가려진 값이 있으면 망가진 시작 명령을 쓰지 않고 멈춘다
+    @staticmethod
+    def services_builder_image_config(d_id:int, image_tag:str) -> dict:
+        job=Remote_Builder.builder_job(d_id)
+        result, tail=Remote_Builder.builder_run_step(job, "inspect", {"tag":image_tag}, INSPECT_TIMEOUT_SECONDS)
+        if not result["ok"] or result["config"] is None:
+            raise Proc_Error(f"이미지 설정을 읽지 못했어요 :{result['message']}", tail.tail_text(TAIL_CHARS))
+
+        config={key:result["config"].get(key) for key in ("User", "Entrypoint", "Cmd")}
+        text=json.dumps(config)
+        if mask_text(text)!=text:
+            raise ValueError("백엔드 이미지의 시작 명령을 읽을 수 없어요 - 명령에 비밀값을 직접 적지 말고 환경변수로 넣어 주세요")
+
+        return config
+
+
+    # 원격 이미지를 ECR 에 올리고 이미지 주소를 돌려준다 - 다음 작업(올리기·결과 검증)에서 채운다
+    @staticmethod
+    def services_builder_push(d_id:int, session:boto3.Session, image_tag:str, repository_name:str, version:str,
+                              on_line:Callable[[str], None]|None=None) -> str:
+        raise NotImplementedError("원격 빌더의 이미지 올리기는 아직 준비 중이에요")
+
+
+    # 원격 인스턴스의 이미지는 인스턴스와 함께 사라진다 - 지울 것이 없다
+    @staticmethod
+    def services_builder_remove_local(d_id:int, image_tags:list[str]) -> None:
+        return None

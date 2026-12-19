@@ -4,6 +4,7 @@ import pytest
 
 from shared.settings import settings
 from features.builds.builder import Builder_Service, Local_Builder
+from features.builds.remote import Remote_Builder
 from features.builds.services import Build_Service
 from features.deploys.pipeline import Deploy_Pipeline
 from features.deploys import pipeline as pipeline_module
@@ -18,9 +19,9 @@ def test_builder_default_is_local():
     assert Builder_Service.services_builder_get() is Local_Builder
 
 
-# 모르는 값·아직 없는 빌더는 조용히 local 로 넘어가지 않고 멈춘다. 빈 값과 대소문자·공백은 local
+# 모르는 값은 조용히 local 로 넘어가지 않고 멈춘다. 빈 값과 대소문자·공백은 local
 def test_builder_unknown_stops(monkeypatch):
-    for value in ("remote", "locl"):
+    for value in ("locl",):
         monkeypatch.setattr(settings, "builder", value)
         with pytest.raises(ValueError) as error:
             Builder_Service.services_builder_get()
@@ -29,6 +30,32 @@ def test_builder_unknown_stops(monkeypatch):
     for value in ("", " LOCAL "):
         monkeypatch.setattr(settings, "builder", value)
         assert Builder_Service.services_builder_get() is Local_Builder
+
+
+# BUILDER=remote 는 필요한 설정이 다 있어야 하고, 비면 빠진 이름을 모두 알려 준다
+def test_builder_remote_needs_settings(monkeypatch):
+    names={"builder_bucket": "BUILDER_BUCKET", "builder_launch_template_id": "BUILDER_LAUNCH_TEMPLATE_ID",
+           "builder_job_role_arn": "BUILDER_JOB_ROLE_ARN"}
+    full={"builder_bucket": "bkt", "builder_launch_template_id": "lt-1", "builder_job_role_arn": "arn:aws:iam::1:role/DeployWizardBuilderJob"}
+    monkeypatch.setattr(settings, "builder", " Remote ")
+
+    for field in names:
+        monkeypatch.setattr(settings, field, "")
+    with pytest.raises(ValueError) as error:
+        Builder_Service.services_builder_get()
+    assert all(env in str(error.value) for env in names.values())
+
+    for empty in names:
+        for field, value in full.items():
+            monkeypatch.setattr(settings, field, "  " if field == empty else value)
+        with pytest.raises(ValueError) as error:
+            Builder_Service.services_builder_get()
+        assert names[empty] in str(error.value)
+        assert all(env not in str(error.value) for field, env in names.items() if field != empty)
+
+    for field, value in full.items():
+        monkeypatch.setattr(settings, field, value)
+    assert Builder_Service.services_builder_get() is Remote_Builder
 
 
 # 로컬 빌더는 받은 인자를 그대로 Build_Service 에 넘기고 반환값을 돌려준다 (호출할 때 찾는다)

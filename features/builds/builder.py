@@ -4,6 +4,7 @@ from typing import Callable
 
 from shared.settings import settings
 
+from features.builds.remote import Remote_Builder
 from features.builds.services import Build_Service
 
 # 빌더 경계 - Docker 를 쓰는 일은 여기를 거친다. 지금은 이 서버의 Docker(local) 하나
@@ -58,11 +59,19 @@ class Local_Builder:
 
 class Builder_Service:
 
-    # 설정(BUILDER)에 맞는 빌더 - 모르는 값은 local 로 넘어가지 않고 멈춘다
+    # 설정(BUILDER)에 맞는 빌더 - 모르는 값은 local 로 넘어가지 않고 멈춘다. remote 는 필요한 설정이 비면 빠진 이름을 알려 주며 멈춘다
     @staticmethod
-    def services_builder_get() -> type[Local_Builder]:
+    def services_builder_get() -> type[Local_Builder]|type[Remote_Builder]:
         name=settings.builder.strip().lower()
         if name in ("", "local"):
             return Local_Builder
+
+        if name=="remote":
+            required=(("BUILDER_BUCKET", settings.builder_bucket), ("BUILDER_LAUNCH_TEMPLATE_ID", settings.builder_launch_template_id),
+                      ("BUILDER_JOB_ROLE_ARN", settings.builder_job_role_arn))
+            missing=[env for env, value in required if not value.strip()]
+            if missing:
+                raise ValueError(f"BUILDER=remote 인데 .env 에 {', '.join(missing)} 값이 비어 있어요 - 서버 스택 출력값으로 채워 주세요")
+            return Remote_Builder
 
         raise ValueError(f"BUILDER={settings.builder} 빌더는 아직 없어요 - .env 의 BUILDER 를 local 로 두거나 지워 주세요")
