@@ -11,6 +11,7 @@ import pytest
 from botocore.exceptions import ClientError
 
 from builder_fakes import Fake_Aws, Fake_Clock, Fake_Ec2, fake_run
+from features.accounts import services as accounts_module
 from features.builds import remote, remote_job
 from features.builds.remote import Remote_Builder
 from features.builds.services import Build_Service
@@ -31,7 +32,7 @@ def aws(monkeypatch, tmp_path):
                         ("builder_job_role_arn", "arn:aws:iam::111111111111:role/DeployWizardBuilderJob"),
                         ("builder_poll_seconds", 0.0)):
         monkeypatch.setattr(settings, name, value)
-    monkeypatch.setattr(remote_job, "get_assumed_session", fake.assume)
+    monkeypatch.setattr(accounts_module, "get_assumed_session", fake.assume)
     monkeypatch.setattr(remote, "_now", time.time)
     monkeypatch.setattr(remote, "_sleep", lambda seconds: time.sleep(0.001))
     JOBS.clear()
@@ -296,7 +297,7 @@ def test_remote_close_swallows_errors(aws, tmp_path, monkeypatch):
         raise RuntimeError("서비스 오류")
 
     monkeypatch.setattr(Builder_Store, "store_clear", staticmethod(boom))
-    monkeypatch.setattr(remote_job, "get_assumed_session", boom)
+    monkeypatch.setattr(accounts_module, "get_assumed_session", boom)
     assert Remote_Builder.services_builder_close(D_ID) is None
     assert D_ID not in JOBS
 

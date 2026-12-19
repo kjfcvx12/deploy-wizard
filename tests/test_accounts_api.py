@@ -797,3 +797,21 @@ async def test_connection_delete_forwards_database_leftovers(client, monkeypatch
     assert response.status_code == 200, response.text
     assert response.json()["leftover_database_resources"] == [f"#{deploy.d_id} https://github.com/o/stopped-app DB(snapshotted, 스냅샷 dw-stop-1-20261207010101)"]
     assert response.json()["message"].startswith("연결 블록 삭제. ")
+
+
+# 원격 빌더 세션 도우미 - 서버 세션은 get_aws_session 을, 작업 역할 세션은 외부 ID 없이 get_assumed_session 을 그대로 부른다
+def test_builder_session_helpers_delegate(monkeypatch):
+    server=object()
+    job=object()
+    calls=[]
+
+    def fake_assume(role_arn, external_id, base_session=None):
+        calls.append((role_arn, external_id, base_session))
+        return job
+
+    monkeypatch.setattr(accounts_module, "get_aws_session", lambda: server)
+    monkeypatch.setattr(accounts_module, "get_assumed_session", fake_assume)
+
+    assert accounts_module.Aws_Account_Service.services_aws_account_builder_server_session() is server
+    assert accounts_module.Aws_Account_Service.services_aws_account_builder_job_session(server, "arn:aws:iam::1:role/J") is job
+    assert calls == [("arn:aws:iam::1:role/J", None, server)]

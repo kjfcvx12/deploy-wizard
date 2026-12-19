@@ -351,6 +351,18 @@ class Aws_Account_Service:
         return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
 
 
+    # 원격 빌더 전용 서버 세션 - 서버 자신의 계정으로 빌드 인스턴스(EC2)·작업 파일(S3)·STS 만 다룬다. 사용자 배포 세션과는 다르다
+    @staticmethod
+    def services_aws_account_builder_server_session() -> boto3.Session:
+        return get_aws_session()
+
+
+    # 원격 빌더 작업 역할 세션 - 서버 세션으로 작업 역할을 맡는다 (외부 ID 없음, 우리 계정 안의 역할)
+    @staticmethod
+    def services_aws_account_builder_job_session(base_session:boto3.Session, role_arn:str) -> boto3.Session:
+        return get_assumed_session(role_arn, None, base_session)
+
+
     # 서버 자신의 AWS 계정으로 배포해도 되는 사용자인가 - 끔 모드는 항상 True(지금처럼), 켬 모드는 주인 없는 행(None)이면 False, 아니면 사용자의 허락 플래그
     @staticmethod
     async def services_aws_account_server_allowed(db:AsyncSession, u_id:int|None) -> bool:

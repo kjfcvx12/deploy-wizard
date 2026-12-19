@@ -6,9 +6,10 @@ import boto3
 from botocore.config import Config
 from botocore.exceptions import ClientError
 
-from shared.aws_session import get_assumed_session
 from shared.masking import mask_text
 from shared.settings import settings
+
+from features.accounts.services import Aws_Account_Service
 
 # 원격 빌더의 작업 상태와 S3 저장소 (jobs/<job_id>/ 아래 객체만 만진다)
 # 인스턴스가 올리는 로그·결과는 믿지 않는 입력이다 - 줄 길이·전체 크기를 서버가 다시 제한하고 마스킹한다
@@ -134,7 +135,7 @@ class Builder_Store:
     # 작업 역할 세션을 새로 받는다 - 단계를 낼 때마다 불러 서명 주소가 1시간 이상 살게 한다
     @staticmethod
     def store_assume(job:Builder_Job) -> None:
-        job.job_session=get_assumed_session(settings.builder_job_role_arn, None, job.session)
+        job.job_session=Aws_Account_Service.services_aws_account_builder_job_session(job.session, settings.builder_job_role_arn)
 
     # 객체 하나 지우기 - 이 작업의 키만 (없어도 오류 아님)
     @staticmethod

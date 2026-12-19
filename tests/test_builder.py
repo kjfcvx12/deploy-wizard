@@ -145,7 +145,7 @@ async def prepare_steps(client, monkeypatch, builder):
                         port=8000, health_check_path="/")
 
     server_session=object()
-    monkeypatch.setattr(pipeline_module, "get_aws_session", lambda: server_session)
+    monkeypatch.setattr(pipeline_module.Aws_Account_Service, "services_aws_account_builder_server_session", staticmethod(lambda: server_session))
     monkeypatch.setattr(Builder_Service, "services_builder_get", staticmethod(lambda: builder))
     monkeypatch.setattr(pipeline_module.Repo_Service, "services_repo_clone", staticmethod(lambda *a, **kw: "a" * 40))
     monkeypatch.setattr(pipeline_module.Dockerfile_Service, "services_dockerfile_write", staticmethod(lambda *a, **kw: None))
@@ -158,20 +158,34 @@ async def prepare_steps(client, monkeypatch, builder):
     return d_id, server_session
 
 
-# 성공 - open 이 첫 단계(빌드) 전에 서버 세션과 함께 불리고, 끝나면 close 가 한 번 불린다. 모든 호출에 d_id 가 간다
+# 성공 - 로컬 빌더는 open 이 첫 단계(빌드) 전에 세션 없이(None) 불리고, 끝나면 close 가 한 번 불린다. 모든 호출에 d_id 가 간다
 @pytest.mark.asyncio
 async def test_pipeline_builder_open_before_steps_and_close_once(client, monkeypatch, tmp_path):
     events=[]
     monkeypatch.setattr(pipeline_module.settings, "work_dir", str(tmp_path))
-    d_id, server_session=await prepare_steps(client, monkeypatch, fake_builder(events))
+    monkeypatch.setattr(pipeline_module.settings, "builder", "local")
+    d_id, _=await prepare_steps(client, monkeypatch, fake_builder(events))
 
     await Deploy_Pipeline.pipeline_run(d_id)
 
     body=(await client.get(f"/api/deploys/{d_id}")).json()
     assert body["status"] == "running", body["error_msg"]
-    assert events[0] == ("open", d_id, server_session)
+    assert events[0] == ("open", d_id, None)
     assert [e[0] for e in events] == ["open", "build", "push", "remove_local", "close"]
     assert all(e[1] == d_id for e in events)
+
+
+# 원격 빌더 - open 이 서버 계정 세션과 함께 불린다
+@pytest.mark.asyncio
+async def test_pipeline_builder_open_gets_server_session_when_remote(client, monkeypatch, tmp_path):
+    events=[]
+    monkeypatch.setattr(pipeline_module.settings, "work_dir", str(tmp_path))
+    monkeypatch.setattr(pipeline_module.settings, "builder", " Remote ")
+    d_id, server_session=await prepare_steps(client, monkeypatch, fake_builder(events))
+
+    await Deploy_Pipeline.pipeline_run(d_id)
+
+    assert events[0] == ("open", d_id, server_session)
 
 
 # 실패 - 빌드가 터져도 close 가 한 번 불린다

@@ -9,7 +9,6 @@ from fastapi import HTTPException, status as http_status
 
 from shared.settings import settings
 from shared.database import AsyncSessionLocal
-from shared.aws_session import get_aws_session
 from shared.masking import mask_text
 from shared.proc import Proc_Error
 from shared.llm import LLM_Unavailable
@@ -476,8 +475,9 @@ class Deploy_Pipeline:
         buffer.step=resume
         # 이미지를 만드는 곳 - BUILDER 값이 틀렸으면 클론·Docker 작업 전에, 이어할 단계를 남기고 멈춘다
         builder=Builder_Service.services_builder_get()
-        # 빌더 준비 - 서버 계정 세션을 넘긴다 (원격 빌더가 작업 파일 주소를 만들 때 쓴다). 로컬은 아무 일도 하지 않는다
-        await asyncio.to_thread(builder.services_builder_open, d_id, get_aws_session())
+        # 빌더 준비 - 원격일 때만 서버 계정 세션을 넘긴다 (원격 빌더가 작업 파일 주소를 만들 때 쓴다). 로컬은 세션 없이(None) 아무 일도 하지 않는다
+        builder_session=Aws_Account_Service.services_aws_account_builder_server_session() if settings.builder.strip().lower() == "remote" else None
+        await asyncio.to_thread(builder.services_builder_open, d_id, builder_session)
         await Deploy_Pipeline.pipeline_check_aws(deploy)
         buffer.step='queued'
 
