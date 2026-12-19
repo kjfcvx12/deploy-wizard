@@ -213,3 +213,20 @@ def test_build_image_config_rejects_unusable_output(monkeypatch, output):
 
     with pytest.raises(ValueError):
         Build_Service.services_build_image_config("img:1")
+
+
+# 덧붙일 줄이 있으면 Dockerfile.dw 를 쓰고 -f 인자를 돌려준다 (원본은 그대로)
+@pytest.mark.parametrize("original", ["FROM node:22\nUSER node\n", "FROM node:22\nUSER node"])
+def test_builds_extra_dockerfile(tmp_path, original):
+    (tmp_path / "Dockerfile").write_text(original, encoding="utf-8", newline="\n")
+
+    assert Build_Service.services_build_extra_dockerfile(tmp_path, "ADD x /y") == ["-f", "Dockerfile.dw"]
+    assert (tmp_path / "Dockerfile.dw").read_text(encoding="utf-8") == "FROM node:22\nUSER node\nADD x /y\n"
+    assert (tmp_path / "Dockerfile").read_text(encoding="utf-8") == original
+
+
+# 덧붙일 줄이 없으면 빈 목록이고 파일도 만들지 않는다
+@pytest.mark.parametrize("extra", [None, ""])
+def test_builds_extra_dockerfile_none(tmp_path, extra):
+    assert Build_Service.services_build_extra_dockerfile(tmp_path, extra) == []
+    assert not (tmp_path / "Dockerfile.dw").exists()

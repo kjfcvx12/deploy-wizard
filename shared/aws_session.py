@@ -28,17 +28,20 @@ def get_profile_region() -> str|None:
     return boto3.Session().region_name
 
 
-# M6 - 사용자 역할을 위임받은 1시간짜리 세션
-def get_assumed_session(role_arn:str, external_id:str, base_session:boto3.Session|None=None) -> boto3.Session:
+# M6 - 사용자 역할을 위임받은 1시간짜리 세션 (external_id 가 None 이면 ExternalId 를 보내지 않는다 - 서버 자신의 역할을 위임받을 때)
+def get_assumed_session(role_arn:str, external_id:str|None, base_session:boto3.Session|None=None) -> boto3.Session:
     base=base_session or get_aws_session()
     sts=base.client("sts")
 
-    result=sts.assume_role(
-        RoleArn=role_arn,
-        RoleSessionName=f"deploy-wizard-{uuid.uuid4().hex[:8]}",
-        ExternalId=external_id,
-        DurationSeconds=3600,
-    )
+    params={
+        "RoleArn": role_arn,
+        "RoleSessionName": f"deploy-wizard-{uuid.uuid4().hex[:8]}",
+        "DurationSeconds": 3600,
+    }
+    if external_id is not None:
+        params["ExternalId"]=external_id
+
+    result=sts.assume_role(**params)
 
     creds=result["Credentials"]
 

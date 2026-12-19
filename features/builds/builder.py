@@ -12,35 +12,47 @@ from features.builds.services import Build_Service
 
 class Local_Builder:
 
+    # 빌더 준비 - 이 서버의 Docker 는 따로 켤 것이 없다
+    @staticmethod
+    def services_builder_open(d_id:int, session:boto3.Session|None=None) -> None:
+        return None
+
+
+    # 빌더 정리 - 지울 것이 없고 여러 번 불러도 안전하다
+    @staticmethod
+    def services_builder_close(d_id:int) -> None:
+        return None
+
+
     # 이 서버의 Docker 로 빌드
     @staticmethod
-    def services_builder_build(app_path:Path, image_tag:str, support_level:str,
+    def services_builder_build(d_id:int, app_path:Path, image_tag:str, support_level:str,
                                on_line:Callable[[str], None]|None=None, extra_instruction:str|None=None) -> str:
         return Build_Service.services_build_image(app_path, image_tag, support_level, on_line, extra_instruction=extra_instruction)
 
 
     # 빌더에 해당 태그 이미지가 남아 있는지
     @staticmethod
-    def services_builder_image_exists(image_tag:str) -> bool:
+    def services_builder_image_exists(d_id:int, image_tag:str) -> bool:
         return Build_Service.services_build_image_exists(image_tag)
 
 
     # 빌더에 있는 이미지의 USER·ENTRYPOINT·CMD
     @staticmethod
-    def services_builder_image_config(image_tag:str) -> dict:
+    def services_builder_image_config(d_id:int, image_tag:str) -> dict:
         return Build_Service.services_build_image_config(image_tag)
 
 
     # 빌더의 이미지를 ECR 에 올리고 이미지 주소를 돌려준다
     @staticmethod
-    def services_builder_push(session:boto3.Session, image_tag:str, repository_name:str, version:str,
+    def services_builder_push(d_id:int, session:boto3.Session, image_tag:str, repository_name:str, version:str,
                               on_line:Callable[[str], None]|None=None) -> str:
         return Build_Service.services_build_push(session, image_tag, repository_name, version, on_line)
 
 
     # 빌더의 이미지 삭제
     @staticmethod
-    def services_builder_remove_local(image_tags:list[str]) -> None:
+    def services_builder_remove_local(d_id:int, image_tags:list[str]) -> None:
         Build_Service.services_build_remove_local(image_tags)
 
 

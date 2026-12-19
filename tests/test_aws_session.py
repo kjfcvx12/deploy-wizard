@@ -6,7 +6,7 @@ from botocore.exceptions import LoginRefreshRequired, LoginInsufficientPermissio
 from botocore.utils import generate_login_cache_key
 
 from shared import aws_session as aws_session_module
-from shared.aws_session import get_aws_session, get_credential_method, get_profile_region
+from shared.aws_session import get_aws_session, get_credential_method, get_profile_region, get_assumed_session
 
 from features.explains.services import Explain_Service
 
@@ -99,3 +99,46 @@ def test_explain_login_errors_by_rule(message, keyword):
 
     assert result is not None
     assert keyword in result.summary
+
+
+# 가짜 STS - assume_role 에 받은 인자를 적는다
+class Fake_Sts:
+    def __init__(self):
+        self.calls=[]
+
+    def assume_role(self, **kwargs):
+        self.calls.append(kwargs)
+        return {"Credentials": {"AccessKeyId": "AK", "SecretAccessKey": "SK", "SessionToken": "ST"}}
+
+
+# 가짜 기본 세션 - client("sts") 가 위 가짜를 돌려준다
+class Fake_Base_Session:
+    region_name="ap-northeast-2"
+
+    def __init__(self, sts):
+        self.sts=sts
+
+    def client(self, name):
+        assert name == "sts"
+        return self.sts
+
+
+# external_id 가 없으면 assume_role 에 ExternalId 를 보내지 않는다
+def test_assumed_session_without_external_id():
+    sts=Fake_Sts()
+
+    session=get_assumed_session("arn:aws:iam::123456789012:role/DeployWizardBuilderJob", None, Fake_Base_Session(sts))
+
+    assert "ExternalId" not in sts.calls[0]
+    assert sts.calls[0]["RoleArn"] == "arn:aws:iam::123456789012:role/DeployWizardBuilderJob"
+    assert sts.calls[0]["DurationSeconds"] == 3600
+    assert session.region_name == "ap-northeast-2"
+
+
+# external_id 가 있으면 지금처럼 그대로 보낸다
+def test_assumed_session_with_external_id():
+    sts=Fake_Sts()
+
+    get_assumed_session("arn:aws:iam::123456789012:role/x", "ext-1", Fake_Base_Session(sts))
+
+    assert sts.calls[0]["ExternalId"] == "ext-1"
