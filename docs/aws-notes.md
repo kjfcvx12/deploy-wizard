@@ -333,6 +333,58 @@ Express 배포 경보 읽기 (botocore 1.43.x 서비스 모델로 서명 확인 
 - [x] 같은 이미지 `update`가 새 배포를 일으키는가 - **그렇다** (2026-12-06 실제 확인: 같은 커밋 825e20d→825e20d 재배포 01:52:56, 새 배포 01:52:58 생성, 02:00:57 `SUCCESSFUL`). 건강하지 않던 작업이 그 배포로 정상이 되는지는 아직 보지 못했다
 - [x] 이미지만 바꾼 `update`가 `ROLLBACK_*` 배포 상태를 거치지 않고 끝나는가 - 배포 경보가 `ALARM` 이면 **아니다** (`ROLLBACK_SUCCESSFUL`, 2026-12-06 실제 확인). 경보가 꺼진 상태의 되돌리기 성공은 아직 실제로 보지 못했다
 
+### 원격 빌더 호출 (2026-12-20, 서명만 확인 · 실제 AWS 미검증)
+
+`BUILDER=remote` 일 때 `features/builds/remote.py`·`remote_job.py` 가 쓰는 AWS 호출 전부다. 설치된 botocore(1.43.126) 서비스 모델의 입력 모양으로 **2026-12-20 에 확인했다** (`get_service_model(...).operation_model(...).input_shape.members` - 파라미터 이름과 중첩 구조만 봤고 네트워크 호출은 하지 않았다). 설계: [`superpowers/specs/2026-12-17-remote-builder-design.md`](./superpowers/specs/2026-12-17-remote-builder-design.md).
+
+EC2 - **서버 자신의 세션**으로 부른다 (사용자 계정 세션이 아니다). 서버 역할 권한은 `deploy/server-stack.yaml` 의 `Builder*` 문장:
+
+| 호출 | 쓰는 파라미터 | 코드 |
+|------|---------------|------|
+| `run_instances` | `LaunchTemplate={"LaunchTemplateId": <BUILDER_LAUNCH_TEMPLATE_ID>, "Version": "$Latest"}`, `MinCount=1`, `MaxCount=1`, `ClientToken=<작업 번호>`, `UserData=<문자열>`, `TagSpecifications=[{"ResourceType": "instance", "Tags": [managed-by, dw-role=builder, dw-deploy=<d_id>]}]` | `builder_ensure_started` |
+| `terminate_instances` | `InstanceIds=[...]` (끝난 작업 한 대, 또는 정리가 찾은 여러 대) | `builder_terminate`, `services_builder_sweep` |
+| `describe_instances` | `Filters=[{"Name": "tag:managed-by", "Values": [...]}, {"Name": "tag:dw-role", "Values": ["builder"]}, {"Name": "instance-state-name", "Values": [...]}]` + `NextToken` (쪽 나뉜 목록을 끝까지) - 자리 세기(`pending`·`running`)와 정리(`pending`·`running`·`stopping`·`stopped`). `InstanceIds=[<id>]` - 한 대의 상태(죽었는지) 확인 | `builder_running_count`, `services_builder_sweep`, `builder_instance_state` |
+
+- `UserData` 는 문자열 그대로 넘긴다 (botocore 가 base64 로 바꾼다). 서명 주소 두 개(에이전트·`step-1`)만 들어 있고 ECR 로그인 토큰 같은 비밀은 없다.
+- `ClientToken` = 작업 번호 (같은 요청을 다시 보내도 인스턴스가 둘 생기지 않는다). `Version` 은 `$Latest` 문자열이다 (스택 업데이트가 새 버전을 만들면 따라간다).
+- 시작 템플릿에는 `IamInstanceProfile` 이 없다 - 빌드 인스턴스에는 AWS 자격이 없다. 태그는 템플릿이 아니라 위 `run_instances` 가 붙인다.
+- 서버가 자리(`BUILDER_MAX_RUNNING`)를 세는 `describe_instances` 와 `run_instances` 는 같은 락 안에서 부른다.
+
+STS - 서버 세션이 작업 역할을 받는다:
+
+| 호출 | 쓰는 파라미터 |
+|------|---------------|
+| `assume_role` | `RoleArn=<BUILDER_JOB_ROLE_ARN>`, `RoleSessionName=deploy-wizard-<8자>`, `DurationSeconds=3600`. **`ExternalId` 를 보내지 않는다** (서버 자신의 역할이라 신뢰 정책에 ExternalId 조건이 없다). `get_assumed_session(role_arn, None, base_session)` 그대로 (`Aws_Account_Service.services_aws_account_builder_job_session`) |
+
+S3 - **작업 역할 세션**으로 부른다 (버킷 `BUILDER_BUCKET`, 키는 모두 `jobs/<작업 번호>/` 아래). 클라이언트는 `Config(signature_version="s3v4")`:
+
+| 호출 | 쓰는 파라미터 |
+|------|---------------|
+| `get_object` | `Bucket`, `Key`, `Range="bytes=<오프셋>-"` (로그를 이어 읽을 때만). 없는 키는 `NoSuchKey`/404, 오프셋이 끝이면 `InvalidRange` (빈 값으로 취급) |
+| `put_object` | `Bucket`, `Key`, `Body` (에이전트 소스·빌드 폴더 tar.gz·단계 객체) |
+| `delete_object` | `Bucket`, `Key` |
+| `list_objects_v2` | `Bucket`, `Prefix=jobs/<작업 번호>/`, `ContinuationToken` (정리 때, `IsTruncated`/`NextContinuationToken` 로 끝까지) |
+| `delete_objects` | `Bucket`, `Delete={"Objects": [{"Key"}...], "Quiet": True}` (1000개씩) |
+| `generate_presigned_url` | `"get_object"` 또는 `"put_object"`, `Params={"Bucket", "Key"}`, `ExpiresIn=3600` (네트워크 호출 없음 - 로컬 서명) |
+
+- 작업 역할 권한(`BuilderJobRole`): `jobs/*` 의 `s3:GetObject`·`PutObject`·`DeleteObject` + 버킷의 `s3:ListBucket`. **`ListBucket` 에는 `s3:prefix` 조건이 없다** - 있으면 없는 키를 GET 할 때 404 가 아니라 403 이 온다. 서버는 403 을 "없음"으로 취급하지 않는다 (`store_get`). 서버 역할에는 S3 권한이 없다.
+- **왜 작업 역할을 쓰나**: 서버 인스턴스 프로파일 자격으로 서명한 주소는 그 자격이 갱신될 때 같이 죽는다 (최악 약 5분 뒤). 빌드는 최대 50분이라 주소가 그 안에 죽는다. 그래서 단계를 낼 때마다 작업 역할을 새로 assume 해(1시간짜리 세션) 서명한다. 이름이 `DeployWizard*` 라 서버 역할의 기존 `AssumeUserRoles` 문장(`role/DeployWizard*`)이 assume 을 이미 허용한다 - **이 이름 패턴에 기대고 있으니 역할 이름을 바꿀 때 서버 역할 정책도 같이 본다.**
+- 작업 전체 상한은 `BUILDER_MAX_MINUTES`(기본 50). 인스턴스 안의 `sleep <분>m; shutdown -h now` 타이머와 서버의 시간 초과 확인이 같이 지킨다. 서명 주소 유효 시간 3600초보다 짧다.
+
+botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemplate`(`LaunchTemplateId`·`LaunchTemplateName`·`Version`)·`MinCount`·`MaxCount`·`UserData`·`ClientToken`·`TagSpecifications`(`ResourceType`·`Tags`) 있음. `TerminateInstances` 입력 = `InstanceIds`(+`DryRun`·`Force`·`SkipOsShutdown`). `DescribeInstances` 입력 = `Filters`(`Name`·`Values`)·`InstanceIds`·`NextToken`·`MaxResults`. `AssumeRole` = `RoleArn`·`RoleSessionName`·`DurationSeconds`·`ExternalId`(선택) 등. S3 `GetObject` = `Bucket`·`Key`·`Range`, `PutObject` = `Bucket`·`Key`·`Body`, `DeleteObject` = `Bucket`·`Key`, `DeleteObjects` = `Bucket`·`Delete`(`Objects`·`Quiet`), `ListObjectsV2` = `Bucket`·`Prefix`·`ContinuationToken` (응답에 `Contents`·`IsTruncated`·`NextContinuationToken`).
+
+**아직 확인 안 된 것 (실제 시험 = 계획 Task 7, 요금 발생 - 소유자 "예" 뒤에):**
+- [ ] 스택 업데이트(`CAPABILITY_NAMED_IAM`)가 이 템플릿으로 되는지, 서버 인스턴스가 교체되지 않는지 (변경 세트 먼저)
+- [ ] `docker build --progress plain` 이 AL2023 의 docker 에서 되는지 (BuildKit 여부, 로그 모양)
+- [ ] `systemctl start docker` 뒤에 `DOCKER-USER` 체인이 있는지 (`iptables -I DOCKER-USER ... 169.254.169.254 -j DROP`), `iptables-nft` 설치 포함
+- [ ] UserData 의 `sleep 50m` 모양 (`nohup bash -c 'sleep 50m; shutdown -h now'`) 이 셸에서 그대로 도는지
+- [ ] `RunInstances` 조건 키: 인스턴스 문장의 `aws:RequestTag/managed-by`·`aws:RequestTag/dw-role`·`ec2:IsLaunchTemplateResource` (UserData 를 덮어쓸 때도 참인지), 나머지 리소스 문장(볼륨·네트워크 인터페이스·서브넷·이미지·이 보안 그룹)이 조건 없이 충분한지, `CreateTags` 의 `ec2:CreateAction=RunInstances`, `TerminateInstances` 의 두 태그 조건
+- [ ] 서버 인스턴스 프로파일에서 작업 역할을 assume 하면 세션이 정말 1시간(3600초)인지, 서명 주소가 그만큼 사는지
+- [ ] 이 역할로 없는 키를 GET 하면 403 이 아니라 404 인지 (서버·에이전트가 의존한다)
+- [ ] 켜지는 데 걸리는 시간 (1~3분은 추정)과 실제 비용
+- [ ] AL2023 의 `python3`(3.9)에서 에이전트(`features/builds/agent/agent.py`)가 도는지
+- [ ] 악의적 레포(메타데이터·환경변수·도커 소켓 접근 시도)가 막히는지, 남은 인스턴스 0 (시작 정리·`session_end.py`·`cleanup.py`)
+
 ## 비용
 
 ### 가격 출처와 기준 (2026-11-16)

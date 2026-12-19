@@ -46,6 +46,8 @@
 | `APP_LINK_BASE` | 알림이 여는 앱 링크 (앱 스킴) |
 | `MAIL_*` | 메일 알림을 쓸 때. 채운 뒤 `python scripts/check_mail.py --send` 로 시험 메일 1통 |
 | `TRUSTED_PROXY_HEADER` | 갤러리 공개 읽기(분당 60회/클라이언트)의 클라이언트 키로 읽을 헤더 이름(예: `X-Forwarded-For`). **프록시·ALB 뒤에서는 꼭 설정한다** - 비우면 모든 방문자가 프록시 주소 하나로 보여 상한이 전체 공통이 되고 모두 429 를 받는다. 값은 첫 쉼표 앞 주소를 쓰므로 **프록시가 이 헤더를 덮어쓰거나 정리해 클라이언트가 보낸 값이 앞에 남지 않게** 해야 한다(안 그러면 방문자가 상한을 속일 수 있다). 서버가 프록시 없이 직접 열려 있으면 비워 둔다 |
+| `BUILDER` | `local`(기본, 서버의 Docker 에서 빌드) 또는 `remote`(빌드마다 새 EC2 를 켠다 - 실제 AWS 미검증). 아래 "원격 빌더 켜기" |
+| `BUILDER_BUCKET`, `BUILDER_LAUNCH_TEMPLATE_ID`, `BUILDER_JOB_ROLE_ARN` | `BUILDER=remote` 일 때만. 스택 출력값 `BuilderBucketName`, `BuilderLaunchTemplateId`, `BuilderJobRoleArn` 을 그대로 넣는다. 빠지면 시작 전에 한국어 오류. 그 밖의 `BUILDER_MAX_RUNNING`(2)·`BUILDER_MAX_MINUTES`(50)·`BUILDER_POLL_SECONDS`·`BUILDER_CONTEXT_MAX_MB`(300)는 `.env.example` 기본값을 쓴다 |
 | `AWS_TEMPLATE_URL` | (선택) 퀵 생성 링크용 템플릿 주소. `python scripts/publish_template.py --yes` 가 출력하는 `AWS_TEMPLATE_URL=` 줄을 그대로 넣는다. 비우면 예전 수동 안내(템플릿 다운로드 + 콘솔 업로드 + ARN 붙여넣기)만 쓴다. `TEMPLATE_VERSION` 을 올릴 때마다 다시 발행하고 값을 바꾼다 |
 
 ### 비밀값 보관
@@ -59,6 +61,20 @@
 
 키를 바꿔야 할 때는 `scripts/migrate_login.py rotate-keys` (README "로그인 이전" 참고).
 
+## 원격 빌더 켜기 (`BUILDER=remote`, 실제 AWS 미검증)
+
+순서 (소유자 "예" 뒤에만 - 스택 업데이트와 빌드 시험은 요금이 나간다):
+1. `deploy/server-stack.yaml` 로 스택 **업데이트** - 역할 `DeployWizardBuilderJob` 에 고정 이름이 있어 `--capabilities CAPABILITY_NAMED_IAM` 이 필요하다 (스택을 새로 만들 때도 같다). `LatestAmiId` 가 새 AMI 로 풀리면 서버 인스턴스가 교체될 수 있으니 **변경 세트를 먼저 본다**.
+2. 스택 출력 `BuilderBucketName`·`BuilderLaunchTemplateId`·`BuilderJobRoleArn` 을 `.env` 의 `BUILDER_BUCKET`·`BUILDER_LAUNCH_TEMPLATE_ID`·`BUILDER_JOB_ROLE_ARN` 에 복사.
+3. `.env` 에 `BUILDER=remote`, 서버 재시작.
+
+알아 둘 것:
+- 서버 역할에는 S3 권한이 없다. 서버는 `DeployWizardBuilderJob` 을 assume 해서 버킷을 만진다 - 서버 역할의 기존 `sts:AssumeRole`(`role/DeployWizard*`)이 그것을 허용하므로 **역할 이름이 `DeployWizard` 로 시작하는 데 기댄다**.
+- **서버 시작 때 정리는 계정 안의 태그가 맞는 빌더 인스턴스(`managed-by=deploy-wizard` + `dw-role=builder`)를 전부 끈다.** 한 계정에서 서버를 둘 띄우면 서로의 진행 중인 빌드를 죽인다 (서버는 한 대가 전제 - "왜 EC2 한 대인가").
+- `scripts/session_end.py`·`scripts/cleanup.py` 도 같은 태그의 빌더 인스턴스를 찾아 끈다 (`BUILDER=remote` 일 때). 작업 버킷은 지우지 않고(`Retain`), `jobs/` 객체는 하루 뒤 저절로 지워진다.
+- 한 번에 켜는 빌더는 `BUILDER_MAX_RUNNING`(기본 2)대까지다. 빌더는 빌드하는 동안만 요금이 나간다 (t3.medium).
+- 호출 모양과 실제로 확인 안 된 항목: [`aws-notes.md`](./aws-notes.md) "원격 빌더 호출".
+
 ## 열기 전 필수 (체크리스트)
 
 - [x] **D7(쿠키 nonce) 구현.** 완료(브랜치 `feat/github-d7-nonce`) - 단 **실제 GitHub 로 확인 안 됨 (P4)**. 설치를 시작하는 화면의 호스트와 GitHub App 의 Setup URL·Callback URL 호스트를 같게 맞춘다 (쿠키가 호스트에 묶인다)
@@ -67,7 +83,7 @@
 - [ ] 사용자 등록 흐름 실제 확인 (실제 AWS 미검증): AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
 - [ ] (퀵 생성을 쓸 때) 운영자가 자기 세션으로 `python scripts/publish_template.py --yes` 를 한 번 실행하고 출력된 `AWS_TEMPLATE_URL` 을 `.env` 에 넣는다 (실제 AWS 미검증). 이 스크립트를 돌리는 쪽에 `s3:CreateBucket`, `s3:PutBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketPolicy`, `s3:PutObject` 가 필요하다 - 서버의 인스턴스 역할에는 **필요 없다** (운영자 본인 세션에서 실행). 계정 수준 S3 퍼블릭 액세스 차단 설정이 켜져 있으면 `put_bucket_policy` 가 실패하니 그 설정을 먼저 확인한다
 - [x] (2026-12-15 서버 도메인에서 연결 성공, G 항목별 확인은 아님) GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
-- [ ] **남의 레포를 서버에서 빌드한다.** 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근, 가능하면 빌드를 별도 인스턴스로 분리 (🟨 설계 미정)
+- [ ] **남의 레포를 서버에서 빌드한다.** `BUILDER=local` 이면 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근. 별도 인스턴스로 분리하는 `BUILDER=remote` 는 코드·스택이 있고(2026-12-20) 실제 AWS 시험이 남았다 - 위 "원격 빌더 켜기"
 - [ ] 갤러리: 프록시·ALB 뒤라면 `TRUSTED_PROXY_HEADER` 를 설정하고 프록시가 그 헤더를 덮어쓰는지 확인 (위 표). 운영자 스크립트 `python scripts/gallery_admin.py` 는 운영 DB 에서 실제로 돌려 본 적이 없다
 - [x] (2026-12-15) 백업: `data/wizard.db` 매일 S3 업로드(`deploy/backup-db.sh`, 타이머 03:30 KST, 30일 보관) - 복원 시험은 사본으로 확인. **키(`SECRET_KEY`·`BLIND_INDEX_KEY`)는 DB 백업에 없으니 서버 밖에 따로 보관해야 한다 (소유자 작업, 아직 안 함)**
 - [ ] 비용 안전장치: AWS Budgets 알림, `scripts/session_end.py` 운영 방식 정리
