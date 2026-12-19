@@ -38,6 +38,9 @@ SLOT_LOG_EVERY_SECONDS=30
 RESULT_MESSAGE_CHARS=200
 CONFIG_KEYS=("User", "Entrypoint", "Cmd")
 LAUNCH_LOCK=threading.Lock()
+SWEEP_STATES=["pending", "running", "stopping", "stopped"]
+SWEEP_ERROR_PREFIXES=("빌드 인스턴스 확인 못 함", "빌드 인스턴스 종료 실패")
+SWEEP_ERROR_CHARS=160
 
 logger=logging.getLogger(__name__)
 
@@ -197,11 +200,68 @@ class Remote_Builder:
         job.started_at=_now()
 
 
+    # 빌더 인스턴스 찾기 조건 - 우리 태그와 dw-role=builder, 주어진 상태만 (서버 자신은 dw-role 이 없어 걸리지 않는다)
+    @staticmethod
+    def builder_filters(states:list[str]) -> list[dict]:
+        return [{"Name":f"tag:{settings.managed_tag_key}", "Values":[settings.managed_tag_value]}, {"Name":"tag:dw-role", "Values":["builder"]},
+                {"Name":"instance-state-name", "Values":list(states)}]
+
+
+    # BUILDER=remote 인지
+    @staticmethod
+    def builder_is_remote() -> bool:
+        return settings.builder.strip().lower()=="remote"
+
+
+    # 정리 결과 줄이 오류 줄인지
+    @staticmethod
+    def builder_sweep_is_error(line:str) -> bool:
+        return line.startswith(SWEEP_ERROR_PREFIXES)
+
+
+    # 남은 빌드 인스턴스 정리 - 우리 태그와 dw-role=builder 가 둘 다 맞는 pending·running·stopping·stopped 만 찾아 줄로 돌려주고, terminate 면 끈다. 오류는 줄로 돌려준다
+    @staticmethod
+    def services_builder_sweep(session, terminate:bool) -> list[str]:
+        lines=[]
+        ids=[]
+
+        try:
+            ec2=session.client("ec2")
+            token=None
+            while True:
+                params={"Filters":Remote_Builder.builder_filters(SWEEP_STATES)}
+                if token: params["NextToken"]=token
+                page=ec2.describe_instances(**params)
+                for reservation in page.get("Reservations", []):
+                    for instance in reservation.get("Instances", []):
+                        tags={tag.get("Key"):tag.get("Value") for tag in instance.get("Tags", [])}
+                        # 서버가 필터를 어겨도 우리 빌더가 아니면 건드리지 않는다
+                        if tags.get(settings.managed_tag_key)!=settings.managed_tag_value or tags.get("dw-role")!="builder":
+                            continue
+                        if instance.get("State", {}).get("Name") not in SWEEP_STATES:
+                            continue
+                        deploy=str(tags.get("dw-deploy", ""))
+                        lines.append(f"빌드 인스턴스 {instance['InstanceId']} (배포 {deploy if deploy.isdigit() else '?'})")
+                        ids.append(instance["InstanceId"])
+                token=page.get("NextToken")
+                if not token:
+                    break
+        except Exception as e:
+            return [f"{SWEEP_ERROR_PREFIXES[0]} :{mask_text(str(e))[:SWEEP_ERROR_CHARS]}"]
+
+        if terminate and ids:
+            try:
+                ec2.terminate_instances(InstanceIds=ids)
+            except Exception as e:
+                lines.append(f"{SWEEP_ERROR_PREFIXES[1]} :{mask_text(str(e))[:SWEEP_ERROR_CHARS]}")
+
+        return lines
+
+
     # 지금 돌고 있는 빌더 수 - 우리 태그가 붙은 pending·running 인스턴스 (쪽 나뉜 목록도 끝까지 센다)
     @staticmethod
     def builder_running_count(job:Builder_Job) -> int:
-        filters=[{"Name":"tag:managed-by", "Values":[settings.managed_tag_value]}, {"Name":"tag:dw-role", "Values":["builder"]},
-                 {"Name":"instance-state-name", "Values":["pending", "running"]}]
+        filters=Remote_Builder.builder_filters(["pending", "running"])
         ec2=job.session.client("ec2")
         count=0
         token=None

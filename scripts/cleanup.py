@@ -18,11 +18,13 @@ from features.gallery import models as gallery_models
 
 from features.express.services import Express_Service, DATABASE_KINDS
 from features.databases.services import Database_Service, Database_Error, OWN_SG_NAME_RE, OWN_INSTANCE_RE, OWN_SECRET_RE
+from features.builds.remote import Remote_Builder
 
 # 정리 스크립트 - 실습 끝날 때마다 한 번 (기획서 05장)
 # managed-by=deploy-wizard 태그가 붙은 것만 찾는다. 다른 리소스는 건드리지 않는다 (이름 모양만 보고 지우지 않는다 - 태그 API 가 준 목록만)
 # 서비스·ECR 저장소에 더해 DB 자원도 지운다: RDS 인스턴스(최종 스냅샷 없이) -> 스냅샷·서브넷 그룹·보안그룹 -> DB 비밀 (복구 기간 없이)
 # 이 스크립트는 "이어서 할 것이 없다"는 뜻이라 DB 데이터도 남기지 않는다. 이어서 할 DB 는 session_end.py 가 스냅샷으로 남긴다
+# 원격 빌더(BUILDER=remote)가 켜 둔 빌드 인스턴스도 찾아 --yes 면 끈다 (태그가 맞는 것만)
 # 개발 계정(.env 의 프로파일)만 본다. DB 가 이전(암호화) 전이면 끝에 알리고 0 이 아닌 값으로 끝낸다 (DB 는 읽기 전용으로만 연다)
 #
 # python scripts/cleanup.py          목록만 보기
@@ -146,16 +148,33 @@ def delete_databases(session, resources:list) -> list[str]:
     return failed
 
 
+# 남은 빌드 인스턴스를 보이고 yes 면 끈다 - 로컬 빌더면 EC2 를 부르지 않는다. 반환: 오류 줄 수
+def sweep_builders(session, yes:bool) -> int:
+    if not Remote_Builder.builder_is_remote():
+        return 0
+
+    errors=0
+    for line in Remote_Builder.services_builder_sweep(session, yes):
+        if Remote_Builder.builder_sweep_is_error(line):
+            errors+=1
+            print(f"실패  {line}")
+        else:
+            print(f"{'종료' if yes else '종료 예정'}  {line}")
+
+    return errors
+
+
 # 목록을 보이고 --yes 면 지운다. 반환: 종료 코드 (이전 전 DB 면 2, 지우지 못한 것이 있으면 1)
 def run(yes:bool) -> int:
     plaintext_accounts=accounts_plaintext_count()
 
     session=get_aws_session()
+    builder_errors=sweep_builders(session, yes)
     resources=Express_Service.services_express_list_managed(session)
 
     if not resources:
         print(f"{settings.managed_tag_key}={settings.managed_tag_value} 태그가 붙은 리소스가 없습니다 (개발 계정).")
-        return unmigrated_notice(plaintext_accounts)
+        return unmigrated_notice(plaintext_accounts) or (1 if builder_errors else 0)
 
     print(f"{settings.managed_tag_key}={settings.managed_tag_value} 리소스 {len(resources)}개\n")
     for resource in resources:
@@ -167,7 +186,7 @@ def run(yes:bool) -> int:
         if has_databases:
             print("\n" + DB_WARNING)
         print("\n목록만 표시했습니다. 삭제하려면 --yes 를 붙이세요.")
-        return unmigrated_notice(plaintext_accounts)
+        return unmigrated_notice(plaintext_accounts) or (1 if builder_errors else 0)
 
     if has_databases:
         print("\n" + DB_WARNING)
@@ -199,7 +218,7 @@ def run(yes:bool) -> int:
         print(f"\n지우지 못한 것 {len(failed)}개 - 위 '삭제 실패' 줄을 확인하세요.")
 
     code=unmigrated_notice(plaintext_accounts)
-    return code or (1 if failed else 0)
+    return code or (1 if failed or builder_errors else 0)
 
 
 # 이전 전 DB 안내 - 연결 계정 쪽을 "남은 것 없음"으로 착각하지 않게 맨 끝에 알리고 2. 아니면 0

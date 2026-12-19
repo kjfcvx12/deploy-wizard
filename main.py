@@ -16,6 +16,7 @@ from shared.masking import mask_text
 from shared.database import async_engine, AsyncSessionLocal, bootstrap_schema
 from shared.migrate import migrate_check_startup
 from shared.access_log import access_log_install
+from shared.aws_session import get_aws_session
 
 # 모델을 import 해야 create_all 이 테이블을 안다
 from features.deploys import models as deploy_models
@@ -49,6 +50,7 @@ from features.health.services import Health_Service
 from features.usage_reports.services import Usage_Report_Service
 from features.auth.services import Auth_Service
 from features.gallery.services import Gallery_Service
+from features.builds.remote import Remote_Builder
 
 
 DIST_DIR=Path(__file__).parent / "dist"
@@ -66,6 +68,23 @@ async def main_gallery_sweep() -> None:
             await Gallery_Service.services_gallery_sweep(db)
     except Exception as e:
         logger.warning("갤러리 청소 실패 : %s", mask_text(str(e))[:200])
+
+
+# 서버가 켜질 때 남아 있는 빌드 인스턴스를 끈다 - 작업은 메모리에만 있어서 이때 살아 있는 빌더는 모두 주인 없는 것이다. BUILDER=remote 일 때만, 실패해도 서버 시작은 막지 않는다
+async def main_builder_sweep() -> None:
+    if not Remote_Builder.builder_is_remote():
+        return
+
+    try:
+        lines=await asyncio.to_thread(lambda: Remote_Builder.services_builder_sweep(get_aws_session(), True))
+        errors=[line for line in lines if Remote_Builder.builder_sweep_is_error(line)]
+        found=len(lines)-len(errors)
+        for line in errors:
+            logger.warning("남은 빌드 인스턴스 정리 : %s", line)
+        if found and not errors:
+            logger.info("서버 시작 때 남아 있던 빌드 인스턴스 %d대를 껐어요", found)
+    except Exception as e:
+        logger.warning("빌드 인스턴스 정리 실패 : %s", mask_text(str(e))[:200])
 
 
 @asynccontextmanager
@@ -86,6 +105,9 @@ async def lifespan(app:FastAPI):
 
     # 서버가 꺼지면서 끊긴 배포를 실패로 돌려놓는다
     await Deploy_Pipeline.pipeline_recover()
+
+    # 켜진 채 남은 빌드 인스턴스를 끈다 (원격 빌더일 때만) - 실패해도 서버 시작은 막지 않는다
+    await main_builder_sweep()
 
     # 기록 기능 이전부터 떠 있던 배포의 가동 구간을 채운다 (월 사용량 요약) - 실패해도 서버 시작은 막지 않는다
     try:

@@ -5,6 +5,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from shared.aws_session import get_aws_session
 from shared.database import AsyncSessionLocal, bootstrap_schema
 from shared.masking import mask_text
 from shared.settings import settings
@@ -26,12 +27,14 @@ from features.deploys.services import Deploy_Service
 from features.accounts.services import Aws_Account_Service
 from features.express.services import Express_Service, DATABASE_KINDS
 from features.databases.services import Database_Service, OWN_SG_NAME_RE
+from features.builds.remote import Remote_Builder
 
 # 작업 종료 - 요금이 나가는 것을 모두 멈추고, 다음에 그대로 이어서 할 수 있게 한다 (CLAUDE.md "End of session")
 #   - 떠 있는 배포: ECS 서비스를 내린다. 기록은 `stopped`로 남는다
 #   - 올려 둔 이미지: ECR 저장소를 지운다 (--keep-images 면 남긴다. 다시 켤 때 빌드를 건너뛰는 대신 저장 요금이 조금 나간다)
 #   - 떠 있는 DB(RDS): 스냅샷을 만든 뒤 DB 를 지운다 (다시 켜면 스냅샷에서 복원한다)
 #   - 콘솔에 올렸던 템플릿 파일: S3 에서 지운다
+#   - 원격 빌더(BUILDER=remote)가 켜 둔 빌드 인스턴스: 태그가 맞는 것만 종료한다
 # 남기는 것(무료): CloudFormation 스택과 IAM 역할, GitHub 앱 설치, data/wizard.db, .env (DB 비밀번호 비밀·DB 스냅샷은 소액 요금이 남는다)
 # 이어서 하기: aws login -> 서버 실행 -> 화면에서 멈춘 배포의 [다시 켜기]
 #
@@ -43,6 +46,7 @@ LABELS={
     "stopped": "서비스 내림",
     "purged": "이미지 삭제",
     "databases": "DB 스냅샷 후 삭제",
+    "builders": "종료",
     "in_progress": "진행 중이라 건너뜀 (끝난 뒤 다시 실행하세요)",
     "failed": "실패",
 }
@@ -121,6 +125,14 @@ async def run(dry_run:bool, keep_images:bool) -> int:
         report=await Deploy_Service.services_deploy_session_end(db, keep_images=keep_images, dry_run=dry_run)
         sweep, database_sweep, accounts_unreadable=await sweep_accounts(db, dry_run)
 
+    # 원격 빌더가 켜 둔 빌드 인스턴스 - 서버 계정으로 한 번 (로컬 빌더면 EC2 를 부르지 않는다). 오류 줄은 실패로 센다
+    report=dict(report)
+    report["builders"]=[]
+    if Remote_Builder.builder_is_remote():
+        lines=await asyncio.to_thread(Remote_Builder.services_builder_sweep, get_aws_session(), not dry_run)
+        report["builders"]=[line for line in lines if not Remote_Builder.builder_sweep_is_error(line)]
+        report["failed"]=list(report["failed"])+[line for line in lines if Remote_Builder.builder_sweep_is_error(line)]
+
     unmigrated=accounts_unreadable or bool(plaintext_accounts)
 
     print("작업 종료 점검" + (" (보기만 - 실제로 멈추려면 --yes)" if dry_run else ""))
@@ -130,7 +142,7 @@ async def run(dry_run:bool, keep_images:bool) -> int:
     for key, label in LABELS.items():
         for item in report[key]:
             touched=True
-            print(f"  {label}{' 예정' if dry_run and key in ('stopped', 'purged', 'databases') else ''}  {item}")
+            print(f"  {label}{' 예정' if dry_run and key in ('stopped', 'purged', 'databases', 'builders') else ''}  {item}")
 
     if not touched:
         print("  멈출 배포가 없습니다. 떠 있는 서비스도, 올려 둔 이미지도 없습니다." + (" (단, 연결 계정은 확인하지 못했습니다 - 아래 안내)" if unmigrated else ""))
