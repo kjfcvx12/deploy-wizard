@@ -212,7 +212,7 @@ function QuickConnect({ setup, active, onConnected }) {
 
       <Step num={2} title="AWS에서 스택 만들기">
         {url
-          ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer">AWS에서 만들기</a> (새 탭)</p>
+          ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer" onClick={start}>AWS에서 만들기</a> (새 탭) - 위에 번호를 넣었다면 누르는 순간 연결 확인도 저절로 시작됩니다</p>
           : <p className="small muted">열 수 있는 주소가 아닙니다. 아래 "직접 하기"를 따라 주세요.</p>}
         <p className="small">열린 화면 맨 아래에서 <b>IAM 리소스 생성 승인</b>을 체크하고 <b>[스택 생성]</b>을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</p>
         <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</p>
@@ -224,7 +224,7 @@ function QuickConnect({ setup, active, onConnected }) {
           <button type="button" className="primary" onClick={start} disabled={waiting || !isValidAccountNumber(number)}>연결 확인</button>
           {waiting && <button type="button" onClick={cancel}>그만 기다리기</button>}
         </div>
-        <p className="small muted">스택이 만들어지는 데 1~2분 걸립니다. 누르면 5초마다 최대 5분까지 알아서 확인합니다.</p>
+        <p className="small muted">스택이 만들어지는 데 1~2분 걸립니다. 위에서 [AWS에서 만들기]를 누르면 이 확인이 저절로 시작되어 5초마다 최대 5분까지 기다립니다. 멈췄거나 번호를 나중에 넣었다면 여기서 직접 누르세요.</p>
         <div role="status" aria-live="polite">
           {state.phase === 'waiting' && <p className="small quick-status">{state.message}</p>}
           {state.phase === 'error' && <div className="notice err">{state.message}</div>}
