@@ -387,6 +387,28 @@ botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemp
 - [ ] AL2023 의 `python3`(3.9)에서 에이전트(`features/builds/agent/agent.py`)가 도는지
 - [ ] 악의적 레포(메타데이터·환경변수·도커 소켓 접근 시도)가 막히는지, 남은 인스턴스 0 (시작 정리·`session_end.py`·`cleanup.py`)
 
+### 원격 빌더 실제 시험 결과 (2026-12-20, 개발 계정, 시험 전용 스택 `deploy-wizard-builder-probe`)
+
+서버 스택이 내려가 있어 `deploy/builder-probe-stack.yaml`(서버 역할 대신 `ProbeServerRole`, 권한 문장은 서버 스택에서 복사 - `tests/test_builder_probe_stack.py` 가 같은지 본다)로 시험하고 스택은 지웠다. `python scripts/builder_probe.py --yes`. 서버 스택 자체(서버 EC2 위에서 `BUILDER=remote`)는 **아직 시험하지 않았다**.
+
+통과한 것 (실제 AWS):
+- `RunInstances` 조건 키 통과: `ec2:LaunchTemplate` ArnEquals + `aws:RequestTag/*`, 보안 그룹·서브넷·볼륨·이미지 문장 모두 AccessDenied 없이 인스턴스가 켜졌다 (`ec2:IsLaunchTemplateResource` 를 `ec2:LaunchTemplate` 으로 바꾼 판단이 맞았다).
+- `docker build --progress plain` 이 AL2023(`docker 25.0.18`, `dnf install docker iptables-nft`)에서 된다 (BuildKit 출력 `#N 0.2 줄` 형식). 로그 스트림·`inspect`(USER·ENTRYPOINT·CMD)·ECR 푸시(시험 저장소) 정상. 비밀번호 값이 로그에 없다.
+- 시간: 켜기 요청부터 빌드 끝까지 86초(작은 alpine 빌드), 푸시 8초. 시작 템플릿 한 번 켜는 데 `dnf install` 이 약 70초.
+- 악의적 Dockerfile: `169.254.169.254` 의 메타데이터 GET·IMDSv2 토큰 PUT 모두 막힘, `RUN env` 에 서버 비밀·서명 주소 없음, `/var/run/docker.sock`·호스트 `/var/lib/cloud` 가 빌드 컨테이너에 안 보인다.
+- 서버 역할(시험 역할)로 빌더가 아닌 인스턴스 `TerminateInstances`(DryRun) → `UnauthorizedOperation` (관리자 대조군은 `DryRunOperation`).
+- 끝난 뒤 인스턴스가 스스로 `terminated`, `services_builder_sweep` 0줄, `jobs/` 객체 0개 (정상·악의적·강제 종료 시나리오 모두).
+
+시험이 찾아 고친 버그 두 개:
+1. **서명 주소가 전역 주소(`s3.amazonaws.com`)로 만들어져** S3 가 `AuthorizationQueryParametersError: the region 'ap-northeast-2' is wrong; expecting 'us-east-1'`(400)을 돌려주고, 인스턴스가 에이전트를 못 받아 꺼졌다. S3 클라이언트에 `region_name`·`endpoint_url=https://s3.<리전>.amazonaws.com`·가상 호스트 주소 방식을 준다 (`remote_job.py` `store_client`, 시험 `test_presign_uses_regional_endpoint`).
+2. **빌드 중 인스턴스를 강제로 끄면 사용자 빌드 실패(`명령 실패 (exit 1) :docker build`)로 보였다** - 꺼지는 인스턴스에서 에이전트가 죽어 가는 docker 의 실패를 올리고 죽는다. 빌더 문제가 아니라 사용자 Dockerfile 탓으로 읽혀 자가수정으로 들어갈 뻔했다. 빌드·설정 읽기 단계의 실패 결과에 인스턴스가 `shutting-down` 등이면 `Builder_Unavailable`("빌드 인스턴스가 빌드 도중 꺼졌어요") (`builder_run_step`; 올리기 단계는 끝나면 스스로 끄는 설계라 제외).
+
+확인하지 못한 것:
+- 서명 주소가 실제로 3600초 가는지(1시간 대기), `sleep <분>m; shutdown -h now` 90분 타이머, 90분짜리 작업.
+- `DOCKER-USER` 차단이 홉 제한 1(`HttpPutResponseHopLimit`)과 별개로 효과가 있는지 - 둘 다 켜져 있어 어느 쪽이 막았는지는 모른다.
+- 서버 스택 위에서(인스턴스 프로파일 자격) 같은 흐름, 동시 빌드(`BUILDER_MAX_RUNNING`), 큰 빌드 폴더, 실제 레포 빌드, Node/Python 외 빌드. 서버 시작 때 정리(`sweep`).
+- 시험 인스턴스 요금은 확인하지 않았다 (t3.medium 약 6분 × 4 + t3.nano 1분 미만, 센트 단위 추정).
+
 ## 비용
 
 ### 가격 출처와 기준 (2026-11-16)

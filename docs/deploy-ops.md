@@ -61,7 +61,7 @@
 
 키를 바꿔야 할 때는 `scripts/migrate_login.py rotate-keys` (README "로그인 이전" 참고).
 
-## 원격 빌더 켜기 (`BUILDER=remote`, 실제 AWS 미검증)
+## 원격 빌더 켜기 (`BUILDER=remote`, 시험 전용 스택으로만 실제 확인 - 서버 스택 위에서는 미검증)
 
 순서 (소유자 "예" 뒤에만 - 스택 업데이트와 빌드 시험은 요금이 나간다):
 1. `deploy/server-stack.yaml` 로 스택 **업데이트** - 역할 `DeployWizardBuilderJob` 에 고정 이름이 있어 `--capabilities CAPABILITY_NAMED_IAM` 이 필요하다 (스택을 새로 만들 때도 같다). `LatestAmiId` 가 새 AMI 로 풀리면 서버 인스턴스가 교체될 수 있으니 **변경 세트를 먼저 본다**.

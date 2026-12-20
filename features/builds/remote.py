@@ -454,7 +454,14 @@ class Remote_Builder:
         job.step=n
 
         try:
-            return Remote_Builder.builder_wait_result(job, n, timeout, on_line, secrets)
+            result, tail=Remote_Builder.builder_wait_result(job, n, timeout, on_line, secrets)
+
+            # 빌드·설정 읽기가 실패했는데 인스턴스가 이미 꺼지는 중이면 사용자 코드 탓이 아니다 - 꺼질 때 죽어 가는 docker 의 실패를 에이전트가 보고한 것 (2026-12-20 실제 시험: 빌드 중 강제 종료가 exit 1 로 왔다).
+            # 올리기 단계는 에이전트가 끝나면 스스로 끄는 설계라 실패해도 꺼지는 중이 정상이다 - 제외
+            if kind!="push" and not result["ok"] and Remote_Builder.builder_instance_state(job) in DEAD_STATES:
+                raise Builder_Unavailable("빌드 인스턴스가 빌드 도중 꺼졌어요 - 다시 시도해 주세요", tail.tail_text(TAIL_CHARS))
+
+            return result, tail
         finally:
             # 비밀번호가 든 단계 객체는 결과가 온 뒤(실패해도) 바로 지운다
             if secrets:

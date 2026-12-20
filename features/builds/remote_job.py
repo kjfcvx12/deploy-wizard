@@ -149,7 +149,10 @@ class Builder_Store:
     def store_client(job:Builder_Job):
         if job.job_session is None:
             raise ValueError("빌더 작업 세션이 아직 없어요")
-        return job.job_session.client("s3", config=Config(signature_version="s3v4"))
+        # 리전 주소를 직접 준다 - 안 주면 서명 주소가 전역 주소(s3.amazonaws.com)로 만들어져 400 (리전이 틀림) 이 난다 (2026-12-20 실제 시험)
+        region=getattr(job.job_session, "region_name", None) or settings.aws_region
+        return job.job_session.client("s3", region_name=region, endpoint_url=f"https://s3.{region}.amazonaws.com",
+                                      config=Config(signature_version="s3v4", s3={"addressing_style":"virtual"}))
 
     # 객체 쓰기 (bytes 나 파일 객체)
     @staticmethod
