@@ -36,6 +36,12 @@ EXPLAIN_RULES=[
      "ECR 로그인 토큰은 12시간이면 만료됩니다. 어제 되던 푸시가 오늘 안 되는 가장 흔한 이유입니다.",
      ["다시 배포하면 토큰을 새로 받습니다.", "계속 실패하면 AWS 자격증명(프로파일)이 유효한지 확인합니다."]),
 
+    # 연결한 계정의 위임 역할로 전환이 거부됨 - 스택이 지워졌거나 신뢰 계정·ExternalId 가 달라진 경우. 일반 권한 부족 규칙보다 먼저 봐야 한다 (IAM 에 권한을 더하라는 엉뚱한 안내를 막는다. 연결 회수 시험, 2026-12-21)
+    (re.compile(r"sts:AssumeRole on resource: arn:aws:iam::\d{12}:role/DeployWizard", re.I),
+     "연결한 AWS 계정의 역할을 더 이상 쓸 수 없습니다.",
+     "그 계정의 CloudFormation 스택(deploy-wizard)이 지워졌거나, 스택의 신뢰 계정(TrustedAwsAccountId)이나 ExternalId 가 바뀌어 마법사가 역할로 전환하지 못합니다. IAM 권한을 더해 주는 문제가 아닙니다.",
+     ["AWS 계정 화면에서 그 블록의 [다시 확인]을 눌러 상태를 봅니다.", "연결한 계정의 CloudFormation 에서 deploy-wizard 스택이 있는지 확인합니다. 지워졌다면 [＋ 블록 추가]의 퀵 생성으로 다시 만들고 연결합니다.", "스택이 있다면 TrustedAwsAccountId 가 화면에 보인 서버 계정 번호와 같은지, ExternalId 가 그 블록 화면의 값과 같은지 확인합니다."]),
+
     (re.compile(r"AccessDenied|is not authorized to perform|UnauthorizedOperation", re.I),
      "AWS 권한이 부족합니다.",
      "지금 쓰는 자격증명에 이 작업을 할 권한이 없습니다. 에러 메시지의 'not authorized to perform' 뒤에 나오는 동작 이름이 빠진 권한입니다.",
@@ -44,7 +50,7 @@ EXPLAIN_RULES=[
     # 새 AWS 계정은 ECS 서비스 연결 역할이 아직 없다 - 아래 일반 규칙(전파 지연·PassRole)보다 먼저 봐야 한다 (두 번째 계정 첫 배포, 2026-12-15)
     (re.compile(r"ECS service linked role exists", re.I),
      "이 AWS 계정에 ECS 서비스 연결 역할이 아직 없습니다.",
-     "AWS 계정에서 ECS를 처음 쓰면 서비스 연결 역할(AWSServiceRoleForECS)이 먼저 있어야 합니다. 새로 만든 계정에는 아직 없을 수 있습니다. 기다린다고 생기지 않습니다.",
+     "AWS 계정에서 ECS를 처음 쓰면 서비스 연결 역할(AWSServiceRoleForECS)이 먼저 있어야 합니다. 새로 만든 계정에는 아직 없을 수 있습니다. 마법사가 배포 직전에 만들어 주지만, 권한이 없는 옛 템플릿이면 만들지 못합니다. 방금 만든 직후라면 반영에 1분쯤 걸리니 한 번 더 배포해 보세요.",
      ["연결한 AWS 계정에서 관리자 권한으로 한 번만 실행합니다: aws iam create-service-linked-role --aws-service-name ecs.amazonaws.com",
       "같은 방식으로 elasticloadbalancing.amazonaws.com 과 ecs.application-autoscaling.amazonaws.com 도 만들어 둡니다 (이미 있으면 '이미 있음' 오류가 나며 그대로 두면 됩니다).",
       "콘솔에서 만들려면 IAM → 역할 → 역할 생성 → AWS 서비스 → Elastic Container Service 를 고릅니다. 끝나면 다시 배포합니다."]),

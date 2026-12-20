@@ -202,3 +202,23 @@ async def test_explain_rule_missing_ecs_service_linked_role(monkeypatch):
     assert result.source == "rule"
     assert "서비스 연결 역할" in result.summary
     assert any("create-service-linked-role" in action for action in result.actions)
+
+
+# 연결한 계정의 위임 역할로 전환이 거부되면 IAM 권한 부족이 아니라 연결(스택·신뢰 계정·ExternalId) 문제로 해설한다 (연결 회수 시험, 2026-12-21)
+def test_assume_denied_on_delegated_role_points_to_the_stack():
+    text=("An error occurred (AccessDenied) when calling the AssumeRole operation: User: arn:aws:iam::014936669480:user/x "
+          "is not authorized to perform: sts:AssumeRole on resource: arn:aws:iam::051323263116:role/DeployWizardCrossAccountRole")
+    result=Explain_Service.services_explain_by_rule(text)
+
+    assert result is not None
+    assert "역할을 더 이상 쓸 수 없습니다" in result.summary
+    assert any("deploy-wizard 스택" in action for action in result.actions)
+    assert "ecs:CreateExpressGatewayService" not in " ".join(result.actions)
+
+
+# 같은 거부라도 다른 역할이면 지금처럼 일반 권한 부족 해설
+def test_assume_denied_on_other_role_stays_generic():
+    text="AccessDenied: User is not authorized to perform: sts:AssumeRole on resource: arn:aws:iam::051323263116:role/SomethingElse"
+    result=Explain_Service.services_explain_by_rule(text)
+
+    assert result is not None and "권한이 부족" in result.summary
