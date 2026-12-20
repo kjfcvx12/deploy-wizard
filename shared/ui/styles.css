@@ -602,7 +602,7 @@ details.env-group > summary { font-size: 14px; }
 .login-title-row { margin-bottom: 16px; }
 .login-title-row > .login-title { margin: 0; }
 .login-card p { margin: 0 0 12px; }
-.login-gis { display: flex; justify-content: center; min-height: 44px; margin-top: 16px; max-width: 100%; min-width: 0; }
+.login-gis { display: flex; justify-content: center; min-height: 44px; margin-top: 16px; max-width: 100%; min-width: 0; overflow: hidden; }
 .login-gis[hidden] { display: none; }
 .login-wait { display: block; width: 100%; min-height: 44px; margin-top: 16px; }
 .login-actions { margin-top: 16px; }

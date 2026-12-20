@@ -55,6 +55,9 @@ from features.builds.remote import Remote_Builder
 
 DIST_DIR=Path(__file__).parent / "dist"
 
+# 화면 진입 파일(index.html 등)에 붙이는 캐시 머리글 - 저장은 해도 쓰기 전에 매번 확인 (변경 없으면 304)
+SPA_NO_CACHE={"Cache-Control": "no-cache"}
+
 logger=logging.getLogger(__name__)
 
 # 접근 로그에 GitHub 콜백의 쿼리(code·state)가 남지 않게 한다
@@ -188,9 +191,10 @@ if DIST_DIR.is_dir():
     async def spa(path:str):
         file=(DIST_DIR / path).resolve()
         # dist 밖의 파일은 절대 내주지 않는다
+        # 화면 파일은 매번 서버에 새로 확인하게 한다 - 새 버전을 올린 뒤에도 브라우저가 옛 index.html 을 붙들면, 지워진 옛 /assets 를 찾다가 빈 화면이 된다
         if path and file.is_relative_to(DIST_DIR.resolve()) and file.is_file():
-            return FileResponse(file)
-        return FileResponse(DIST_DIR / "index.html")
+            return FileResponse(file, headers=SPA_NO_CACHE)
+        return FileResponse(DIST_DIR / "index.html", headers=SPA_NO_CACHE)
 
 
 

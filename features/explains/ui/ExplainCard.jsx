@@ -29,7 +29,8 @@ export default function ExplainCard({ explain, errorStep, errorMsg, hasResources
 
       <div className="row" style={{ marginTop: 16 }}>
         <button className="primary" onClick={onRedeploy} disabled={busy}>다시 배포</button>
-        {hasResources && <button className="danger" onClick={onCleanup} disabled={busy}>만들어진 리소스 정리</button>}
+        {/* 아직 AWS 에 아무것도 안 만든 실패(클론·판별·빌드 단계)도 기록을 지울 수 있어야 한다 */}
+        <button className="danger" onClick={onCleanup} disabled={busy}>{hasResources ? '만들어진 리소스 정리' : '이 기록 삭제'}</button>
         <HelpButton topics={HELP_TOPICS} topicKey="noChoice" />
       </div>
     </section>

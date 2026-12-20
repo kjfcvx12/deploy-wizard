@@ -27,6 +27,9 @@ import IssueHistory from './IssueHistory.jsx'
 // 떠 있는 배포를 다시 보는 간격(ms)
 const RUNNING_POLL_MS = 15000
 
+// 진행 중에 읽기가 실패했을 때 다시 시도하는 간격(ms)
+const RETRY_POLL_MS = 3000
+
 // 남은 시간 표시를 새로 그리는 간격(ms)
 const PLAN_TICK_MS = 60000
 
@@ -108,6 +111,7 @@ function DeployDetail({ d_id }) {
     let timer = null
     let after = 0
     let running = false
+    let progressing = false
     setLogs([])
     setNotFound(false)
 
@@ -125,6 +129,7 @@ function DeployDetail({ d_id }) {
 
         // 진행 중이거나 로그가 더 올 때는 자주, 떠 있는 동안은 새로 생기는 문제를 알아채도록 천천히 계속 본다
         running = nextDeploy.status === 'running'
+        progressing = isProgress(nextDeploy.status)
         if (isProgress(nextDeploy.status) || nextLogs.length > 0) timer = setTimeout(load, 1500)
         else if (running) timer = setTimeout(load, RUNNING_POLL_MS)
       } catch (e) {
@@ -135,7 +140,9 @@ function DeployDetail({ d_id }) {
           return
         }
         setError(e.message)
-        if (running) timer = setTimeout(load, RUNNING_POLL_MS)
+        // 잠깐 끊겨도 멈추지 않는다 - 진행 중이던 배포가 낡은 화면에 굳지 않게 다시 시도한다
+        if (progressing) timer = setTimeout(load, RETRY_POLL_MS)
+        else if (running) timer = setTimeout(load, RUNNING_POLL_MS)
       }
     }
 

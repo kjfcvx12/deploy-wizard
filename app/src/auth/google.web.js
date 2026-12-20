@@ -52,16 +52,28 @@ export function loadGoogleIdentity(doc = document, timeoutMs = 10000) {
   return promise
 }
 
+// 이 페이지에서 이미 initialize 한 Google 로그인 객체별 상태 - 같은 클라이언트 ID 로 다시 initialize 하면 경고가 나서 한 번만 한다
+const initialized = new WeakMap()
+
 // Google 로그인 버튼을 그린다 - 콜백의 credential(id_token)만 onCredential 에 넘기고, One Tap 은 띄우지 않는다
 export function renderGoogleButton(gisId, element, { client_id, onCredential }) {
-  gisId.initialize({
-    client_id,
-    auto_select: false,
-    callback: (response) => {
-      const credential = response?.credential
-      if (typeof credential === 'string' && credential) onCredential(credential)
-    },
-  })
+  const state = initialized.get(gisId)
+  if (state && state.clientId === client_id) {
+    // 콜백은 처음 initialize 때 정해지므로, 가장 새 처리기를 가리키게만 바꾼다 (크기를 바꿔 다시 그릴 때 initialize 를 되풀이하지 않는다)
+    state.onCredential = onCredential
+  } else {
+    const next = { clientId: client_id, onCredential }
+    gisId.initialize({
+      client_id,
+      auto_select: false,
+      callback: (response) => {
+        const credential = response?.credential
+        if (typeof credential === 'string' && credential) next.onCredential(credential)
+      },
+    })
+    // initialize 가 끝난 뒤에만 기억한다 (던졌으면 다음 그리기에서 다시 한다)
+    initialized.set(gisId, next)
+  }
   // 다시 그려도 버튼이 겹치지 않게 비운다
   element.replaceChildren?.()
   gisId.renderButton(element, gisButtonOptions(element))
@@ -85,6 +97,40 @@ export function gisButtonOptions(element, matchMedia = globalThis.matchMedia) {
   const box = Math.floor(Number(element?.clientWidth))
   if (Number.isFinite(box) && box > 0) options.width = Math.min(GIS_MAX_WIDTH, box)
   return options
+}
+
+// 지금 상자 너비로 그릴 버튼 너비 - 상자가 숨겨져 있거나 너비를 모르면 0
+const buttonWidth = (element) => gisButtonOptions(element).width ?? 0
+
+// 상자 너비가 바뀌면(창 크기 조절·화면 회전) 잠깐 기다렸다가 redraw 를 부른다 - 숨겨진 동안(너비 0)과 같은 너비는 건너뛴다. 해제 함수를 돌려준다 (웹 googleIdentity.js 와 같다)
+export function watchGoogleButtonWidth(element, redraw, { delay = 150, ResizeObserverClass = globalThis.ResizeObserver, win = globalThis } = {}) {
+  let lastWidth = buttonWidth(element)
+  let timer = null
+
+  const check = () => {
+    const width = buttonWidth(element)
+    if (width === 0 || width === lastWidth) return
+    lastWidth = width
+    redraw()
+  }
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(check, delay)
+  }
+
+  let observer = null
+  if (typeof ResizeObserverClass === 'function') {
+    observer = new ResizeObserverClass(schedule)
+    observer.observe(element)
+  } else {
+    win.addEventListener?.('resize', schedule)
+  }
+
+  return () => {
+    clearTimeout(timer)
+    observer?.disconnect()
+    win.removeEventListener?.('resize', schedule)
+  }
 }
 
 // 웹 번들은 GIS 가 버튼을 직접 그리므로 함수로 로그인하지 않는다 - GoogleWebButton 을 쓴다 (잘못 부르면 한국어 오류)
