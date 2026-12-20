@@ -11,7 +11,7 @@ from shared.settings import settings
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Role_Attach, Aws_Account_Connect, Aws_Account_Read,
-                                      Aws_Account_Lookup, Aws_Account_Lookup_Read, Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
+                                      Aws_Account_Lookup, Aws_Account_Lookup_Read, Aws_Account_Callback, Aws_Account_Template_Status, Github_Installation_Read, Github_Installation_Check, Github_Repository_Read,
                                       Connection_Create, Connection_Update, Connection_Read)
 from features.accounts.services import (Aws_Account_Service, Github_Service, Connection_Service,
                                         GH_NONCE_COOKIE, GH_NONCE_COOKIE_PATH, GH_NONCE_COOKIE_SECONDS, GH_CALLBACK_ERROR)
@@ -86,6 +86,24 @@ async def router_aws_account_attach_role(a_id:int, payload:Aws_Account_Role_Atta
 @router.post('/aws/{a_id}/connect', response_model=Aws_Account_Read)
 async def router_aws_account_connect(a_id:int, payload:Aws_Account_Connect, db:AsyncSession=Depends(get_db), user:Current_User=Depends(Auth_Service.services_auth_current_user)):
     return await Aws_Account_Service.services_aws_account_connect(db, a_id, payload.aws_account_id, user.u_id)
+
+
+# POST 스택의 함수가 알려 주는 계정 번호 (인증 없음, 서명 대신 ExternalId) - 번호는 힌트로 보관만 하고 항상 204. 본문 크기는 1KB 까지
+@router.post('/aws/callback', status_code=status.HTTP_204_NO_CONTENT)
+async def router_aws_account_callback(request:Request, db:AsyncSession=Depends(get_db)):
+    body=await request.body()
+
+    if len(body) > 1024:
+        return Response(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE)
+
+    try:
+        payload=Aws_Account_Callback.model_validate_json(body)
+    except ValueError:
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+    client_ip=request.client.host if request.client and request.client.host else "unknown"
+    await Aws_Account_Service.services_aws_account_callback(db, payload.setup_id, payload.external_id, payload.account_id, client_ip)
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 # POST 다시 확인 - 저장된 role_arn 으로 재검증

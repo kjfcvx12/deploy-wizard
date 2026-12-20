@@ -269,8 +269,8 @@ def test_template_version_and_tag_match():
     template=load_template()
     tags={tag["Key"]: tag["Value"] for tag in template["Resources"]["DeployWizardTrustRole"]["Properties"]["Tags"]}
 
-    assert TEMPLATE_VERSION == 8
-    assert tags["template-version"] == str(TEMPLATE_VERSION) == "8"
+    assert TEMPLATE_VERSION == 9
+    assert tags["template-version"] == str(TEMPLATE_VERSION) == "9"
 
 
 # 모든 동작 이름은 서비스:동작 꼴이고, 전체 허용(Action '*')·서비스 전체(rds:* 등)는 없다. Resource '*' 에 둔 DB 서비스 동작은 읽기 전용 목록뿐

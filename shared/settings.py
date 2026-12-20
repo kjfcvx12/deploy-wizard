@@ -172,6 +172,8 @@ class Settings(BaseSettings):
     gallery_feedback_daily_max:int=Field(20, alias="GALLERY_FEEDBACK_DAILY_MAX")
     # 공개 읽기의 IP 제한에서 클라이언트 주소를 읽을 요청 헤더 이름 (예: X-Forwarded-For). 비면 직접 연결 주소만 쓴다 - 서버를 공개할 때 켠다
     trusted_proxy_header:str=Field("", alias="TRUSTED_PROXY_HEADER")
+    # 스택이 만들어질 때 사용자 계정의 함수가 계정 번호를 알려 줄 우리 서버 주소 (https, 예: https://<도메인>/api/accounts/aws/callback). 비면 기능 꺼짐 - 번호를 직접 넣는다
+    aws_callback_url:str=Field("", alias="AWS_CALLBACK_URL")
 
     # MCP - 로컬 MCP 서버(features/mcp)가 부르는 REST 주소와 토큰. 토큰은 2단계(로그인)부터 쓴다
     wizard_api_url:str=Field("http://localhost:8081", alias="WIZARD_API_URL")

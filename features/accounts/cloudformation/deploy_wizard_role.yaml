@@ -10,6 +10,23 @@ Parameters:
   ExternalId:
     Type: String
     Description: Value generated and shown on the Deploy Wizard screen. Paste it as is
+  # 아래 둘은 퀵 생성 링크가 채운다 (서버가 콜백을 켠 때만). 비워 두면 함수를 만들지 않는다 - 번호는 화면에 직접 넣는다
+  CallbackUrl:
+    Type: String
+    Default: ''
+    MaxLength: 200
+    AllowedPattern: '^(https://[^\s\\]{1,190})?$'
+    Description: HTTPS address of Deploy Wizard that is told this account's number once. Leave empty to skip
+  SetupId:
+    Type: String
+    Default: ''
+    AllowedPattern: '^[0-9]{0,10}$'
+    Description: Setup number shown by Deploy Wizard. Leave empty to skip
+
+Conditions:
+  HasCallback: !And
+    - !Not [!Equals [!Ref CallbackUrl, '']]
+    - !Not [!Equals [!Ref SetupId, '']]
 
 Resources:
   DeployWizardTrustRole:
@@ -32,7 +49,7 @@ Resources:
         # 이 템플릿의 버전 - 권한을 바꿀 때마다 올린다 (features/accounts/services.py 의 TEMPLATE_VERSION 과 같아야 한다)
         # 배포 마법사가 이 값을 읽어 낮으면 "스택 업데이트 필요"를 띄운다
         - Key: template-version
-          Value: '8'
+          Value: '9'
       Policies:
         - PolicyName: DeployWizardPermissions
           PolicyDocument:
@@ -349,6 +366,70 @@ Resources:
       Tags:
         - Key: managed-by
           Value: deploy-wizard
+
+  # 스택이 만들어질 때 서버에 이 계정 번호를 한 번 알린다 (번호 입력을 없애려는 것). 알림은 힌트일 뿐이고 연결은 서버가 위 역할을 직접 assume 해 본 뒤에만 된다
+  # 알림이 실패해도 항상 SUCCESS 를 돌려준다 - 아니면 스택이 최대 1시간 걸린다. 삭제 때는 아무것도 보내지 않는다
+  DeployWizardCallbackRole:
+    Type: AWS::IAM::Role
+    Condition: HasCallback
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+
+  DeployWizardCallbackFunction:
+    Type: AWS::Lambda::Function
+    Condition: HasCallback
+    Properties:
+      Runtime: python3.12
+      Handler: index.handler
+      Role: !GetAtt DeployWizardCallbackRole.Arn
+      Timeout: 15
+      MemorySize: 128
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+      Code:
+        ZipFile: |
+          import json
+          import urllib.request
+          import cfnresponse
+
+          def handler(event, context):
+              try:
+                  if event.get('RequestType') != 'Delete':
+                      props = event['ResourceProperties']
+                      body = json.dumps({
+                          'setup_id': int(props['SetupId']),
+                          'external_id': props['ExternalId'],
+                          'account_id': context.invoked_function_arn.split(':')[4],
+                      }).encode()
+                      req = urllib.request.Request(props['CallbackUrl'], data=body, headers={'Content-Type': 'application/json'}, method='POST')
+                      urllib.request.urlopen(req, timeout=8).read()
+              except Exception as e:
+                  print('callback failed: ' + type(e).__name__)
+              cfnresponse.send(event, context, cfnresponse.SUCCESS, {})
+
+  DeployWizardCallback:
+    Type: AWS::CloudFormation::CustomResource
+    Condition: HasCallback
+    # 역할이 다 만들어진 뒤에 알린다 - 서버가 곧바로 assume 해 보기 때문
+    DependsOn:
+      - DeployWizardTrustRole
+    Properties:
+      ServiceToken: !GetAtt DeployWizardCallbackFunction.Arn
+      CallbackUrl: !Ref CallbackUrl
+      SetupId: !Ref SetupId
+      ExternalId: !Ref ExternalId
 
 Outputs:
   RoleArn:

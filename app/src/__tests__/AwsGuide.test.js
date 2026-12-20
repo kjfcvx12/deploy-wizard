@@ -525,6 +525,22 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
     expect(check()).toBeDisabled()
   })
 
+  test('auto_connect 설정: 번호를 비워 두고도 연결 확인이 열리고, 번호 없이(null) 서버에 묻는다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    await guide({ setup: { ...QSETUP, auto_connect: true } })
+    expect(screen.getByText('AWS 계정 번호 (비워 둬도 됩니다)')).toBeTruthy()
+    expect(check()).not.toBeDisabled()
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 AWS에서 만들기' }))
+    expect(Linking.openURL).toHaveBeenCalledWith(QUICK)
+    expect(accountApi.connectAws).toHaveBeenCalledWith(7, null)
+  })
+
+  test('auto_connect 설정이어도 번호를 반쯤 넣었으면 확인이 잠긴다', async () => {
+    await guide({ setup: { ...QSETUP, auto_connect: true } })
+    await fireEvent.changeText(number(), '1234')
+    expect(check()).toBeDisabled()
+  })
+
   test('열기가 거부되면 그 단계 안에 알린다', async () => {
     Linking.openURL.mockRejectedValueOnce(new Error('x'))
     await guide({ setup: QSETUP })
