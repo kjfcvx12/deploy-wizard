@@ -6,6 +6,8 @@ from pathlib import Path, PurePosixPath
 
 from fastapi import HTTPException, status
 
+from shared.masking import mask_text
+
 from features.repos.scheme import Repo_App, Repo_Detect
 from features.repos.services import Repo_Service, EXCLUDE_FILES
 from features.stacks.scan import Stack_Scan_Service
@@ -331,4 +333,4 @@ class Stack_Service:
 
         except Exception as e:
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"빌드용 복사본 만들기 실패 :{e}")
+                                detail=f"빌드용 복사본 만들기 실패 :{mask_text(str(e))[:200]}")

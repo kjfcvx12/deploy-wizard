@@ -19,7 +19,7 @@ describe('deploys 상수', () => {
 
   test('STATUS_LABEL', () => {
     expect(STATUS_LABEL.needs_input).toBe('입력 필요')
-    expect(STATUS_LABEL.running).toBe('정상')
+    expect(STATUS_LABEL.running).toBe('실행 중')
     expect(Object.keys(STATUS_LABEL)).toHaveLength(14)
   })
 

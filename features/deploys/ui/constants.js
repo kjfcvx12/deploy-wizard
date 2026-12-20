@@ -20,7 +20,7 @@ export const STATUS_LABEL = {
   provisioning_db: 'DB 준비 중',
   needs_input: '입력 필요',
   deploying: '배포 중',
-  running: '정상',
+  running: '실행 중',
   failed: '실패',
   stopped: '멈춤',
   deleting: '삭제 중',

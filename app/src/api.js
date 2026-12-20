@@ -211,6 +211,8 @@ export const explainApi = {
 
 // features/accounts/router.py 와 1:1 (웹 features/accounts/ui/api.js 와 같은 주소·본문)
 export const accountApi = {
+  // 서버의 AWS 계정으로 연결 없이 배포해도 되는가 - { allowed: bool } (끔 모드는 항상 true)
+  getServerAws: () => request('/api/accounts/server-aws'),
   // 연결 블록 - AWS 계정 하나 + GitHub 설치 하나
   getConnections: () => request('/api/accounts/connections'),
   createConnection: (label) => request('/api/accounts/connections', { method: 'POST', body: { label } }),

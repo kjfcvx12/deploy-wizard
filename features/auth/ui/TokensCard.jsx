@@ -214,7 +214,7 @@ export default function TokensCard() {
         <fieldset className="token-fields" disabled={busy || issued !== null}>
           <div className="token-field">
             <label htmlFor="token-name">이름</label>
-            <input id="token-name" type="text" value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
+            <input id="token-name" type="text" maxLength={50} value={name} onChange={(e) => setName(e.target.value)} autoComplete="off" />
           </div>
           <div className="token-field">
             <label htmlFor="token-days">기간 (일)</label>

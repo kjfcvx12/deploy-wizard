@@ -200,7 +200,7 @@ describe('로그인 화면 (네이티브)', () => {
   test('login_available:false 면 버튼 없이 설정 안내', async () => {
     authApi.getConfig.mockResolvedValue({ ...ON, login_available: false })
     await render(<RootLayout />)
-    expect(await screen.findByText('이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).')).toBeTruthy()
+    expect(await screen.findByText('이 서버는 아직 로그인이 설정되지 않았습니다. 서버 운영자에게 알려 주세요.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: BUTTON })).toBeNull()
     expect(screen.queryByText('로그인하지 않고 계속')).toBeNull()
     // 설명할 소개 글이 없으니 ? 도 없다 (경고 글은 그대로 보인다)

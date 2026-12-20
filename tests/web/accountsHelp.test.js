@@ -22,7 +22,7 @@ test('버튼 이름은 도움말: <topic>, 닫기 이름은 도움말 닫기: <t
 
 test('옮긴 글은 앱과 같은 문장 그대로다', () => {
   assert.deepEqual(helpLines('blockPick'), ['선택한 블록이 새 배포에서 미리 골라집니다.'])
-  assert.deepEqual(helpLines('awsNone'), ['이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.'])
+  assert.deepEqual(helpLines('awsNone'), ['이 블록은 아직 AWS 연결 전입니다. 이 서버에서는 AWS 계정을 연결해야 이 블록으로 배포할 수 있습니다 (서버 운영자가 허락한 사용자만 연결 없이 배포할 수 있습니다).'])
   assert.deepEqual(helpLines('githubNone'), ['이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.'])
   assert.deepEqual(helpLines('awsNoRole'), ['역할 미등록 — 스택을 만들고 RoleArn을 넣으면 연결됩니다'])
   assert.match(helpLines('page')[0], /^블록 하나에 AWS 계정 하나와 GitHub 하나를 묶어 연결합니다\./)
@@ -34,7 +34,7 @@ test('블록이 없을 때만 소개 도움말에 시작 안내가 붙는다', (
   const empty = helpLines('page', true)
   assert.equal(empty.length, 2)
   assert.match(empty[1], /^아직 블록이 없습니다 — 위 \[＋ 블록 추가\]로 시작하세요\./)
-  assert.match(empty[1], /public 레포는 개발용 계정으로 배포됩니다\.$/)
+  assert.match(empty[1], /GitHub 연결은 private 레포를 쓸 때 필요합니다\.$/)
   // 다른 항목은 empty 여도 그대로
   assert.deepEqual(helpLines('blockPick', true), helpLines('blockPick', false))
 })

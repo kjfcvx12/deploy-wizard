@@ -8,7 +8,7 @@ export const HELP_TOPICS = {
     title: '계정 연결',
     lines: ['블록 하나에 AWS 계정 하나와 GitHub 하나를 묶어 연결합니다. 한 번 연결해 두면 그 블록으로 몇 개든 배포할 수 있어 보통 블록 하나면 충분합니다. 다른 AWS 계정에도 배포할 때만 블록을 추가하세요.'],
     // 블록이 하나도 없을 때만 덧붙는 문단
-    extraLines: ['아직 블록이 없습니다 — 위 [＋ 블록 추가]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다.'],
+    extraLines: ['아직 블록이 없습니다 — 위 [＋ 블록 추가]로 시작하세요. 배포하려면 AWS 계정 연결이 필요하고, GitHub 연결은 private 레포를 쓸 때 필요합니다.'],
   },
   blockPick: {
     topic: '블록 선택',
@@ -18,7 +18,7 @@ export const HELP_TOPICS = {
   awsNone: {
     topic: 'AWS 연결 전',
     title: 'AWS 연결 전',
-    lines: ['이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.'],
+    lines: ['이 블록은 아직 AWS 연결 전입니다. 이 서버에서는 AWS 계정을 연결해야 이 블록으로 배포할 수 있습니다 (서버 운영자가 허락한 사용자만 연결 없이 배포할 수 있습니다).'],
   },
   awsNoRole: {
     topic: 'AWS 역할 미등록',
