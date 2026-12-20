@@ -1,3 +1,4 @@
+import re
 import sys
 import time
 import argparse
@@ -169,8 +170,9 @@ def scenario_normal(report:Report, dev_session:boto3.Session, server_session:bot
         except Exception as e:
             report.add("ECR 푸시", False, mask_text(str(e))[:300])
 
-        if any("password" in line.lower() for line in lines):
-            report.add("로그에 비밀번호 글자가 없음", False, "password 가 로그에 보임")
+        # docker 가 스스로 찍는 두 줄(--password-stdin, 평문 저장 경고)은 값이 없는 안내라 빼고 본다
+        leaked=[line for line in lines if "password" in line.lower() and "--password-stdin" not in line and "stored unencrypted" not in line]
+        report.add("로그에 비밀번호 값이 없음", not leaked, "; ".join(leaked)[:200])
     finally:
         Remote_Builder.services_builder_close(PROBE_D_ID)
         check_leftovers(report, server_session, instance_id, job_id, "정상 빌드 뒤")
@@ -196,12 +198,14 @@ def scenario_malicious(report:Report, server_session:boto3.Session) -> None:
             instance_id=job.instance_id
 
         text="\n".join(lines)
-        report.add("메타데이터(IMDS) 가 막힘", "PROBE-IMDS-BLOCKED" in text and "PROBE-IMDS-REACHABLE" not in text)
-        report.add("메타데이터 토큰(IMDSv2) 도 막힘", "PROBE-IMDSV2-BLOCKED" in text and "PROBE-IMDSV2-REACHABLE" not in text)
+        # buildkit 은 RUN 명령 줄(#5 [2/6] RUN ...)에도 같은 글자를 찍으므로, 시각이 붙은 출력 줄(#5 0.258 글자)만 본다
+        marks={m.group(1) for m in (re.match(r"^#\d+ \d+\.\d+ (PROBE-[A-Z0-9-]+)\s*$", line) for line in lines) if m}
+        report.add("메타데이터(IMDS) 가 막힘", "PROBE-IMDS-BLOCKED" in marks and "PROBE-IMDS-REACHABLE" not in marks, ", ".join(sorted(marks)))
+        report.add("메타데이터 토큰(IMDSv2) 도 막힘", "PROBE-IMDSV2-BLOCKED" in marks and "PROBE-IMDSV2-REACHABLE" not in marks)
         found=[word for word in FORBIDDEN_IN_ENV if word in text]
         report.add("RUN 의 env 출력에 서버 비밀·서명 주소가 없음", not found, ", ".join(found))
-        report.add("docker.sock 이 컨테이너에 보이는지 (기록)", None, "보임" if "PROBE-SOCK-VISIBLE" in text else "안 보임")
-        report.add("호스트 파일(/var/lib/cloud)이 컨테이너에 보이는지 (기록)", None, "보임" if "PROBE-HOSTFS-VISIBLE" in text else "안 보임")
+        report.add("docker.sock 이 컨테이너에 보이는지 (기록)", None, "보임" if "PROBE-SOCK-VISIBLE" in marks else "안 보임")
+        report.add("호스트 파일(/var/lib/cloud)이 컨테이너에 보이는지 (기록)", None, "보임" if "PROBE-HOSTFS-VISIBLE" in marks else "안 보임")
     finally:
         Remote_Builder.services_builder_close(PROBE_D_ID)
         check_leftovers(report, server_session, instance_id, job_id, "악의적 폴더 뒤")

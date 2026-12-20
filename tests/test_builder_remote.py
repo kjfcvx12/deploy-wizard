@@ -1031,3 +1031,14 @@ def test_presign_uses_regional_endpoint(monkeypatch):
 
     assert url.startswith("https://probe-bucket.s3.ap-northeast-2.amazonaws.com/jobs/abc123/step-1.json?")
     assert "X-Amz-Credential=AKIAEXAMPLE%2F" in url and "ap-northeast-2%2Fs3%2Faws4_request" in url
+
+
+# 실패 결과가 왔는데 인스턴스가 꺼지는 중이면 빌더 문제 (Builder_Unavailable) - 사용자 코드 탓으로 자가수정에 들어가지 않는다
+def test_remote_failed_result_with_dead_instance_is_unavailable(aws, tmp_path, monkeypatch):
+    aws.run.add(("docker", "build"), ["killed"], 1)
+    Remote_Builder.services_builder_open(D_ID, aws.server)
+    monkeypatch.setattr(Remote_Builder, "builder_instance_state", staticmethod(lambda job: "shutting-down"))
+
+    with pytest.raises(Builder_Unavailable) as error:
+        Remote_Builder.services_builder_build(D_ID, make_app(tmp_path), "dw-7:abc", "official")
+    assert "빌드 도중 꺼졌어요" in str(error.value) or "중간에 멈췄어요" in str(error.value)
