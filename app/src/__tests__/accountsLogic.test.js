@@ -53,14 +53,14 @@ describe('isHttps', () => {
 })
 
 describe('알림 문장 (웹과 같은 글)', () => {
-  test('GitHub 확인 - 저장소 이름이 보일 때', () => {
+  test('GitHub 확인 - 저장소 수만 보이고 이름 목록은 없다', () => {
     expect(githubCheckNotice({ account_login: 'octo', repository_count: 2, repositories: ['a', 'b'] }))
-      .toBe('GitHub 연결 확인됨 — octo · 레포 2개에 접근할 수 있습니다 (a, b)')
+      .toBe('GitHub 연결 확인됨 — octo · 레포 2개에 접근할 수 있습니다')
   })
 
-  test('GitHub 확인 - 보인 것보다 많으면 외', () => {
+  test('GitHub 확인 - 많아도 수만', () => {
     expect(githubCheckNotice({ account_login: 'octo', repository_count: 30, repositories: ['a', 'b'] }))
-      .toBe('GitHub 연결 확인됨 — octo · 레포 30개에 접근할 수 있습니다 (a, b 외)')
+      .toBe('GitHub 연결 확인됨 — octo · 레포 30개에 접근할 수 있습니다')
   })
 
   test('GitHub 확인 - 저장소 0개', () => {

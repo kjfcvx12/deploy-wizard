@@ -214,7 +214,7 @@ describe('GitHub 상자 - 연결됨', () => {
     await waitFor(() => expect(setNotice).toHaveBeenLastCalledWith(githubCheckNotice(CHECK)))
     expect(accountApi.checkGithub).toHaveBeenCalledTimes(1)
     expect(accountApi.checkGithub).toHaveBeenCalledWith(5)
-    expect(setNotice.mock.calls.at(-1)[0]).toBe('GitHub 연결 확인됨 — kjfcvx12 · 레포 7개에 접근할 수 있습니다 (a, b 외)')
+    expect(setNotice.mock.calls.at(-1)[0]).toBe('GitHub 연결 확인됨 — kjfcvx12 · 레포 7개에 접근할 수 있습니다')
   })
 
   test('연결 확인이 400 이면 서버 메시지를 보이고 버튼을 푼다', async () => {

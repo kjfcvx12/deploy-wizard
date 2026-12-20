@@ -1,11 +1,9 @@
 // 계정 연결 화면의 알림 문장 - 웹 AccountsPage.jsx 의 announceGithub / announceAws / cleanupTemplateFiles 와 같은 글
 
-// GitHub 연결 확인 결과 (접근 가능한 저장소 수와 이름)
-export const githubCheckNotice = (check) => {
-  const more = check.repository_count > check.repositories.length ? ' 외' : ''
-  const names = check.repositories.length > 0 ? ` (${check.repositories.join(', ')}${more})` : ''
-  return `GitHub 연결 확인됨 — ${check.account_login} · 레포 ${check.repository_count}개에 접근할 수 있습니다${names}`
-}
+// GitHub 연결 확인 결과 (접근 가능한 저장소 수만 - 이름 목록은 보여주지 않는다)
+export const githubCheckNotice = (check) => (
+  `GitHub 연결 확인됨 — ${check.account_login} · 레포 ${check.repository_count}개에 접근할 수 있습니다`
+)
 
 // AWS 연결 확인됨 (계정 정보 + 템플릿 상태)
 export const awsVerifiedNotice = (account, state) => (
