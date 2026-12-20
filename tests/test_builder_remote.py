@@ -1015,3 +1015,19 @@ def test_remote_push_instance_death_deletes_password_step(aws, tmp_path, monkeyp
     assert key in aws.delete_log and key not in aws.http.objects
     assert PW not in str(error.value) and PW not in error.value.output and not any(PW in line for line in got)
     assert all(PW.encode() not in data for k, _, data in aws.put_log if k!=key)
+
+
+# 서명 주소는 리전 주소여야 한다 - 전역 주소(s3.amazonaws.com)로 만들면 S3 가 400 (리전이 틀림) 으로 거절한다 (2026-12-20 실제 시험에서 발견)
+def test_presign_uses_regional_endpoint(monkeypatch):
+    import boto3
+    from features.builds.remote_job import Builder_Job, Builder_Store
+    from shared.settings import settings
+
+    monkeypatch.setattr(settings, "builder_bucket", "probe-bucket")
+    session=boto3.Session(aws_access_key_id="AKIAEXAMPLE", aws_secret_access_key="secret", aws_session_token="token", region_name="ap-northeast-2")
+    job=Builder_Job(1, "abc123", session, job_session=session)
+
+    url=Builder_Store.store_presign(job, "jobs/abc123/step-1.json", "GET")
+
+    assert url.startswith("https://probe-bucket.s3.ap-northeast-2.amazonaws.com/jobs/abc123/step-1.json?")
+    assert "X-Amz-Credential=AKIAEXAMPLE%2F" in url and "ap-northeast-2%2Fs3%2Faws4_request" in url

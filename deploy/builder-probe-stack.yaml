@@ -1,8 +1,10 @@
 AWSTemplateFormatVersion: '2010-09-09'
 Description: Deploy Wizard remote builder PROBE stack - throwaway copy of the builder resources of server-stack.yaml, with a probe role (same permissions as the server role) that only the operator IAM user can assume. Delete after the test.
 
-# 서버 스택(deploy/server-stack.yaml)이 내려가 있을 때 원격 빌더를 실제 AWS 에서 시험하려고 만든 임시 스택이다 (scripts/builder_probe.py).
-# 서버 역할(ServerRole) 대신 ProbeServerRole 을 둔다 - 권한 문장은 서버 스택의 것을 그대로 복사했다. 서버 스택의 빌더 문장을 고치면 여기도 같이 고친다 (tests/test_builder_probe_stack.py 가 같은지 본다).
+# Temporary stack for testing the remote builder on real AWS while deploy/server-stack.yaml is not deployed (scripts/builder_probe.py).
+# ProbeServerRole stands in for the server role. Its permission statements are copied verbatim from the server stack;
+# if the builder statements there change, change them here too (tests/test_builder_probe_stack.py checks they are equal).
+# Keep this file ASCII only: the AWS CLI on Windows reads it with the cp949 codec.
 
 Parameters:
   OperatorArn:
