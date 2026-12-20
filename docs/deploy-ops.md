@@ -84,10 +84,27 @@
 - [ ] (퀵 생성을 쓸 때) 운영자가 자기 세션으로 `python scripts/publish_template.py --yes` 를 한 번 실행하고 출력된 `AWS_TEMPLATE_URL` 을 `.env` 에 넣는다 (실제 AWS 미검증). 이 스크립트를 돌리는 쪽에 `s3:CreateBucket`, `s3:PutBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketPolicy`, `s3:PutObject` 가 필요하다 - 서버의 인스턴스 역할에는 **필요 없다** (운영자 본인 세션에서 실행). 계정 수준 S3 퍼블릭 액세스 차단 설정이 켜져 있으면 `put_bucket_policy` 가 실패하니 그 설정을 먼저 확인한다
 - [x] (2026-12-15 서버 도메인에서 연결 성공, G 항목별 확인은 아님) GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
 - [ ] **남의 레포를 서버에서 빌드한다.** `BUILDER=local` 이면 사용자 Dockerfile 이 서버와 같은 호스트에서 돈다 → 서버 역할 권한 최소화, 비밀값은 파일이 아닌 SSM, Docker 소켓은 서버 프로세스만 접근. 별도 인스턴스로 분리하는 `BUILDER=remote` 는 코드·스택이 있고(2026-12-20) 실제 AWS 시험이 남았다 - 위 "원격 빌더 켜기"
-- [ ] 갤러리: 프록시·ALB 뒤라면 `TRUSTED_PROXY_HEADER` 를 설정하고 프록시가 그 헤더를 덮어쓰는지 확인 (위 표). 운영자 스크립트 `python scripts/gallery_admin.py` 는 운영 DB 에서 실제로 돌려 본 적이 없다
+- [ ] 갤러리: 프록시·ALB 뒤라면 `TRUSTED_PROXY_HEADER` 를 설정하고 프록시가 그 헤더를 덮어쓰는지 확인 (위 표, 확인 방법은 "비용 안전장치와 프록시 확인"). 운영자 스크립트 `python scripts/gallery_admin.py` 는 운영 DB 에서 실제로 돌려 본 적이 없다
 - [x] (2026-12-15) 백업: `data/wizard.db` 매일 S3 업로드(`deploy/backup-db.sh`, 타이머 03:30 KST, 30일 보관) - 복원 시험은 사본으로 확인. **키(`SECRET_KEY`·`BLIND_INDEX_KEY`)는 DB 백업에 없으니 서버 밖에 따로 보관해야 한다 (소유자 작업, 아직 안 함)**
-- [ ] 비용 안전장치: AWS Budgets 알림, `scripts/session_end.py` 운영 방식 정리
+- [ ] 비용 안전장치: AWS Budgets 알림 (명령은 위 "비용 안전장치와 프록시 확인"), `session_end.py` 는 개발 세션용이고 운영 서버는 시작 때 정리·빌더 타이머가 대신한다
 - [ ] FCM V1 키를 EAS 에 등록, 앱 production 빌드
+
+## 비용 안전장치와 프록시 확인 (소유자가 서버에서 한 번)
+
+**AWS Budgets 알림** - 예상 밖의 요금을 하루 안에 알아채기 위한 것이다. 서버 계정에서 소유자 세션으로 한 번 만든다 (요금은 나가지 않는다):
+```bash
+aws budgets create-budget --account-id <계정번호> \
+  --budget '{"BudgetName":"deploy-wizard-monthly","BudgetLimit":{"Amount":"50","Unit":"USD"},"TimeUnit":"MONTHLY","BudgetType":"COST"}' \
+  --notifications-with-subscribers '[{"Notification":{"NotificationType":"ACTUAL","ComparisonOperator":"GREATER_THAN","Threshold":80,"ThresholdType":"PERCENTAGE"},"Subscribers":[{"SubscriptionType":"EMAIL","Address":"<알림 받을 메일>"}]}]'
+```
+금액과 메일은 소유자가 정한다. 이 호출은 `docs/aws-notes.md` 에 확인된 시그니처가 아니므로 처음 돌릴 때 `aws budgets create-budget help` 로 모양을 대조한다. 서버 쪽 안전장치는 이미 있다: 시작 때 빌더 인스턴스 정리, 빌더 자체 종료 타이머, `session_end.py`.
+
+**프록시 헤더** - `deploy/Caddyfile` 이 `X-Forwarded-For` 를 실제 접속 주소로 덮어쓰고 `check_prod_ready.py` 가 `TRUSTED_PROXY_HEADER` 가 비면 실패로 알려 준다. 서버에서 실제로 덮어쓰는지는 이렇게 본다 (갤러리 공개 목록은 분당 60회 상한이다):
+```bash
+# 헤더를 속여 보내도 같은 주소로 세어지면(61번째부터 429) 정상이다
+for i in $(seq 1 65); do curl -s -o /dev/null -w "%{http_code}\n" -H "X-Forwarded-For: 10.0.0.$i" https://<도메인>/api/gallery; done | sort | uniq -c
+```
+`200` 이 65번 모두 나오면 헤더를 덮어쓰지 않는 것이다 (Caddy 설정 확인). 갤러리 경로는 실제 공개 목록 주소에 맞춰 바꾼다.
 
 ## 알아 둘 것
 - **멀티 유저 전 필수 (M7 후속) - 새 DB 는 해결**: 배포 번호(`d_id`)로 만드는 DB 이름(`dw-db-<d_id>`·스냅샷·`deploy-wizard/db-<d_id>`)에 소유 구분이 없어, `DELETE /api/me` 뒤 번호가 다른 사람에게 다시 배정되면 AWS 에 남은 자원과 겹친다. `deploys` 표에 `sqlite_autoincrement` 를 넣어 새 DB 는 번호를 다시 쓰지 않는다. 이미 있는 옛 `wizard.db` 는 표를 다시 만들 때까지 재사용될 수 있다. 운영 서버는 새 DB 로 시작하므로 해당 없음 (`milestones.md` M7).

@@ -3,7 +3,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
 
-from check_prod_ready import check_prod_env
+from check_prod_ready import check_prod_env, check_prod_notes
 
 DOMAIN="deploy-wizard.duckdns.org"
 
@@ -76,3 +76,18 @@ def test_cors_host_mismatch_flagged():
     env=good_env()
     env["CORS_ORIGINS"]="https://other.example"
     assert flagged(env, "CORS_ORIGINS")
+
+
+# BUILDER=local(기본)이면 알려 주기만 한다 - 점검 실패로 만들지 않는다
+def test_local_builder_is_a_note_not_a_problem():
+    env=good_env()
+    assert check_prod_env(env, DOMAIN) == []
+    assert any("BUILDER=local" in note for note in check_prod_notes(env))
+
+
+def test_remote_builder_needs_its_stack_outputs():
+    env={**good_env(), "BUILDER": "remote", "BUILDER_BUCKET": "b"}
+    notes=check_prod_notes(env)
+    assert any("BUILDER_LAUNCH_TEMPLATE_ID" in note and "BUILDER_JOB_ROLE_ARN" in note for note in notes)
+    full={**env, "BUILDER_LAUNCH_TEMPLATE_ID": "lt-1", "BUILDER_JOB_ROLE_ARN": "arn:aws:iam::1:role/DeployWizardBuilderJob"}
+    assert check_prod_notes(full) == []

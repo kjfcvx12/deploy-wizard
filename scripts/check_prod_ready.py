@@ -60,6 +60,21 @@ def check_prod_env(env: dict[str, str], domain: str) -> list[str]:
     return problems
 
 
+# 막지는 않지만 알아 둘 점 - 통과해도 함께 출력한다 (소유자가 정할 일)
+def check_prod_notes(env: dict[str, str]) -> list[str]:
+    notes: list[str]=[]
+    builder=(env.get("BUILDER") or "local").strip().lower()
+
+    if builder != "remote":
+        notes.append("BUILDER=local 입니다. 남의 레포의 Dockerfile 이 서버와 같은 호스트에서 돕니다. 사용자를 늘리기 전에 BUILDER=remote 로 분리할지 정하세요 (docs/deploy-ops.md '원격 빌더 켜기').")
+    else:
+        missing=[key for key in ("BUILDER_BUCKET", "BUILDER_LAUNCH_TEMPLATE_ID", "BUILDER_JOB_ROLE_ARN") if not (env.get(key) or "").strip()]
+        if missing:
+            notes.append(f"BUILDER=remote 인데 {', '.join(missing)} 가 비어 있습니다 (스택 출력값으로 채우세요).")
+
+    return notes
+
+
 # .env 를 파일 그대로 읽어 점검하고 결과를 출력한다
 def main() -> int:
     parser=argparse.ArgumentParser(description="운영 .env 점검")
@@ -69,14 +84,19 @@ def main() -> int:
 
     env={key: (value or "") for key, value in dotenv_values(args.env_file).items()}
     problems=check_prod_env(env, args.domain)
+    notes=check_prod_notes(env)
 
     if not problems:
         print("통과  운영 .env 점검에서 문제가 없습니다.")
+        for note in notes:
+            print(f"  참고: {note}")
         return 0
 
     print("실패  운영 .env 에 고칠 곳이 있습니다.")
     for problem in problems:
         print(f"  - {problem}")
+    for note in notes:
+        print(f"  참고: {note}")
     return 1
 
 
