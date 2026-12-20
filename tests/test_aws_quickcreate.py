@@ -439,3 +439,30 @@ def test_template_user_visible_text_is_ascii():
     bad=[(number, line) for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1)
          if not line.strip().startswith("#") and any(ord(char) > 127 for char in line)]
     assert bad == []
+
+
+# 이미 역할이 저장된 계정의 AccessDenied 는 원인 후보 안내를 덧붙인다 - 신뢰 계정·ExternalId·번호 세 가지 (ARN 등록과 같은 문구)
+@pytest.mark.asyncio
+async def test_assume_denied_adds_cause_hint(aws, monkeypatch):
+    u_id=await user_on(monkeypatch)
+    headers=auth_header(u_id)
+    a_id, _=await account_create(aws, headers)
+
+    assert (await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)).status_code == 200
+
+    aws.assume_error=access_denied()
+    response=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": USER_ACCOUNT}, headers=headers)
+    detail=response.json()["detail"]
+
+    assert response.status_code == 400
+    assert "TrustedAwsAccountId" in detail and "ExternalId" in detail and "CREATE_COMPLETE" in detail
+    assert (await account_row(a_id))["last_error"] == detail.removeprefix("AWS 역할을 확인하지 못했습니다 :")
+
+
+# 접근 거부가 아닌 오류에는 안내를 붙이지 않는다
+def test_assume_error_text_no_hint_for_other_errors():
+    from features.accounts.services import Aws_Account_Service
+
+    other=ClientError({"Error": {"Code": "ValidationError", "Message": "bad arn"}}, "AssumeRole")
+    assert "TrustedAwsAccountId" not in Aws_Account_Service.services_aws_account_assume_error_text(other)
+    assert "TrustedAwsAccountId" in Aws_Account_Service.services_aws_account_assume_error_text(access_denied())

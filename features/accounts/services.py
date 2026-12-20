@@ -127,6 +127,8 @@ MESSAGE_ROLE_PROBE_FAILED="역할이 ExternalId 를 요구하는지 확인하지
 ROLE_ASSUME_DENIED_CODES=("AccessDenied", "AccessDeniedException")
 # 첫 assume 의 확정 거절 - 위 거절 코드에 더해 STS 가 형식이 틀린 ARN 을 돌려주는 ValidationError (관문의 시험 assume 은 위 코드만 증거로 친다)
 ROLE_ASSUME_REJECTED_CODES=ROLE_ASSUME_DENIED_CODES + ("ValidationError",)
+# 역할 전환이 거부됐을 때 붙이는 안내 - 신뢰 계정·ExternalId·역할 없음은 AWS 가 같은 문구로 거절하므로 사용자가 원인을 가를 수 있게 세 가지를 모두 적는다
+MESSAGE_ASSUME_DENIED_HINT=" / 확인할 것 - (1) 스택의 TrustedAwsAccountId 가 화면에 보인 서버 계정 번호와 같은지 (2) 스택의 ExternalId 가 이 블록 화면에 보인 값과 같은지 (다른 블록이나 예전 링크로 만들었다면 다릅니다) (3) 입력한 번호가 스택을 만든 AWS 계정인지, 스택이 CREATE_COMPLETE 인지"
 MESSAGE_ROLE_ASSUME_UNKNOWN="역할을 확인하는 중 AWS 가 일시적으로 응답하지 못했습니다. 연결은 바꾸지 않았습니다. 잠시 뒤 다시 시도하세요"
 # 켬 모드에서 verified 가 아닌 계정은 새 작업(배포·갱신·템플릿 정리)에 쓰지 않는다 - 멈춤·삭제만 전에 확인된 적 있는 계정에 한해 예외 (build_session 의 cleanup)
 MESSAGE_AWS_NOT_VERIFIED="이 AWS 계정 연결이 확인되지 않은 상태입니다. 연결 화면에서 [다시 확인]을 눌러 확인한 뒤 다시 시도하세요"
@@ -497,6 +499,17 @@ class Aws_Account_Service:
         return MESSAGE_ROLE_NO_EXTERNAL_ID, True
 
 
+    # 역할 전환 실패 문구 - 토큰을 가린 뒤, 접근 거부면 원인 후보 안내를 덧붙인다
+    @staticmethod
+    def services_aws_account_assume_error_text(e:Exception) -> str:
+        masked=mask_text(str(e))
+
+        if isinstance(e, ClientError) and e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
+            return masked + MESSAGE_ASSUME_DENIED_HINT
+
+        return masked
+
+
     # 역할 ARN 등록 + 검증 - 사용자가 CFN 스택을 만들고 나온 ARN을 붙여넣었을 때. 남의 계정은 AssumeRole 전에 404
     # 켬 모드에서는 assume 이 된 뒤 위 관문도 통과해야 verified. 실패한 역할은 저장하지 않고(같은 ARN 의 재확인이면 invalid 표시만), 확인 못 한 일시 오류는 503 으로 아무것도 안 바꾼다
     # probe=True(계정 번호로 연결할 때): 확인된 역할이 아직 없는 행(role_arn 없음)에서 첫 assume 이 AccessDenied 면 스택이 아직 안 만들어졌거나 번호가 틀린 것 - 아무것도 기록하지 않고 지금 행을 그대로 돌려준다 (화면이 다시 확인한다)
@@ -536,7 +549,7 @@ class Aws_Account_Service:
                 if probe and account.role_arn is None and isinstance(e, ClientError) and e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES:
                     return account
 
-                masked=mask_text(str(e))
+                masked=Aws_Account_Service.services_aws_account_assume_error_text(e)
 
                 if settings.auth_enabled:
                     # 켬 모드 - 붙인 역할은 관문을 거치기 전에는 저장하지 않는다. 확정 거절(AccessDenied·형식 오류)이 아니면(스로틀·만료·5xx) 확인 못 한 것이라 아무것도 바꾸지 않는다

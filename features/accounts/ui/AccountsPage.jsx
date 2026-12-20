@@ -98,9 +98,7 @@ export default function AccountsPage() {
   const announceGithub = async (g_id) => {
     try {
       const check = await accountsApi.checkGithub(g_id)
-      const more = check.repository_count > check.repositories.length ? ' 외' : ''
-      const names = check.repositories.length > 0 ? ` (${check.repositories.join(', ')}${more})` : ''
-      setNotice(`GitHub 연결 확인됨 — ${check.account_login} · 레포 ${check.repository_count}개에 접근할 수 있습니다${names}`)
+      setNotice(`GitHub 연결 확인됨 — ${check.account_login} · 레포 ${check.repository_count}개에 접근할 수 있습니다`)
     } catch (e) {
       setError(e.message)
     }
