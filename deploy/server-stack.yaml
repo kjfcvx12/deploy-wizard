@@ -23,6 +23,13 @@ Parameters:
     Type: String
     Default: t3.medium
     Description: EC2 instance type of the throwaway build instances (x86_64)
+  BackupBucketName:
+    Type: String
+    Default: ''
+    Description: Name of the DB backup bucket. Empty = deploy-wizard-backup-<account>-<region>. The bucket is kept (Retain) when the stack is deleted, so a new stack in the same account must pass a NEW name (for example deploy-wizard-backup-2-<account>-<region>)
+
+Conditions:
+  HasBackupBucketName: !Not [!Equals [!Ref BackupBucketName, '']]
 
 Resources:
   ServerRole:
@@ -121,7 +128,7 @@ Resources:
     DeletionPolicy: Retain
     UpdateReplacePolicy: Retain
     Properties:
-      BucketName: !Sub deploy-wizard-backup-${AWS::AccountId}-${AWS::Region}
+      BucketName: !If [HasBackupBucketName, !Ref BackupBucketName, !Sub 'deploy-wizard-backup-${AWS::AccountId}-${AWS::Region}']
       PublicAccessBlockConfiguration:
         BlockPublicAcls: true
         BlockPublicPolicy: true
