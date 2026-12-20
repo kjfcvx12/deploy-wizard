@@ -556,7 +556,11 @@ async def test_stop_response_shows_fresh_database_state(client, monkeypatch):
     async def fake_express_delete(session, service_arn):
         return None
 
+    # 응답을 읽을 때까지 가짜 스냅샷을 붙잡아 둔다 - 바쁜 PC 에서 백그라운드 작업이 응답보다 먼저 끝나 시험이 흔들리던 것을 막는다
+    release=asyncio.Event()
+
     async def fake_stop(db, session, deploy, buffer_add=None):
+        await release.wait()
         await Database_Crud.crud_database_update(db, deploy.d_id, {"state": "snapshotted", "snapshot_id": "dw-stop-1-s"})
         await db.commit()
         return "dw-stop-1-s"
@@ -571,6 +575,7 @@ async def test_stop_response_shows_fresh_database_state(client, monkeypatch):
 
     # 응답은 DB 를 기다리지 않는다 - 멈추는 중(snapshotting)으로 보이고, 끝나면 snapshotted
     assert body["status"] == "stopped" and body["database"]["state"] == "snapshotting"
+    release.set()
     await drain()
     assert (await get_row(d_id)).state == "snapshotted"
     assert (await client.get(f"/api/deploys/{d_id}")).json()["database"]["state"] == "snapshotted"
