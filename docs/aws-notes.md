@@ -389,7 +389,7 @@ botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemp
 
 ### 원격 빌더 실제 시험 결과 (2026-12-20, 개발 계정, 시험 전용 스택 `deploy-wizard-builder-probe`)
 
-서버 스택이 내려가 있어 `deploy/builder-probe-stack.yaml`(서버 역할 대신 `ProbeServerRole`, 권한 문장은 서버 스택에서 복사 - `tests/test_builder_probe_stack.py` 가 같은지 본다)로 시험하고 스택은 지웠다. `python scripts/builder_probe.py --yes`. 서버 스택 자체(서버 EC2 위에서 `BUILDER=remote`)는 **아직 시험하지 않았다**.
+서버 스택이 내려가 있어 `deploy/builder-probe-stack.yaml`(서버 역할 대신 `ProbeServerRole`, 권한 문장은 서버 스택에서 복사 - `tests/test_builder_probe_stack.py` 가 같은지 본다)로 시험하고 스택은 지웠다. `python scripts/builder_probe.py --yes`. 서버 스택 위의 시험은 같은 날 아래 "서버 스택 위 시험"에서 했다.
 
 통과한 것 (실제 AWS):
 - `RunInstances` 조건 키 통과: `ec2:LaunchTemplate` ArnEquals + `aws:RequestTag/*`, 보안 그룹·서브넷·볼륨·이미지 문장 모두 AccessDenied 없이 인스턴스가 켜졌다 (`ec2:IsLaunchTemplateResource` 를 `ec2:LaunchTemplate` 으로 바꾼 판단이 맞았다).
@@ -403,10 +403,12 @@ botocore 로 확인한 모양 (2026-12-20): `RunInstances` 입력에 `LaunchTemp
 1. **서명 주소가 전역 주소(`s3.amazonaws.com`)로 만들어져** S3 가 `AuthorizationQueryParametersError: the region 'ap-northeast-2' is wrong; expecting 'us-east-1'`(400)을 돌려주고, 인스턴스가 에이전트를 못 받아 꺼졌다. S3 클라이언트에 `region_name`·`endpoint_url=https://s3.<리전>.amazonaws.com`·가상 호스트 주소 방식을 준다 (`remote_job.py` `store_client`, 시험 `test_presign_uses_regional_endpoint`).
 2. **빌드 중 인스턴스를 강제로 끄면 사용자 빌드 실패(`명령 실패 (exit 1) :docker build`)로 보였다** - 꺼지는 인스턴스에서 에이전트가 죽어 가는 docker 의 실패를 올리고 죽는다. 빌더 문제가 아니라 사용자 Dockerfile 탓으로 읽혀 자가수정으로 들어갈 뻔했다. 빌드·설정 읽기 단계의 실패 결과에 인스턴스가 `shutting-down` 등이면 `Builder_Unavailable`("빌드 인스턴스가 빌드 도중 꺼졌어요") (`builder_run_step`; 올리기 단계는 끝나면 스스로 끄는 설계라 제외).
 
+서버 스택 위 시험 (같은 날, `deploy/server-stack.yaml` 의 ASCII·백업 버킷 이름만 바꾼 사본으로 스택 `deploy-wizard-server-test` 를 만들고 SSM 으로 서버 인스턴스에서 `builder_probe.py --on-server` 실행, 끝나 스택 삭제): 인스턴스 프로파일 자격이 서버 세션일 때 정상 빌드(83초)·악의적 폴더·강제 종료·빌더가 아닌 인스턴스(서버 자신) 끄기 거부(`UnauthorizedOperation`)·**버려진 작업(단계를 안 내면 `BUILDER_MAX_MINUTES`=2 에 맞춰 인스턴스가 스스로 꺼짐, 켠 지 154초)** 모두 통과 (25 통과 / 실패 0 / 기록 3). 원 템플릿 `deploy/server-stack.yaml` 은 이전 서버의 `Retain` 백업 버킷과 이름이 겹쳐 그대로는 새로 만들 수 없다 (`deploy-wizard-backup-<계정>-<리전>` 이 이미 있다) - 서버를 정식으로 다시 올릴 때 알아 둘 것. ECR 푸시는 서버 역할에 ECR 권한이 없어 이 시험에서 건너뛰었다 (PC 시험에서는 통과).
+
 확인하지 못한 것:
-- 서명 주소가 실제로 3600초 가는지(1시간 대기), `sleep <분>m; shutdown -h now` 90분 타이머, 90분짜리 작업.
+- 서명 주소가 실제로 3600초 가는지(1시간 대기), 90분 타이머 값 그대로(2분으로 줄여 타이머 동작은 확인), 90분짜리 작업.
 - `DOCKER-USER` 차단이 홉 제한 1(`HttpPutResponseHopLimit`)과 별개로 효과가 있는지 - 둘 다 켜져 있어 어느 쪽이 막았는지는 모른다.
-- 서버 스택 위에서(인스턴스 프로파일 자격) 같은 흐름, 동시 빌드(`BUILDER_MAX_RUNNING`), 큰 빌드 폴더, 실제 레포 빌드, Node/Python 외 빌드. 서버 시작 때 정리(`sweep`).
+- 동시 빌드(`BUILDER_MAX_RUNNING`), 큰 빌드 폴더, 실제 레포 빌드, Node/Python 외 빌드. 서버 시작 때 정리(`sweep`)와 서버 프로세스(`BUILDER=remote` 로 시작한 API) 위의 실제 배포 한 바퀴.
 - 시험 인스턴스 요금은 확인하지 않았다 (t3.medium 약 6분 × 4 + t3.nano 1분 미만, 센트 단위 추정).
 
 ## 비용
