@@ -1,0 +1,209 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Deploy Wizard remote builder PROBE stack - throwaway copy of the builder resources of server-stack.yaml, with a probe role (same permissions as the server role) that only the operator IAM user can assume. Delete after the test.
+
+# 서버 스택(deploy/server-stack.yaml)이 내려가 있을 때 원격 빌더를 실제 AWS 에서 시험하려고 만든 임시 스택이다 (scripts/builder_probe.py).
+# 서버 역할(ServerRole) 대신 ProbeServerRole 을 둔다 - 권한 문장은 서버 스택의 것을 그대로 복사했다. 서버 스택의 빌더 문장을 고치면 여기도 같이 고친다 (tests/test_builder_probe_stack.py 가 같은지 본다).
+
+Parameters:
+  OperatorArn:
+    Type: String
+    Description: ARN of the IAM user (or role) that runs scripts/builder_probe.py - the only principal that may assume the probe server role
+  LatestAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-x86_64
+  BuilderInstanceType:
+    Type: String
+    Default: t3.medium
+
+Resources:
+  ProbeServerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: DeployWizardProbeServer
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !Ref OperatorArn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: DeployWizardServerMinimal
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: WhoAmI
+                Effect: Allow
+                Action: sts:GetCallerIdentity
+                Resource: '*'
+              - Sid: AssumeUserRoles
+                Effect: Allow
+                Action: sts:AssumeRole
+                Resource: !Sub arn:${AWS::Partition}:iam::*:role/DeployWizard*
+              - Sid: BuilderDescribe
+                Effect: Allow
+                Action: ec2:DescribeInstances
+                Resource: '*'
+              - Sid: BuilderRunFromTemplate
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${BuilderLaunchTemplate}
+              - Sid: BuilderRunInstance
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    aws:RequestTag/managed-by: deploy-wizard
+                    aws:RequestTag/dw-role: builder
+                  ArnEquals:
+                    ec2:LaunchTemplate: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:launch-template/${BuilderLaunchTemplate}
+              - Sid: BuilderRunOtherResources
+                Effect: Allow
+                Action: ec2:RunInstances
+                Resource:
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:volume/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:network-interface/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:security-group/${BuilderSecurityGroup.GroupId}
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:subnet/*
+                  - !Sub arn:${AWS::Partition}:ec2:${AWS::Region}::image/*
+              - Sid: BuilderCreateTagsOnRun
+                Effect: Allow
+                Action: ec2:CreateTags
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    ec2:CreateAction: RunInstances
+              - Sid: BuilderTerminate
+                Effect: Allow
+                Action: ec2:TerminateInstances
+                Resource: !Sub arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*
+                Condition:
+                  StringEquals:
+                    ec2:ResourceTag/managed-by: deploy-wizard
+                    ec2:ResourceTag/dw-role: builder
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+
+  BuilderBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub deploy-wizard-builder-probe-${AWS::AccountId}-${AWS::Region}
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault:
+              SSEAlgorithm: AES256
+      LifecycleConfiguration:
+        Rules:
+          - Id: ExpireBuilderJobs
+            Status: Enabled
+            Prefix: jobs/
+            ExpirationInDays: 1
+            AbortIncompleteMultipartUpload:
+              DaysAfterInitiation: 1
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+
+  BuilderBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BuilderBucket
+      PolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: '*'
+            Action: s3:*
+            Resource:
+              - !GetAtt BuilderBucket.Arn
+              - !Sub ${BuilderBucket.Arn}/*
+            Condition:
+              Bool:
+                aws:SecureTransport: false
+
+  BuilderJobRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: DeployWizardProbeBuilderJob
+      MaxSessionDuration: 3600
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              AWS: !GetAtt ProbeServerRole.Arn
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: BuilderJobObjects
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: JobObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub ${BuilderBucket.Arn}/jobs/*
+              - Sid: JobList
+                Effect: Allow
+                Action: s3:ListBucket
+                Resource: !GetAtt BuilderBucket.Arn
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+
+  BuilderSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Deploy Wizard builder probe - no inbound rules
+      Tags:
+        - Key: managed-by
+          Value: deploy-wizard
+
+  BuilderLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Properties:
+      LaunchTemplateName: !Sub ${AWS::StackName}-builder
+      LaunchTemplateData:
+        ImageId: !Ref LatestAmiId
+        InstanceType: !Ref BuilderInstanceType
+        SecurityGroupIds:
+          - !GetAtt BuilderSecurityGroup.GroupId
+        InstanceInitiatedShutdownBehavior: terminate
+        MetadataOptions:
+          HttpTokens: required
+          HttpEndpoint: enabled
+          HttpPutResponseHopLimit: 1
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              VolumeSize: 30
+              VolumeType: gp3
+              Encrypted: true
+              DeleteOnTermination: true
+      TagSpecifications:
+        - ResourceType: launch-template
+          Tags:
+            - Key: managed-by
+              Value: deploy-wizard
+
+Outputs:
+  ProbeServerRoleArn:
+    Description: Role the probe assumes as the server session
+    Value: !GetAtt ProbeServerRole.Arn
+  BuilderBucketName:
+    Value: !Ref BuilderBucket
+  BuilderLaunchTemplateId:
+    Value: !Ref BuilderLaunchTemplate
+  BuilderJobRoleArn:
+    Value: !GetAtt BuilderJobRole.Arn
