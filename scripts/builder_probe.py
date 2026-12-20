@@ -16,7 +16,7 @@ from shared.settings import settings
 from shared.masking import mask_text
 
 from features.builds.remote import Remote_Builder, Builder_Unavailable
-from features.builds.remote_job import JOBS
+from features.builds.remote_job import JOBS, Builder_Store
 from features.builds.services import Build_Service
 
 # 원격 빌더를 실제 AWS 에서 시험한다 (docs/superpowers/plans/2026-12-20-remote-builder.md Task 7). 요금이 나간다 - t3.medium 시험 인스턴스 (시나리오마다 한 대, 몇 분)
@@ -26,13 +26,16 @@ from features.builds.services import Build_Service
 #
 # python scripts/builder_probe.py                      (무엇을 할지만 보여 준다)
 # python scripts/builder_probe.py --yes                (전부 실행)
-# python scripts/builder_probe.py --yes --only normal  (normal, malicious, kill, perm)
+# python scripts/builder_probe.py --yes --only normal  (normal, malicious, kill, perm, orphan)
+#
+# 서버 위에서 (서버 스택의 인스턴스 프로파일이 서버 세션이다 - 내 PC 의 개발 세션이 없으므로 ECR 푸시·스택 읽기는 건너뛴다):
+# python scripts/builder_probe.py --yes --on-server --bucket <BuilderBucketName> --launch-template <id> --job-role <arn>
 
 STACK_NAME="deploy-wizard-builder-probe"
 PROBE_D_ID=990001
 PROBE_REPOSITORY="deploy-wizard/builder-probe"
 BASE_IMAGE="public.ecr.aws/docker/library/alpine:3.20"
-SCENARIOS=("normal", "malicious", "kill", "perm")
+SCENARIOS=("normal", "malicious", "kill", "perm", "orphan")
 
 NORMAL_DOCKERFILE=f"""FROM {BASE_IMAGE}
 RUN echo normal-build-ok
@@ -160,15 +163,18 @@ def scenario_normal(report:Report, dev_session:boto3.Session, server_session:bot
         except Exception as e:
             report.add("inspect 가 USER·ENTRYPOINT·CMD 를 돌려줌", False, mask_text(str(e))[:300])
 
-        try:
-            Build_Service.services_build_ensure_repository(dev_session, PROBE_REPOSITORY)
-            push_begin=time.time()
-            image_uri=Remote_Builder.services_builder_push(PROBE_D_ID, dev_session, "probe:normal", PROBE_REPOSITORY, "probe", on_line)
-            report.add("ECR 푸시", True, f"{image_uri} ({time.time()-push_begin:.0f}초)")
-            found=Build_Service.services_build_registry_has_image(dev_session, PROBE_REPOSITORY, "probe")
-            report.add("푸시한 이미지가 ECR 에 있음", found)
-        except Exception as e:
-            report.add("ECR 푸시", False, mask_text(str(e))[:300])
+        if dev_session is None:
+            report.add("ECR 푸시", None, "서버 위 시험이라 건너뜀 (서버 역할에는 ECR 권한이 없다)")
+        else:
+            try:
+                Build_Service.services_build_ensure_repository(dev_session, PROBE_REPOSITORY)
+                push_begin=time.time()
+                image_uri=Remote_Builder.services_builder_push(PROBE_D_ID, dev_session, "probe:normal", PROBE_REPOSITORY, "probe", on_line)
+                report.add("ECR 푸시", True, f"{image_uri} ({time.time()-push_begin:.0f}초)")
+                found=Build_Service.services_build_registry_has_image(dev_session, PROBE_REPOSITORY, "probe")
+                report.add("푸시한 이미지가 ECR 에 있음", found)
+            except Exception as e:
+                report.add("ECR 푸시", False, mask_text(str(e))[:300])
 
         # docker 가 스스로 찍는 두 줄(--password-stdin, 평문 저장 경고)은 값이 없는 안내라 빼고 본다
         leaked=[line for line in lines if "password" in line.lower() and "--password-stdin" not in line and "stored unencrypted" not in line]
@@ -255,17 +261,32 @@ def scenario_kill(report:Report, server_session:boto3.Session) -> None:
         check_leftovers(report, server_session, instance_id, job_id, "강제 종료 뒤")
 
 
-# 시나리오 4 - 서버 역할의 끄기 권한이 빌더에만 통하는지 (DryRun 이라 실제로 끄지 않는다)
-def scenario_perm(report:Report, dev_session:boto3.Session, server_session:boto3.Session) -> None:
-    print("\n[4] 서버 역할의 끄기 권한 (DryRun)")
-    others=[]
-    for page in dev_session.client("ec2").get_paginator("describe_instances").paginate(
+# 이 인스턴스의 id (서버 위에서 돌 때) - IMDSv2
+def own_instance_id() -> str:
+    import urllib.request
+    request=urllib.request.Request("http://169.254.169.254/latest/api/token", method="PUT", headers={"X-aws-ec2-metadata-token-ttl-seconds":"60"})
+    token=urllib.request.urlopen(request, timeout=5).read().decode()
+    request=urllib.request.Request("http://169.254.169.254/latest/meta-data/instance-id", headers={"X-aws-ec2-metadata-token":token})
+    return urllib.request.urlopen(request, timeout=5).read().decode()
+
+
+# 빌더가 아닌 인스턴스 목록 (살아 있는 것)
+def non_builder_instances(session:boto3.Session) -> list[str]:
+    found=[]
+    for page in session.client("ec2").get_paginator("describe_instances").paginate(
             Filters=[{"Name":"instance-state-name", "Values":["pending", "running", "stopped"]}]):
         for reservation in page["Reservations"]:
             for instance in reservation["Instances"]:
                 tags={tag["Key"]:tag["Value"] for tag in instance.get("Tags", [])}
                 if tags.get("dw-role")!="builder":
-                    others.append(instance["InstanceId"])
+                    found.append(instance["InstanceId"])
+    return found
+
+
+# 시나리오 4 - 서버 역할의 끄기 권한이 빌더에만 통하는지 (DryRun 이라 실제로 끄지 않는다). 서버 위에서는 서버 자신이 "빌더가 아닌 인스턴스"다
+def scenario_perm(report:Report, dev_session:boto3.Session|None, server_session:boto3.Session) -> None:
+    print("\n[4] 서버 역할의 끄기 권한 (DryRun)")
+    others=[own_instance_id()] if dev_session is None else non_builder_instances(dev_session)
 
     if not others:
         report.add("빌더가 아닌 인스턴스를 DryRun 으로 못 끔", None, "이 계정에 빌더가 아닌 인스턴스가 없어 시험하지 못했어요")
@@ -279,8 +300,33 @@ def scenario_perm(report:Report, dev_session:boto3.Session, server_session:boto3
         report.add("빌더가 아닌 인스턴스를 DryRun 으로 못 끔", code in ("UnauthorizedOperation", "AuthFailure"), code)
 
 
+# 시나리오 5 - 버려진 작업: 서버가 단계를 안 내도 인스턴스가 스스로 꺼지는지 (인스턴스 안의 시간 타이머). 작업 상한을 2분으로 줄여 본다
+def scenario_orphan(report:Report, server_session:boto3.Session) -> None:
+    print("\n[5] 버려진 작업 - 인스턴스 스스로 종료")
+    instance_id=None
+    job_id=""
+    old_minutes=settings.builder_max_minutes
+    settings.builder_max_minutes=2
+    try:
+        open_job(server_session)
+        job=JOBS[PROBE_D_ID]
+        job_id=job.job_id
+        Builder_Store.store_assume(job)
+        Remote_Builder.builder_ensure_started(job, print)
+        instance_id=job.instance_id
+        begin=time.time()
+        state=wait_terminated(server_session, instance_id, seconds=480)
+        report.add("단계를 안 내도 인스턴스가 스스로 꺼짐", state=="terminated", f"켠 지 {time.time()-begin:.0f}초 뒤 상태 {state} (상한 2분 + 켜는 시간)")
+    finally:
+        settings.builder_max_minutes=old_minutes
+        Remote_Builder.services_builder_close(PROBE_D_ID)
+        check_leftovers(report, server_session, instance_id, job_id, "버려진 작업 뒤")
+
+
 # 시험이 만든 ECR 저장소 지우기 - 시험 저장소 하나만
-def delete_probe_repository(dev_session:boto3.Session) -> None:
+def delete_probe_repository(dev_session:boto3.Session|None) -> None:
+    if dev_session is None:
+        return
     ecr=dev_session.client("ecr")
     try:
         ecr.delete_repository(repositoryName=PROBE_REPOSITORY, force=True)
@@ -294,21 +340,35 @@ def main():
     parser=argparse.ArgumentParser(description="원격 빌더 실제 AWS 시험")
     parser.add_argument("--yes", action="store_true", help="실제로 실행 (요금이 나가요)")
     parser.add_argument("--only", default="", help="쉼표로 구분: " + ", ".join(SCENARIOS))
+    parser.add_argument("--on-server", action="store_true", help="서버 인스턴스 위에서 실행 (인스턴스 프로파일이 서버 세션, 아래 세 값을 직접 받는다)")
+    parser.add_argument("--bucket", default="")
+    parser.add_argument("--launch-template", default="")
+    parser.add_argument("--job-role", default="")
     args=parser.parse_args()
 
     chosen=[name for name in SCENARIOS if not args.only or name in args.only.split(",")]
-    print(f"시험 스택 {STACK_NAME} / 시나리오 {', '.join(chosen)}")
+    print(f"{'서버 위' if args.on_server else '시험 스택 '+STACK_NAME} / 시나리오 {', '.join(chosen)}")
     if not args.yes:
         print("미리보기만 했어요. 요금이 나가는 시험이라 --yes 를 붙여야 실행해요 (시나리오마다 t3.medium 한 대, 몇 분).")
         return 0
 
-    dev_session=get_aws_session()
-    outputs=read_stack_outputs(dev_session)
     settings.builder="remote"
-    settings.builder_bucket=outputs["BuilderBucketName"]
-    settings.builder_launch_template_id=outputs["BuilderLaunchTemplateId"]
-    settings.builder_job_role_arn=outputs["BuilderJobRoleArn"]
-    server_session=get_assumed_session(outputs["ProbeServerRoleArn"], None, dev_session)
+    if args.on_server:
+        if not (args.bucket and args.launch_template and args.job_role):
+            print("--on-server 는 --bucket, --launch-template, --job-role 이 모두 필요해요")
+            return 2
+        dev_session=None
+        server_session=boto3.Session(region_name=settings.aws_region)
+        settings.builder_bucket=args.bucket
+        settings.builder_launch_template_id=args.launch_template
+        settings.builder_job_role_arn=args.job_role
+    else:
+        dev_session=get_aws_session()
+        outputs=read_stack_outputs(dev_session)
+        settings.builder_bucket=outputs["BuilderBucketName"]
+        settings.builder_launch_template_id=outputs["BuilderLaunchTemplateId"]
+        settings.builder_job_role_arn=outputs["BuilderJobRoleArn"]
+        server_session=get_assumed_session(outputs["ProbeServerRoleArn"], None, dev_session)
 
     report=Report()
     try:
@@ -322,6 +382,7 @@ def main():
         if "malicious" in chosen: scenario_malicious(report, server_session)
         if "kill" in chosen: scenario_kill(report, server_session)
         if "perm" in chosen: scenario_perm(report, dev_session, server_session)
+        if "orphan" in chosen: scenario_orphan(report, server_session)
     finally:
         Remote_Builder.services_builder_close(PROBE_D_ID)
         leftover=Remote_Builder.services_builder_sweep(server_session, terminate=True)

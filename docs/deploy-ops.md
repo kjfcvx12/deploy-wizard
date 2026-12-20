@@ -61,7 +61,7 @@
 
 키를 바꿔야 할 때는 `scripts/migrate_login.py rotate-keys` (README "로그인 이전" 참고).
 
-## 원격 빌더 켜기 (`BUILDER=remote`, 시험 전용 스택으로만 실제 확인 - 서버 스택 위에서는 미검증)
+## 원격 빌더 켜기 (`BUILDER=remote`, 2026-12-20 서버 스택 사본 위에서 빌드·정리·타이머 실제 확인 - API 서버로 한 배포 한 바퀴는 미검증)
 
 순서 (소유자 "예" 뒤에만 - 스택 업데이트와 빌드 시험은 요금이 나간다):
 1. `deploy/server-stack.yaml` 로 스택 **업데이트** - 역할 `DeployWizardBuilderJob` 에 고정 이름이 있어 `--capabilities CAPABILITY_NAMED_IAM` 이 필요하다 (스택을 새로 만들 때도 같다). `LatestAmiId` 가 새 AMI 로 풀리면 서버 인스턴스가 교체될 수 있으니 **변경 세트를 먼저 본다**.
@@ -104,4 +104,5 @@
 
 ## 서버 내림 (2026-12-16)
 - 소유자 지시로 스택 `deploy-wizard-server` 를 지웠다: EC2·고정 IP 없음. 서버 안 DB 와 `.env` 키는 서버 밖에 백업이 없어 S3 DB 백업(`deploy-wizard-backup-…` 버킷, Retain)은 열 수 없다.
+- **주의 (2026-12-20 확인)**: 백업 버킷 `deploy-wizard-backup-<계정>-<리전>` 은 `Retain` 으로 남아 있어 `server-stack.yaml` 을 그대로 새로 만들면 `BackupBucket` 이름이 겹쳐 실패한다 (열 수 없는 옛 백업이라 비우고 지울지, 템플릿에 이름 파라미터를 둘지는 소유자 결정). 시험은 이름만 바꾼 사본으로 했다. 또 AWS CLI(윈도) 는 템플릿을 cp949 로 읽어 한글 주석이 있으면 실패하니 ASCII 사본을 쓴다.
 - 다시 올리려면 `deploy/server-stack.yaml` 로 새 스택 → `deploy/bootstrap.sh` → DuckDNS IP 변경 → 새 `.env`(새 키) → 사용자는 계정을 다시 연결한다.
