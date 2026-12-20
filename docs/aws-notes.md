@@ -463,8 +463,14 @@ ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스�
 - 위임 인프라 역할에서 `ecs:UpdateService`·`DescribeServices`, `cloudwatch:DescribeAlarms`, `ec2:GetSecurityGroupsForVpc` 등의 AccessDenied 가 보이지만 배포는 된다 (영향 미조사).
 
 
-## 스택 콜백 - 커스텀 리소스 (2026-12-20, 문서로만 확인 - 실제 AWS 미검증)
+## 스택 콜백 - 커스텀 리소스 (2026-12-20 문서 확인, 2026-12-21 실제 AWS 확인: 조직 멤버 계정, 템플릿 v9)
 - 응답 규칙(출처: CloudFormation "Custom resource request and response reference"): 모든 요청 종류(Create·Update·Delete)에 대해 `ResponseURL`(미리 서명된 S3 주소)로 JSON `Status`(`SUCCESS`|`FAILED`)·`RequestId`·`StackId`·`LogicalResourceId`·`PhysicalResourceId` 를 보내야 하고, 안 보내면 제한 시간까지 기다린다. 그래서 알림이 실패해도 항상 `SUCCESS` 를 보낸다.
 - `cfn-response` 모듈(`cfnresponse.send(event, context, cfnresponse.SUCCESS, {})`)은 함수 코드를 **`Code.ZipFile` 로 인라인**으로 쓸 때만 쓸 수 있다 (S3 에 둔 코드에는 없다). 템플릿은 `Runtime: python3.12` + `ZipFile` 이다.
 - Lambda 가 자기 계정 번호를 아는 방법: `context.invoked_function_arn.split(':')[4]`. 실행 역할은 `AWSLambdaBasicExecutionRole`(관리형)만 붙인다.
 - 아직 확인 안 된 것: 실제 스택에서 알림 → 번호 보관 → 번호 없는 연결 확인까지의 한 바퀴, 서버가 닿지 않을 때 스택이 정상 완료되는지, 스택 삭제가 걸리지 않는지.
+
+### 실제 확인 결과 (2026-12-21)
+- 스택 `CREATE_COMPLETE` 뒤 인라인 Lambda 가 `CallbackUrl` 로 POST -> 서버 204 -> 번호 없이 블록 `verified`. 콜백 리소스·함수·역할 모두 `CREATE_COMPLETE`.
+- 스택 삭제 `DELETE_COMPLETE` 35~46 초 (삭제 때는 함수가 호출하지 않고 SUCCESS 만 보낸다), 남은 역할·함수 없음.
+- 서버와 터널이 꺼진 채로 만든 스택도 60 초에 `CREATE_COMPLETE` (콜백 실패가 스택을 막지 않는다).
+- 시험 환경: 서버는 로컬, 외부 주소는 ssh 터널(localhost.run) 앞 중계기가 `POST /api/accounts/aws/callback` 한 경로만 통과. 공개 서버 도메인에서의 확인은 아님.
