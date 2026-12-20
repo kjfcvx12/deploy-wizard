@@ -168,3 +168,4 @@ Promote to official (write a template) at **4 successes out of 5 repos** for the
 | 2026-12-20 | New-user flow: deploy form hides dev-account option and blocks deploy until AWS is connected when server account is not allowed (web+app); operator CLI removed from user text; masked 500 details; Korean 422; /errors wording; status label 실행 중 | feat/new-user-flow | see worklog |
 | 2026-12-20 | Registration flow verified on real AWS with a second org member account (template v8, quick-connect -> verified). Early AccessDenied were operator mistakes (014 number entered; TrustedAwsAccountId edited to the new account). v9 callback still unverified. |
 | 2026-12-20 | AssumeRole AccessDenied hint (3 causes) on connect errors; GitHub connect notice shows repo count only, no name list (owner request). |
+| 2026-12-21 | docs/deploy-ops.md: registration-flow checklist item marked verified (v8 manual-number path); v9 callback item stays open. |
