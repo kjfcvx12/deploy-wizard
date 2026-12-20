@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
+import { Link, useNavigate } from 'react-router-dom'
 
 import AccountPicker from '@features/accounts/ui/AccountPicker.jsx'
+import { NEED_AWS_LINK_TEXT, deployBlockedText } from '@features/accounts/ui/serverAws.js'
 import AdvicePanel from '@features/advice/ui/AdvicePanel.jsx'
 import { adviceApi } from '@features/advice/ui/api.js'
 import { fullstackCanDeploy, fullstackInitial, fullstackOptions } from '@features/stacks/ui/fullstackLogic.js'
@@ -39,6 +40,9 @@ export default function DeployForm() {
   const [dbChoice, setDbChoice] = useState(INITIAL_DB_CHOICE)
   // "화면 + API" 선택 - 분석 결과마다 새로 정한다 (다른 레포의 선택이 실리지 않게)
   const [appMode, setAppMode] = useState('')
+  // 연결 없이 서버 AWS 계정으로 배포해도 되는 사용자인가 - 아니면 AWS 계정을 연결해야 배포할 수 있다
+  const [serverAllowed, setServerAllowed] = useState(true)
+  const blockedText = deployBlockedText(serverAllowed, awsAccountId)
   const analysisId = useRef(0)
   const inflight = useRef(false)
 
@@ -101,7 +105,7 @@ export default function DeployForm() {
 
   // 분석 결과를 본 뒤 배포 - 입력이 바뀌면 결과가 지워지므로 분석한 그대로의 입력으로 만든다
   const deploy = async () => {
-    if (busy || analyzing || !costState.valid || !fullstackCanDeploy(advice?.fullstack, appMode)) return
+    if (busy || analyzing || blockedText || !costState.valid || !fullstackCanDeploy(advice?.fullstack, appMode)) return
     setError('')
     setBusy(true)
     try {
@@ -127,7 +131,13 @@ export default function DeployForm() {
         awsAccountId={awsAccountId} onAwsAccountChange={(value) => { setAwsAccountId(value); invalidate() }}
         githubInstallationId={githubInstallationId} onGithubInstallationChange={(value) => { setGithubInstallationId(value); invalidate() }}
         onRepositoriesChange={setRepositories}
+        onServerAwsChange={setServerAllowed}
       />
+      {blockedText && (
+        <div className="notice warn" role="status">
+          {blockedText} <Link to="/accounts">{NEED_AWS_LINK_TEXT}</Link>
+        </div>
+      )}
 
       <div className="row">
         <input
@@ -159,7 +169,7 @@ export default function DeployForm() {
 
       {error && !advice && <div className="notice err">{error}</div>}
     </form>
-    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} dbChoice={dbChoice} onDbChange={setDbChoice} appMode={appMode} onAppModeChange={setAppMode} onDeploy={deploy} onReset={invalidate} />
+    <AdvicePanel advice={advice} busy={busy || analyzing} costState={costState} onCostChange={handleCostChange} dbChoice={dbChoice} onDbChange={setDbChoice} appMode={appMode} onAppModeChange={setAppMode} blockedText={blockedText} onDeploy={deploy} onReset={invalidate} />
     {advice && error && <div className="notice err advice-error">{error}</div>}
     </>
   )

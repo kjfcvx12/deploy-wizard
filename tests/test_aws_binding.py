@@ -11,7 +11,7 @@ from shared.settings import settings
 
 from features.accounts import services as accounts_module
 from features.accounts.services import (Aws_Account_Service, Aws_Binding_Error, AWS_BINDING_SERVER, AWS_BINDING_ACCOUNT,
-                                        MESSAGE_AWS_UNLINKED, MESSAGE_SERVER_AWS_DENIED)
+                                        MESSAGE_AWS_UNLINKED, MESSAGE_SERVER_AWS_DENIED, OPERATOR_HINT_SERVER_AWS)
 from features.deploys.pipeline import Deploy_Pipeline
 
 from auth_helpers import make_user
@@ -115,8 +115,10 @@ async def test_binding_unlinked_fails_closed_on_mode(env, monkeypatch):
 
 
 # 거절 문구는 서버 운영자가 할 일(허락 명령)을 알려 준다 (최종 수정 m5)
-def test_server_aws_denied_message_points_to_operator_fix():
-    assert "server-aws --email" in MESSAGE_SERVER_AWS_DENIED and "--allow --yes" in MESSAGE_SERVER_AWS_DENIED
+def test_server_aws_denied_message_hides_operator_command():
+    # 사용자에게 보이는 문장에는 운영자 명령이 없고, 그 안내는 서버 로그용 상수에 있다
+    assert "python" not in MESSAGE_SERVER_AWS_DENIED and "scripts/" not in MESSAGE_SERVER_AWS_DENIED
+    assert "server-aws --email" in OPERATOR_HINT_SERVER_AWS and "--allow --yes" in OPERATOR_HINT_SERVER_AWS
     assert "AWS 계정을 연결한 블록을 골라 주세요" in MESSAGE_SERVER_AWS_DENIED
 
 

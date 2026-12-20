@@ -13,7 +13,7 @@ import { resetTo } from '../src/auth/resetTo'
 import { LOGIN_INTRO, LOGIN_OFF_NOTE, LOGIN_TOPIC } from '../src/helpTopics'
 import { spacing, useColors } from '../src/theme'
 
-const UNAVAILABLE_TEXT = '이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).'
+const UNAVAILABLE_TEXT = '이 서버는 아직 로그인이 설정되지 않았습니다. 서버 운영자에게 알려 주세요.'
 const BUTTON_TEXT = 'Google 계정으로 로그인'
 const BUSY_TEXT = '로그인하는 중…'
 

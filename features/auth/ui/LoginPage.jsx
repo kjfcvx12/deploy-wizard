@@ -103,7 +103,7 @@ export default function LoginPage() {
             )}
 
             {view.kind === 'unavailable' && (
-              <div className="notice warn">이 서버는 아직 로그인이 설정되지 않았습니다 (GOOGLE_CLIENT_ID_WEB·AUTH_JWT_KEY).</div>
+              <div className="notice warn">이 서버는 아직 로그인이 설정되지 않았습니다. 서버 운영자에게 알려 주세요.</div>
             )}
 
             {view.offNote && (

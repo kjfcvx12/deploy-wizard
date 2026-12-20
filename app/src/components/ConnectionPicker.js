@@ -1,6 +1,7 @@
 import { Pressable, StyleSheet, View } from 'react-native'
 import { Text } from './Text'
 import { radius, spacing, useColors } from '../theme'
+import { blockLabel } from '../accountsServerAws'
 
 // 쓸 수 있는 블록 - AWS 가 확인됐거나 GitHub 가 살아 있는 것 (웹 AccountPicker 와 같다)
 export const isUsableConnection = (block) => block.aws?.status === 'verified' || block.github?.status === 'active'
@@ -34,16 +35,17 @@ function Option({ label, selected, onPress }) {
 }
 
 // 연결 블록 고르기 (읽기 전용) - value 는 고른 블록의 c_id 문자열, 빈 문자열이면 "연결 안 함". 쓸 수 있는 블록이 없으면 그리지 않는다
-export default function ConnectionPicker({ connections, value, onChange }) {
+// serverAllowed 가 false 면(연결 없이 서버 계정으로 배포할 수 없는 사용자) "연결 안 함"을 그리지 않는다
+export default function ConnectionPicker({ connections, value, onChange, serverAllowed = true }) {
   if (!connections || connections.length === 0) return null
 
   return (
     <View accessibilityRole="radiogroup" style={styles.group}>
-      <Option label="연결 안 함 (개발 계정 · public 레포만)" selected={value === ''} onPress={() => onChange('')} />
+      {serverAllowed && <Option label="연결 안 함 (개발 계정 · public 레포만)" selected={value === ''} onPress={() => onChange('')} />}
       {connections.map((block) => (
         <Option
           key={block.c_id}
-          label={connectionLabel(block)}
+          label={serverAllowed ? connectionLabel(block) : blockLabel(block, false)}
           selected={value === String(block.c_id)}
           onPress={() => onChange(String(block.c_id))}
         />

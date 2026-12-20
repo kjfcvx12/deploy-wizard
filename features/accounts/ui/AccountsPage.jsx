@@ -441,6 +441,13 @@ export default function AccountsPage() {
       </div>
 
 
+      {connections?.length === 0 && (
+        <section className="card">
+          <p style={{ margin: 0 }}>배포하려면 먼저 내 AWS 계정과 GitHub를 연결하세요.</p>
+          <p className="muted small">AWS 계정은 배포가 만들어질 곳이고, GitHub는 private 레포를 읽을 때 필요합니다. 한 번 연결해 두면 몇 개든 배포할 수 있습니다. 위 [＋ 블록 추가]를 눌러 시작하세요.</p>
+        </section>
+      )}
+
       {connections?.slice(blockIndex, blockIndex + 1).map((block) => {
         // 블록이 하나뿐이면 고를 것도 없이 그 블록이 쓰인다 (AccountPicker 와 같은 규칙)
         const blockPicked = connections.length === 1 || block.c_id === pickedBlock
@@ -560,7 +567,7 @@ export default function AccountsPage() {
 
       <FormModal dialogRef={addDialog} title={addView.title} closeLabel={addView.closeLabel} busy={busy} onSubmit={addConnection} onClose={() => setError('')}>
         <p className="muted small">{addView.description}</p>
-        <input className="grow" placeholder="예: 운영 계정" value={label} onChange={(e) => setLabel(e.target.value)} required data-autofocus aria-label="이름" />
+        <input className="grow" placeholder="예: 운영 계정" maxLength={100} value={label} onChange={(e) => setLabel(e.target.value)} required data-autofocus aria-label="이름" />
         {error && <div className="notice err" role="alert">{error}</div>}
         <div className="row" style={{ justifyContent: 'flex-end', marginTop: 16 }}>
           <button type="button" onClick={() => addDialog.current?.close()} disabled={busy}>취소</button>

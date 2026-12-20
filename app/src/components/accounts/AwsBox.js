@@ -17,7 +17,7 @@ import HelpButton from '../common/HelpButton'
 // 블록에 이어지지 않은 새 계정을 등록했을 때 알림에 덧붙이는 앱 전용 안내 (웹은 화살표로 넘겨 본다)
 const PICK_HINT = ' — 이 블록에 쓰려면 [이미 연결한 계정에서 고르기]로 고르세요'
 // 연결 전 블록의 설명 - 도움말(?) 안에만 둔다
-export const AWS_NONE_HELP = '이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.'
+export const AWS_NONE_HELP = '이 블록은 아직 AWS 연결 전입니다. 이 서버에서는 AWS 계정을 연결해야 이 블록으로 배포할 수 있습니다 (서버 운영자가 허락한 사용자만 연결 없이 배포할 수 있습니다).'
 
 // 연결 블록 안의 AWS 상자 (웹 AccountsPage 의 AWS AccountBox) - 연결 안내·역할 ARN·재확인·업데이트·템플릿 파일 정리·해제·기존 계정 고르기
 // run/reload/setNotice/busy 는 화면(AccountsScreen)이 주고, connections 는 해제할 때 다른 블록이 같은 계정을 쓰는지 보려고 받는다

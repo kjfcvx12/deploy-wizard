@@ -10,6 +10,9 @@ export const accountsApi = {
   setConnectionGithub: (c_id, github_installation_id) => request(`/api/accounts/connections/${c_id}`, { method: 'PATCH', body: { github_installation_id } }),
   deleteConnection: (c_id) => request(`/api/accounts/connections/${c_id}`, { method: 'DELETE' }),
 
+  // 서버의 AWS 계정으로 연결 없이 배포해도 되는가 - { allowed: bool } (끔 모드는 항상 true)
+  getServerAws: () => request('/api/accounts/server-aws'),
+
   listAws: () => request('/api/accounts/aws'),
   createAws: (label, region) => request('/api/accounts/aws', { method: 'POST', body: { label, region: region || null } }),
   attachRole: (a_id, role_arn) => request(`/api/accounts/aws/${a_id}/role-arn`, { method: 'PATCH', body: { role_arn } }),

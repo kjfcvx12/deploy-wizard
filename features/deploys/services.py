@@ -372,7 +372,7 @@ class Deploy_Service:
         except Exception as e:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"배포 등록 실패 :{e}")
+                                detail=f"배포 등록 실패 :{mask_text(str(e))[:200]}")
 
 
     # DB 를 멈추거나 지우는 중이거나 지우다 끊긴 배포는 서비스를 다시 띄울 수 없다 - 곧 사라질 DB 에 붙지 않게 409
@@ -419,7 +419,7 @@ class Deploy_Service:
         except Exception as e:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"다시 배포 실패 :{e}")
+                                detail=f"다시 배포 실패 :{mask_text(str(e))[:200]}")
 
 
     # 이어서 배포 - 환경변수 입력을 마친 배포를 배포 단계부터 다시 돌린다. 사용자가 버튼을 눌렀을 때만

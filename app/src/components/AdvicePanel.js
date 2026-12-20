@@ -93,7 +93,8 @@ function Unknowns({ items }) {
 
 // 배포 전 분석 결과 (S-20) - 보여 주기만 한다. 배포·초기화는 부모가 처리한다
 // appMode 와 onAppModeChange - "화면 + API" 선택. 골라야 하는데 안 골랐으면 배포 버튼을 막고 이유를 버튼 밑에 적는다
-export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRef, appMode, onAppModeChange }) {
+// blockedText - 비어 있지 않으면 배포 버튼을 막고 이 문장을 버튼 밑에 적는다 (AWS 계정 연결이 먼저 필요할 때)
+export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRef, appMode, onAppModeChange, blockedText = '' }) {
   const colors = useColors()
 
   if (!advice) return null
@@ -104,7 +105,7 @@ export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRe
   const official = advice.support_level === 'official'
   const confidenceKind = advice.confidence === 'low' ? 'warn' : advice.confidence === 'high' ? 'ok' : 'neutral'
   const modePicked = fullstackCanDeploy(advice.fullstack, appMode)
-  const deployDisabled = busy || !modePicked
+  const deployDisabled = busy || !modePicked || Boolean(blockedText)
 
   return (
     <View style={[styles.card, { backgroundColor: colors.surface, borderColor: colors.border }]}>
@@ -175,6 +176,7 @@ export default function AdvicePanel({ advice, busy, onDeploy, onReset, headingRe
         </Pressable>
       </View>
       {!modePicked && <Text style={[styles.text, { color: colors.warn }]}>{FULLSTACK_PICK_TEXT}</Text>}
+      {!!blockedText && <Text style={[styles.text, { color: colors.warn }]}>{blockedText}</Text>}
     </View>
   )
 }

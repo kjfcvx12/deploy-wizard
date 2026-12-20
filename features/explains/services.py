@@ -57,17 +57,17 @@ EXPLAIN_RULES=[
     (re.compile(r"reauthenticate (?:using|with) 'aws login'|running 'aws login' again|signin:CreateOAuth2Token|refreshing a login session profile", re.I),
      "aws login 세션이 만료되었거나 없습니다.",
      "aws login 으로 받은 임시 자격증명은 최대 12시간까지만 자동으로 갱신됩니다. 그 시간이 지났거나, 이 프로파일로 아직 로그인한 적이 없거나, 콘솔 비밀번호가 바뀌었습니다.",
-     ["터미널에서 aws login 을 다시 실행합니다 (.env에 AWS_PROFILE 이 있으면 aws login --profile <이름>).", "IAM 사용자라면 SignInLocalDevelopmentAccess 정책이 붙어 있는지 확인합니다.", "python scripts/check_aws.py 로 연결을 확인한 뒤 다시 배포합니다."]),
+     ["서버를 직접 운영한다면 서버 터미널에서 aws login 을 다시 실행합니다 (.env에 AWS_PROFILE 이 있으면 aws login --profile <이름>).", "내 AWS 계정을 연결해 배포하는 중이라면 /accounts 화면에서 연결 상태를 확인합니다.", "서버 운영자가 아니라면 잠시 뒤 다시 배포하고, 계속 같으면 운영자에게 알립니다."]),
 
     (re.compile(r"pip install \"?botocore\[crt\]", re.I),
      "aws login 프로파일을 읽는 데 필요한 패키지가 없습니다.",
      "aws login 자격증명은 서명에 awscrt 패키지를 씁니다. 가상환경에 이 패키지가 설치되어 있지 않습니다.",
-     ["pip install -r requirements.txt 를 다시 실행합니다."]),
+     ["서버를 직접 운영한다면 서버에서 pip install -r requirements.txt 를 다시 실행합니다.", "서버 운영자가 아니라면 운영자에게 이 문구를 알립니다."]),
 
     (re.compile(r"Unable to locate credentials|NoCredentialsError|ExpiredToken|InvalidClientTokenId|The config profile \(.*?\) could not be found", re.I),
      "AWS 자격증명을 찾지 못했거나 만료되었습니다.",
-     "이 컴퓨터에 AWS 자격증명이 설정되어 있지 않거나, 임시 자격증명의 수명이 끝났습니다.",
-     ["aws login 으로 로그인합니다 (액세스 키를 만들지 않아도 됩니다).", ".env의 AWS_PROFILE 이름이 맞는지 확인합니다."]),
+     "서버에 AWS 자격증명이 설정되어 있지 않거나, 임시 자격증명의 수명이 끝났습니다.",
+     ["내 AWS 계정을 연결해 배포하는 중이라면 /accounts 화면에서 연결 상태를 확인하고 다시 배포합니다.", "서버를 직접 운영한다면 aws login 으로 로그인하고 .env의 AWS_PROFILE 이름이 맞는지 확인합니다."]),
 
     (re.compile(r"AWS 계정 연결이 완료되지 않았습니다|is not authorized to assume role|AccessDenied.*AssumeRole", re.I),
      "연결된 AWS 계정에 배포할 수 없습니다.",
@@ -87,9 +87,9 @@ EXPLAIN_RULES=[
     (re.compile(r"Cannot connect to the Docker daemon|docker daemon is not running|error during connect"
                 r"|failed to connect to the docker API|dockerDesktopLinuxEngine|//\./pipe/docker", re.I),
      "Docker가 실행 중이 아닙니다.",
-     "이미지를 빌드하려면 이 컴퓨터에서 Docker 엔진이 돌고 있어야 합니다.",
-     ["Docker Desktop을 실행하고 완전히 켜질 때까지 기다린 뒤 다시 배포합니다.",
-      "이미 켜 두었다면 Docker Desktop 이 완전히 켜졌는지(고래 아이콘이 움직이는 중이 아닌지) 확인합니다."]),
+     "이미지를 빌드하는 서버에서 Docker 엔진이 돌고 있어야 합니다. 지금은 꺼져 있거나 아직 켜지는 중입니다.",
+     ["잠시 뒤 다시 배포합니다. 계속 같으면 서버 운영자에게 알립니다.",
+      "서버를 직접 운영한다면 Docker 를 실행하고 완전히 켜질 때까지 기다립니다 (Docker Desktop 은 고래 아이콘이 멈춘 뒤, 리눅스 서버는 systemctl status docker)."]),
 
     (re.compile(r"Repository not found|Authentication failed|could not read Username", re.I),
      "레포를 가져오지 못했습니다.",

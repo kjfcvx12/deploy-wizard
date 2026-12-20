@@ -63,7 +63,7 @@ function ShellRoutes() {
       <Route path="/notification-settings" element={<NotificationSettingsPage />} />
       <Route path="/accounts" element={<AccountsPage />} />
       <Route path="/errors" element={<ErrorCatalogPage />} />
-      <Route path="*" element={<p className="muted">없는 페이지입니다.</p>} />
+      <Route path="*" element={<p className="muted">없는 페이지입니다. <Link to="/">배포 목록으로 돌아가기</Link></p>} />
     </Routes>
   )
 }

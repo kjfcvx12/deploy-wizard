@@ -92,7 +92,7 @@ describe('AWS 상자 - 연결 전', () => {
     await show(blockOf(null))
     expect(screen.queryByTestId('form-modal')).toBeNull()
     await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))
-    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 이 서버에서는 AWS 계정을 연결해야 이 블록으로 배포할 수 있습니다 (서버 운영자가 허락한 사용자만 연결 없이 배포할 수 있습니다).')).toBeTruthy()
     await fireEvent.press(btn('도움말 닫기: 운영 계정 AWS 연결'))
     expect(screen.queryByTestId('form-modal')).toBeNull()
     await fireEvent.press(btn('도움말: 운영 계정 AWS 연결'))

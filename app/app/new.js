@@ -8,8 +8,9 @@ import AdvicePanel from '../src/components/AdvicePanel'
 import HelpButton from '../src/components/common/HelpButton'
 import { REPO_INPUT_TOPIC } from '../src/helpTopics'
 import { readPickedBlock } from '../src/accounts/pickedBlock'
-import ConnectionPicker, { isUsableConnection, pickDefaultConnection } from '../src/components/ConnectionPicker'
+import ConnectionPicker, { pickDefaultConnection } from '../src/components/ConnectionPicker'
 import NoConnectionHint from '../src/components/NoConnectionHint'
+import { NEED_AWS_TEXT, deployBlockedText, pickerBlocks, serverAwsAllowed } from '../src/accountsServerAws'
 import { fullstackCanDeploy, fullstackInitial, fullstackOptions } from '../src/fullstackLogic'
 import { radius, spacing, useColors } from '../src/theme'
 
@@ -71,6 +72,8 @@ export default function NewDeployScreen() {
   // 연결 목록을 한 번 받아 마쳤는지 (받는 동안·실패했을 때는 "연결 없음" 안내를 보이지 않는다), 사용자가 직접 블록을 골랐는지
   const [connectionsLoaded, setConnectionsLoaded] = useState(false)
   const userChose = useRef(false)
+  // 연결 없이 서버 AWS 계정으로 배포해도 되는 사용자인가 - 아니면 AWS 계정을 연결한 블록만 고를 수 있다
+  const [serverAllowed, setServerAllowed] = useState(true)
   // 지금 고른 블록 번호와 마지막으로 받은 쓸 수 있는 블록들 - 늦게 도착한 응답이 낡은 상태를 보지 않게 ref 로 둔다
   const connectionIdRef = useRef('')
   const connectionsRef = useRef([])
@@ -101,6 +104,7 @@ export default function NewDeployScreen() {
   const awsId = block?.aws?.status === 'verified' ? String(block.aws.a_id) : ''
   const githubId = block?.github?.status === 'active' ? String(block.github.g_id) : ''
   const locked = busy || analyzing || loadingBranches
+  const blockedText = deployBlockedText(serverAllowed, awsId)
 
   // 입력이 바뀌면 이전 분석 결과를 지운다 (낡은 결과로 배포하지 않게). 진행 중인 분석 결과도 버린다
   const invalidate = () => {
@@ -144,9 +148,13 @@ export default function NewDeployScreen() {
   // 연결 목록과 계정 연결 화면에서 [선택]해 둔 블록 번호를 함께 받아 적용한다 (저장소를 못 읽으면 null - 목록은 그대로 쓴다). 늦게 온 응답은 버리고, 실패하면 지금 화면을 그대로 둔다
   const loadConnections = () => {
     const request = ++connectionsRequest.current
-    Promise.all([accountApi.getConnections(), readPickedBlock()]).then(([data, stored]) => {
+    // 서버 계정 허락 여부를 못 읽으면 허락으로 본다 (선택지를 숨기지 않는다 - 서버가 어차피 거절한다)
+    const readServerAws = () => { try { return Promise.resolve(accountApi.getServerAws()).catch(() => null) } catch { return Promise.resolve(null) } }
+    Promise.all([accountApi.getConnections(), readPickedBlock(), readServerAws()]).then(([data, stored, serverAws]) => {
       if (!mounted.current || request !== connectionsRequest.current) return
-      const usable = (data || []).filter(isUsableConnection)
+      const allowed = serverAwsAllowed(serverAws)
+      setServerAllowed(allowed)
+      const usable = pickerBlocks(data, allowed)
       const before = connectionsRef.current
       connectionsRef.current = usable
       setConnections(usable)
@@ -162,7 +170,8 @@ export default function NewDeployScreen() {
         return
       }
       // 연결은 한 번 해 두고 계속 쓰는 것이다 - 선택해 둔 블록(여럿일 때), 아니면 하나뿐인 블록을 미리 골라 둔다. 사용자가 이미 고른 것(연결 안 함 포함)은 덮지 않는다 (바꿀 수 있다)
-      const initial = userChose.current ? null : pickDefaultConnection(usable, stored)
+      // "연결 안 함"이 없는 사용자는 고른 것이 없어도 첫 블록을 미리 골라 둔다
+      const initial = userChose.current ? null : (pickDefaultConnection(usable, stored) || (!allowed ? usable[0] : null))
       if (initial) { applyBlock(initial); invalidate() }
     }).catch(() => {})
   }
@@ -227,7 +236,7 @@ export default function NewDeployScreen() {
 
   // 분석 결과를 본 뒤 배포 - 입력이 바뀌면 결과가 지워지므로 분석한 그대로의 입력으로 만든다
   const deploy = async () => {
-    if (locked || deployInflight.current || !analyzed || !fullstackCanDeploy(advice?.fullstack, appMode)) return
+    if (locked || deployInflight.current || blockedText || !analyzed || !fullstackCanDeploy(advice?.fullstack, appMode)) return
     deployInflight.current = true
     setError('')
     setBusy(true)
@@ -267,8 +276,8 @@ export default function NewDeployScreen() {
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
         >
-          <ConnectionPicker connections={connections} value={connectionId} onChange={chooseConnection} />
-          {connectionsLoaded && connections.length === 0 && <NoConnectionHint />}
+          <ConnectionPicker connections={connections} value={connectionId} onChange={chooseConnection} serverAllowed={serverAllowed} />
+          {connectionsLoaded && connections.length === 0 && <NoConnectionHint message={serverAllowed ? undefined : NEED_AWS_TEXT} />}
 
           <TextInput
             style={[styles.input, { color: colors.text, backgroundColor: colors.surface, borderColor: colors.border }]}
@@ -339,7 +348,7 @@ export default function NewDeployScreen() {
   
           {advice && (
             <View testID="advice-panel" onLayout={onPanelLayout}>
-              <AdvicePanel advice={advice} busy={locked} appMode={appMode} onAppModeChange={setAppMode} onDeploy={() => { deploy() }} onReset={invalidate} headingRef={headingRef} />
+              <AdvicePanel advice={advice} busy={locked} blockedText={blockedText} appMode={appMode} onAppModeChange={setAppMode} onDeploy={() => { deploy() }} onReset={invalidate} headingRef={headingRef} />
             </View>
           )}
           {!!error && !!advice && <ErrorNotice message={error} />}

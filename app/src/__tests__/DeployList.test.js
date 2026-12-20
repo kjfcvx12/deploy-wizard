@@ -59,7 +59,7 @@ describe('배포 목록 화면', () => {
     expect(screen.getByText('#7 · main · Node.js · abc.example.com')).toBeTruthy()
     expect(screen.getByText('#8 · dev · Python · 환경변수 2개 입력 필요')).toBeTruthy()
     expect(screen.getByText('#9')).toBeTruthy()
-    expect(screen.getByText('정상')).toBeTruthy()
+    expect(screen.getByText('실행 중')).toBeTruthy()
     expect(screen.getByText('입력 필요')).toBeTruthy()
     expect(screen.getByText('빌드 중')).toBeTruthy()
   })
@@ -311,7 +311,7 @@ describe('배포 목록 화면 - 계정 연결과 포커스 새로고침', () =>
 
 describe('StatusBadge', () => {
   test.each([
-    ['running', '정상'],
+    ['running', '실행 중'],
     ['failed', '실패'],
     ['deploying', '배포 중'],
     ['needs_input', '입력 필요'],

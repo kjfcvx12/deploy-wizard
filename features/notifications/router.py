@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, Query, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
-from fastapi.exception_handlers import request_validation_exception_handler
 from fastapi.responses import JSONResponse
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from shared.database import get_db
+from shared.validation import validation_errors_ko
 
 from features.auth.scheme import Current_User
 from features.auth.services import Auth_Service
@@ -22,12 +22,12 @@ router=APIRouter(prefix='/api',tags=['Notification'])
 # /api/auth 와 /api/auth/… 는 input 항목만 뺀다 (id_token·리프레시 토큰이 본문째로 실려 나가지 않게; 이름만 비슷한 /api/authors 는 해당 없음). 다른 경로는 FastAPI 기본 그대로
 async def router_notification_validation_error(request:Request, exc:RequestValidationError):
     path=request.url.path
+    # 화면이 msg 를 그대로 보이므로 모든 경로에서 한국어 문장으로 바꾼다
+    errors=validation_errors_ko(exc.errors())
     if path.startswith('/api/devices'):
-        errors=[{key: error[key] for key in ('type', 'loc', 'msg') if key in error} for error in exc.errors()]
+        errors=[{key: error[key] for key in ('type', 'loc', 'msg') if key in error} for error in errors]
     elif path == '/api/auth' or path.startswith('/api/auth/'):
-        errors=[{key: value for key, value in error.items() if key != 'input'} for error in exc.errors()]
-    else:
-        return await request_validation_exception_handler(request, exc)
+        errors=[{key: value for key, value in error.items() if key != 'input'} for error in errors]
 
     return JSONResponse(status_code=422, content={"detail": jsonable_encoder(errors)})
 

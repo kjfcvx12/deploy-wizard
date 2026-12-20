@@ -107,7 +107,7 @@ describe('계정 연결 화면 - 불러오기', () => {
     expect(screen.getByRole('button', { name: '＋ 블록 추가' })).toBeEnabled()
     expect(screen.queryByText(/아직 블록이 없습니다/)).toBeNull()
     await openHelp('계정 연결 화면')
-    expect(within(screen.getByTestId('form-modal')).getByText(/아직 블록이 없습니다 — 아래 \[＋ 블록 추가\]로 시작하세요. 연결 없이도 public 레포는 개발용 계정으로 배포됩니다/)).toBeTruthy()
+    expect(within(screen.getByTestId('form-modal')).getByText(/아직 블록이 없습니다 — 아래 \[＋ 블록 추가\]로 시작하세요. 배포하려면 AWS 계정 연결이 필요하고, GitHub 연결은 private 레포를 쓸 때 필요합니다/)).toBeTruthy()
     expect(screen.getByText(SCREEN_HELP_TEXT)).toBeTruthy()
   })
 
@@ -1160,7 +1160,7 @@ describe('계정 연결 화면 - 도움말(?)', () => {
     await render(<AccountsScreen />)
     await screen.findByText('운영 계정')
     await openHelp('운영 계정 AWS 연결')
-    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 연결하지 않으면 개발용 계정으로 배포됩니다.')).toBeTruthy()
+    expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 AWS 연결 전입니다. 이 서버에서는 AWS 계정을 연결해야 이 블록으로 배포할 수 있습니다 (서버 운영자가 허락한 사용자만 연결 없이 배포할 수 있습니다).')).toBeTruthy()
     await fireEvent.press(screen.getByRole('button', { name: '도움말 닫기: 운영 계정 AWS 연결' }))
     await openHelp('운영 계정 GitHub 연결')
     expect(within(screen.getByTestId('form-modal')).getByText('이 블록은 아직 GitHub 연결 전입니다. 연결하지 않으면 public 레포만 배포할 수 있습니다.')).toBeTruthy()

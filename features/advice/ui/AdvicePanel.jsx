@@ -30,7 +30,7 @@ function NeedItem({ need }) {
 // costState = { valid, hourly } - 옵션이 올바르지 않으면 배포 버튼을 막고, 시간당 금액이 있으면 버튼 문구에 붙인다
 // dbChoice = { mode, policy } 와 onDbChange - 분석이 DB 를 만들 수 있다고 할 때의 선택 (부모가 배포 요청에 싣는다)
 // appMode 와 onAppModeChange - "화면 + API" 선택. 골라야 하는데 안 골랐으면 배포 버튼을 막고 이유를 버튼 밑에 적는다
-export default function AdvicePanel({ advice, busy, costState, onCostChange, onDeploy, onReset, dbChoice, onDbChange, appMode, onAppModeChange }) {
+export default function AdvicePanel({ advice, busy, costState, onCostChange, onDeploy, onReset, dbChoice, onDbChange, appMode, onAppModeChange, blockedText = '' }) {
   const headingRef = useRef(null)
   const pickId = useId()
 
@@ -98,12 +98,13 @@ export default function AdvicePanel({ advice, busy, costState, onCostChange, onD
       )}
 
       <div className="advice-actions">
-        <button type="button" className="primary" onClick={onDeploy} disabled={busy || costState?.valid === false || !modePicked} aria-describedby={modePicked ? undefined : pickId}>
+        <button type="button" className="primary" onClick={onDeploy} disabled={busy || costState?.valid === false || !modePicked || Boolean(blockedText)} aria-describedby={modePicked ? undefined : pickId}>
           {costState?.hourly ? `이 레포로 배포 (시간당 약 ${costState.hourly})` : '이 레포로 배포'}
         </button>
         <button type="button" onClick={onReset} disabled={busy}>다른 레포로</button>
       </div>
       {!modePicked && <p className="fs-need" id={pickId}>{FULLSTACK_PICK_TEXT}</p>}
+      {blockedText && <p className="fs-need">{blockedText}</p>}
     </section>
   )
 }

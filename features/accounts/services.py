@@ -7,6 +7,8 @@ import secrets as py_secrets
 from datetime import datetime, timezone
 from urllib.parse import quote, urlparse
 
+import logging
+
 import boto3
 import httpx
 import jwt
@@ -109,8 +111,12 @@ MESSAGE_AWS_DATABASES_LEFT="연결을 지웠어요. 이 계정에 남은 DB 자�
 MESSAGE_AWS_RESOURCES_LEFT="이 AWS 계정을 쓰는 배포에 아직 AWS 리소스(서비스·이미지)가 남아 있습니다. 배포를 먼저 삭제한 뒤 연결을 해제하세요"
 # 서버 자신의 AWS 자격이 끊겼을 때 (aws login 12시간 만료, 자격 없음 등) - 사용자가 할 수 있는 일이 아니라 운영자 일이다. 영어 원문(터미널 명령 안내)을 사용자에게 보이지 않는다
 SERVER_AWS_CREDENTIAL_PATTERN=re.compile(r"reauthenticate|aws login|LoginRefreshRequired|ExpiredToken|Unable to locate credentials|NoCredentialsError|InvalidClientTokenId", re.I)
+logger=logging.getLogger(__name__)
+
 MESSAGE_SERVER_AWS_UNAVAILABLE="서버의 AWS 연결이 잠시 끊겨 지금은 계정을 등록할 수 없습니다. 잠시 뒤 다시 시도해 주세요. 계속되면 서비스 운영자에게 알려 주세요"
-MESSAGE_SERVER_AWS_DENIED="이 계정에서는 서버의 AWS 계정으로 배포할 수 없습니다. AWS 계정을 연결한 블록을 골라 주세요. 서버 운영자라면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 서버 계정 사용을 허락하세요"
+MESSAGE_SERVER_AWS_DENIED="이 서버에서는 AWS 계정을 연결해야 배포할 수 있습니다. 계정 화면에서 AWS 계정을 연결한 블록을 골라 주세요"
+# 운영자용 안내 - 사용자에게 보이지 않고 서버 로그에만 남긴다 (소유자 본인이 연결 없이 배포하려는 경우)
+OPERATOR_HINT_SERVER_AWS="서버 계정 사용이 허락되지 않은 사용자가 연결 없이 배포하려 했습니다. 서버 운영자 본인이면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 허락하세요"
 
 # 역할 등록 관문 (최종 수정 I2) - 켬 모드에서만. 서버 자격증명으로 assume 되는 역할이 사용자 배포에 쓰이면 서버 계정 허락 플래그를 우회한다
 MESSAGE_ROLE_NO_EXTERNAL_ID="이 역할은 ExternalId 를 요구하지 않아 연결할 수 없습니다. 역할의 신뢰 정책(Trust policy)이 sts:ExternalId 조건으로 화면이 보여준 ExternalId 를 요구해야 합니다. 배포 마법사 템플릿으로 만든 역할을 쓰세요"
@@ -319,7 +325,7 @@ class Aws_Account_Service:
                                     detail=MESSAGE_SERVER_AWS_UNAVAILABLE)
 
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"AWS 계정 등록 실패 :{e}")
+                                detail=f"AWS 계정 등록 실패 :{mask_text(str(e))[:200]}")
 
 
     # 계정을 써도 되는가 (켬 모드, 다중 방어) - verified 면 항상. 아니면 cleanup(멈춤·삭제)이고 역할이 남아 있고 전에 확인된 적(last_verified_at)이 있을 때만. 끔 모드는 상태를 보지 않는다(지금처럼)
@@ -399,6 +405,7 @@ class Aws_Account_Service:
         if cleanup or await Aws_Account_Service.services_aws_account_server_allowed(db, u_id):
             return
 
+        logger.warning("%s (u_id=%s)", OPERATOR_HINT_SERVER_AWS, u_id)
         raise Aws_Binding_Error(MESSAGE_SERVER_AWS_DENIED)
 
 
@@ -534,7 +541,7 @@ class Aws_Account_Service:
         except Exception as e:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"AWS 계정 확인 실패 :{e}")
+                                detail=f"AWS 계정 확인 실패 :{mask_text(str(e))[:200]}")
 
 
     # 한 행이 가리키는 AWS 계정 번호들 - 풀지 않은 원문(암호문)의 확인된 번호(aws_account_id)와 저장된 역할 ARN 에서 꺼낸 번호. 둘 다 없으면(pending) 빈 집합
@@ -580,7 +587,7 @@ class Aws_Account_Service:
         except Exception as e:
             await db.rollback()
             raise HTTPException(status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
-                                detail=f"AWS 계정 조회 실패 :{e}")
+                                detail=f"AWS 계정 조회 실패 :{mask_text(str(e))[:200]}")
 
 
     # 시도 제한 검사 - 소유 404 다음, AWS 를 부르기 전에. 서로 다른 번호 10개/시간을 넘기면 429 (connect 와 역할 ARN 등록이 같은 사용자별 기록을 쓴다)
