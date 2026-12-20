@@ -344,11 +344,13 @@ async def test_connect_rejects_bad_account_id(aws):
     a_id, _=await account_create(aws)
     aws.assumed.clear()
 
-    for bad in ("12345678901", "1234567890123", "12345678901a", "1234-5678-9012", "123456789 12", " 33333333333", "٣٣٣٣٣٣٣٣٣٣٣٣", "333333333333\n", "", 333333333333, None):
+    for bad in ("12345678901", "1234567890123", "12345678901a", "1234-5678-9012", "123456789 12", " 33333333333", "٣٣٣٣٣٣٣٣٣٣٣٣", "333333333333\n", "", 333333333333):
         response=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={"aws_account_id": bad})
         assert response.status_code == 422, bad
 
-    assert (await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={})).status_code == 422
+    # 번호를 비우면 스택의 콜백이 알려 준 번호를 쓴다 - 아직 없으면 422 가 아니라 기다리는 중(pending)이고 AWS 도 부르지 않는다 (tests/test_aws_callback.py)
+    waiting=await aws.client.post(f"/api/accounts/aws/{a_id}/connect", json={})
+    assert waiting.status_code == 200 and waiting.json()["status"] == "pending"
     assert aws.assumed == []
 
 

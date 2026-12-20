@@ -124,6 +124,9 @@ function QuickConnect({ setup, active, onConnected }) {
   const existingText = existingAccountNotice(existing, setup.a_id)
   const waiting = state.phase === 'waiting'
   const hint = accountNumberHint(number)
+  // 서버가 스택의 알림으로 번호를 저절로 받는 설정이면 번호 칸은 예비다 - 비워 두고 시작해도 된다
+  const auto = setup.auto_connect === true
+  const canStart = isValidAccountNumber(number) || (auto && number.trim() === '')
 
   useEffect(() => { connectedRef.current = onConnected })
 
@@ -156,8 +159,8 @@ function QuickConnect({ setup, active, onConnected }) {
   }, [active])
 
   const start = () => {
-    if (!isValidAccountNumber(number) || stopRef.current) return
-    const aws_account_id = normalizeAccountNumber(number)
+    if (!canStart || stopRef.current) return
+    const aws_account_id = number.trim() === '' ? null : normalizeAccountNumber(number)
     setState({ phase: 'waiting', message: CONNECT_WAITING_TEXT })
 
     stopRef.current = startConnectPolling({
@@ -188,8 +191,10 @@ function QuickConnect({ setup, active, onConnected }) {
       <h3 className="quick-title">빠른 방법</h3>
       <p className="muted small">AWS 콘솔의 스택 생성 화면이 값이 채워진 채로 열립니다. 파일을 올리거나 값을 복사할 필요가 없습니다.</p>
 
-      <Step num={1} title="AWS 계정 번호 넣기">
-        <p className="small">AWS 콘솔 오른쪽 위 내 이름을 누르면 보이는 12자리 숫자입니다. 공백이나 하이픈이 있어도 됩니다.</p>
+      <Step num={1} title={auto ? 'AWS 계정 번호 (비워 둬도 됩니다)' : 'AWS 계정 번호 넣기'}>
+        <p className="small">{auto
+          ? '스택이 만들어지면 서버가 번호를 알아서 받으니 비워 두세요. 자동으로 안 될 때만 AWS 콘솔 오른쪽 위 내 이름 밑의 12자리 숫자를 넣습니다.'
+          : 'AWS 콘솔 오른쪽 위 내 이름을 누르면 보이는 12자리 숫자입니다. 공백이나 하이픈이 있어도 됩니다.'}</p>
         <div className="row">
           <label className="small" htmlFor={inputId}>AWS 계정 번호</label>
           <input
@@ -212,7 +217,7 @@ function QuickConnect({ setup, active, onConnected }) {
 
       <Step num={2} title="AWS에서 스택 만들기">
         {url
-          ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer" onClick={start}>AWS에서 만들기</a> (새 탭) - 위에 번호를 넣었다면 누르는 순간 연결 확인도 저절로 시작됩니다</p>
+          ? <p className="small"><a className="button-link primary" href={url} target="_blank" rel="noreferrer" onClick={start}>AWS에서 만들기</a> (새 탭) - {auto ? '누르는 순간 연결 확인도 저절로 시작됩니다' : '위에 번호를 넣었다면 누르는 순간 연결 확인도 저절로 시작됩니다'}</p>
           : <p className="small muted">열 수 있는 주소가 아닙니다. 아래 "직접 하기"를 따라 주세요.</p>}
         <p className="small">열린 화면 맨 아래에서 <b>IAM 리소스 생성 승인</b>을 체크하고 <b>[스택 생성]</b>을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</p>
         <p className="muted small">이미 만든 <b>{STACK_NAME}</b> 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</p>
@@ -221,7 +226,7 @@ function QuickConnect({ setup, active, onConnected }) {
 
       <Step num={3} title="연결 확인">
         <div className="row">
-          <button type="button" className="primary" onClick={start} disabled={waiting || !isValidAccountNumber(number)}>연결 확인</button>
+          <button type="button" className="primary" onClick={start} disabled={waiting || !canStart}>연결 확인</button>
           {waiting && <button type="button" onClick={cancel}>그만 기다리기</button>}
         </div>
         <p className="small muted">스택이 만들어지는 데 1~2분 걸립니다. 위에서 [AWS에서 만들기]를 누르면 이 확인이 저절로 시작되어 5초마다 최대 5분까지 기다립니다. 멈췄거나 번호를 나중에 넣었다면 여기서 직접 누르세요.</p>

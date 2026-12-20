@@ -18,6 +18,8 @@ class Aws_Account_Setup(BaseModel):
     stack_create_url: str
     # CloudFormation 퀵 생성 링크 - 템플릿 주소(AWS_TEMPLATE_URL)가 없으면 null. ExternalId 가 들어 있어 이 응답에서만 보여준다
     quick_create_url: str | None = None
+    # 스택이 만들어질 때 서버가 계정 번호를 저절로 받는가 - true 면 화면이 번호 입력을 예비로 접는다
+    auto_connect: bool = False
 
 
 # 사용자 계정의 스택이 최신 템플릿인지 - update_needed 면 화면이 "스택 업데이트 필요"를 띄운다
@@ -37,8 +39,16 @@ class Aws_Account_Role_Attach(BaseModel):
 
 
 # 계정 번호 입력 - 12자리 숫자만. 역할 ARN 은 서버가 이 번호와 고정 역할 이름으로 만든다
+# 번호를 비우면(null) 스택의 콜백이 알려 준 번호를 쓴다
 class Aws_Account_Connect(BaseModel):
-    aws_account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
+    aws_account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")] | None = None
+
+
+# 스택의 함수가 보내는 알림 - 계정 번호 힌트일 뿐이다 (연결은 서버가 역할을 직접 assume 해 본 뒤에만 된다)
+class Aws_Account_Callback(BaseModel):
+    setup_id: Annotated[int, Field(ge=1, le=2147483647)]
+    external_id: Annotated[str, Field(min_length=1, max_length=200)]
+    account_id: Annotated[str, Field(pattern=r"^[0-9]{12}$")]
 
 
 # 계정 번호로 내 기존 연결 찾기 - 12자리 숫자만

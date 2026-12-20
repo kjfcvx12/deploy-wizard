@@ -24,7 +24,7 @@ from shared.secrets import encrypt_secret, decrypt_secret
 from shared.masking import mask_text
 
 from features.accounts.crud import Aws_Account_Crud, Github_Installation_Crud, Connection_Crud
-from features.accounts.limiter import AWS_CONNECT_LIMITER
+from features.accounts.limiter import AWS_CONNECT_LIMITER, AWS_CALLBACK_REGISTRY
 from features.accounts.github_oauth import Github_Oauth, Github_Oauth_Error, GITHUB_AUTHORIZE_URL
 from features.accounts.scheme import (Aws_Account_Create, Aws_Account_Setup, Aws_Account_Template_Status, Aws_Account_Lookup_Read, Aws_Account_Existing_Read,
                                       Github_Installation_Check, Github_Repository_Read, Connection_Create, Connection_Update, Connection_Read)
@@ -62,7 +62,7 @@ TEMPLATE_FILE_NAME="deploy_wizard_role.yaml"
 # 6: RDS·EC2 보안그룹·Secrets Manager 권한(우리 이름 접두어·태그로 좁힘), 실행 역할의 우리 비밀 읽기 - DB 기능 (2026-12-07)
 # 7: ec2:RevokeSecurityGroupIngress - keep 삭제 때 DB 보안그룹 규칙 회수 (2026-12-09)
 # 8: iam:CreateServiceLinkedRole - ECS·로드밸런서·오토스케일링 서비스 연결 역할(새 계정 첫 배포용) (2026-12-15)
-TEMPLATE_VERSION=8
+TEMPLATE_VERSION=9
 # DB 를 만들 수 있는 가장 낮은 템플릿 버전 - 이보다 낮은 연결 계정은 DB 단계에서 멈춘다
 DB_TEMPLATE_VERSION=6
 TEMPLATE_VERSION_TAG="template-version"
@@ -119,6 +119,7 @@ MESSAGE_SERVER_AWS_DENIED="이 서버에서는 AWS 계정을 연결해야 배포
 OPERATOR_HINT_SERVER_AWS="서버 계정 사용이 허락되지 않은 사용자가 연결 없이 배포하려 했습니다. 서버 운영자 본인이면 python scripts/migrate_login.py server-aws --email <본인> --allow --yes 로 허락하세요"
 
 # 역할 등록 관문 (최종 수정 I2) - 켬 모드에서만. 서버 자격증명으로 assume 되는 역할이 사용자 배포에 쓰이면 서버 계정 허락 플래그를 우회한다
+MESSAGE_CALLBACK_LIMIT="너무 자주 호출했습니다. 잠시 뒤 다시 시도해 주세요"
 MESSAGE_ROLE_NO_EXTERNAL_ID="이 역할은 ExternalId 를 요구하지 않아 연결할 수 없습니다. 역할의 신뢰 정책(Trust policy)이 sts:ExternalId 조건으로 화면이 보여준 ExternalId 를 요구해야 합니다. 배포 마법사 템플릿으로 만든 역할을 쓰세요"
 MESSAGE_ROLE_SERVER_ACCOUNT="이 역할은 서버 자신의 AWS 계정에 있어 연결할 수 없습니다. 본인의 AWS 계정에 템플릿으로 만든 역할을 쓰세요"
 MESSAGE_ROLE_SERVER_UNKNOWN="서버 AWS 계정을 확인하지 못해 역할을 연결할 수 없습니다. 잠시 뒤 [다시 확인]을 눌러 주세요"
@@ -203,10 +204,31 @@ class Aws_Account_Service:
         return url
 
 
+    # 스택의 함수가 계정 번호를 알려 줄 우리 서버 주소 - https 이고 공백·백슬래시·계정 정보·쿼리가 없을 때만. 아니면 None (기능 꺼짐)
+    @staticmethod
+    def services_aws_account_callback_url() -> str|None:
+        url=(settings.aws_callback_url or "").strip()
+
+        if not url or len(url) > 200 or "\\" in url or re.search(r"\s", url):
+            return None
+
+        try:
+            parsed=urlparse(url)
+            host=parsed.hostname
+            parsed.port  # 잘못된 포트는 읽을 때 ValueError 가 난다
+        except ValueError:
+            return None
+
+        if parsed.scheme != "https" or not host or parsed.username or parsed.password or parsed.query or parsed.fragment:
+            return None
+
+        return url
+
+
     # 콘솔의 퀵 생성 링크 - 템플릿·스택 이름·두 파라미터를 미리 채운 스택 생성 확인 화면. 템플릿 주소가 없으면 None
     # 파라미터는 NoEcho 이면 링크가 무시하므로 템플릿의 두 파라미터는 NoEcho 가 아니다 (테스트가 지킨다). external_id 는 이 주소에만 들어가고 로그에 남기지 않는다
     @staticmethod
-    def services_aws_account_quick_create_url(region:str|None, external_id:str, our_account_id:str) -> str|None:
+    def services_aws_account_quick_create_url(region:str|None, external_id:str, our_account_id:str, a_id:int|None=None) -> str|None:
         template_url=Aws_Account_Service.services_aws_account_template_url()
 
         if not template_url:
@@ -214,6 +236,11 @@ class Aws_Account_Service:
 
         query=(f"templateURL={quote(template_url, safe='')}&stackName={QUICK_CREATE_STACK_NAME}"
                f"&param_TrustedAwsAccountId={quote(our_account_id, safe='')}&param_ExternalId={quote(external_id, safe='')}")
+
+        # 콜백을 켠 서버 - 스택의 함수가 이 진행 번호로 계정 번호를 알려 준다 (템플릿 v9 부터. 꺼져 있으면 파라미터를 싣지 않는다)
+        callback_url=Aws_Account_Service.services_aws_account_callback_url()
+        if callback_url and a_id is not None:
+            query+=f"&param_CallbackUrl={quote(callback_url, safe='')}&param_SetupId={a_id}"
 
         return Aws_Account_Service.services_aws_account_console_url(region, f"stacks/create/review?{query}")
 
@@ -311,7 +338,8 @@ class Aws_Account_Service:
             return Aws_Account_Setup(a_id=new_account.a_id, label=new_account.label, external_id=external_id,
                                      our_account_id=our_account_id, template_download_url="/api/accounts/aws/template",
                                      stack_create_url=Aws_Account_Service.services_aws_account_stack_create_url(payload.region),
-                                     quick_create_url=Aws_Account_Service.services_aws_account_quick_create_url(payload.region, external_id, our_account_id))
+                                     quick_create_url=Aws_Account_Service.services_aws_account_quick_create_url(payload.region, external_id, our_account_id, new_account.a_id),
+                                     auto_connect=Aws_Account_Service.services_aws_account_auto_connect())
 
         except HTTPException:
             raise
@@ -616,7 +644,15 @@ class Aws_Account_Service:
     # 계정 번호로 연결 - 번호로 위임 역할 ARN 을 만들어 역할 ARN 등록과 같은 검증(소유 404, 관문, 503)을 한다. 스택이 아직 없을 때의 AccessDenied 는 기록 없이 pending 그대로 (화면이 5초마다 다시 부른다)
     # 소유 404 다음, AWS 를 부르기 전에 시도 제한을 본다 - 사용자마다 서로 다른 번호 10개/시간 (같은 번호 반복은 세지 않는다). 넘으면 429
     @staticmethod
-    async def services_aws_account_connect(db:AsyncSession, a_id:int, aws_account_id:str, u_id:int|None=None):
+    async def services_aws_account_connect(db:AsyncSession, a_id:int, aws_account_id:str|None, u_id:int|None=None):
+        if aws_account_id is None:
+            account=await Aws_Account_Service.services_aws_account_get_by_id(db, a_id, u_id)
+            aws_account_id=AWS_CALLBACK_REGISTRY.registry_get(a_id)
+
+            # 스택의 알림이 아직 안 왔다 - 기다리는 중 그대로 (번호를 넣은 연결 확인과 같은 모양)
+            if aws_account_id is None:
+                return account
+
         if not ACCOUNT_ID_PATTERN.fullmatch(aws_account_id):
             raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                                 detail='AWS 계정 번호는 12자리 숫자입니다')
@@ -625,6 +661,39 @@ class Aws_Account_Service:
 
         role_arn=f"arn:aws:iam::{aws_account_id}:role/{CFN_CROSS_ROLE_NAME}"
         return await Aws_Account_Service.services_aws_account_attach_role(db, a_id, role_arn, u_id, probe=True)
+
+
+    # 콜백을 켠 서버인가 - 퀵 링크가 있고 콜백 주소가 맞을 때만 (화면이 번호 입력을 예비로 접는다)
+    @staticmethod
+    def services_aws_account_auto_connect() -> bool:
+        return bool(Aws_Account_Service.services_aws_account_callback_url() and Aws_Account_Service.services_aws_account_template_url())
+
+
+    # 스택의 함수가 보낸 계정 번호 받기 (인증 없음) - 번호는 힌트로 보관만 한다. 연결은 사용자가 확인을 누를 때(connect) 역할을 assume 해 본 뒤에만 된다
+    # 존재 여부를 알려 주지 않으려고 틀린 ExternalId·없는 진행 번호·꺼진 기능은 모두 조용히 넘어간다 (호출 제한만 429)
+    @staticmethod
+    async def services_aws_account_callback(db:AsyncSession, setup_id:int, external_id:str, account_id:str, client_ip:str) -> None:
+        if not AWS_CALLBACK_REGISTRY.registry_hit_allow(client_ip, setup_id):
+            raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=MESSAGE_CALLBACK_LIMIT, headers={"Retry-After": "60"})
+
+        if not Aws_Account_Service.services_aws_account_auto_connect():
+            return
+
+        account=await Aws_Account_Crud.crud_aws_account_get_by_id(db, setup_id, None)
+
+        # 아직 역할을 붙이지 않은 진행 중인 등록에만 받는다
+        if account is None or account.role_arn is not None:
+            return
+
+        try:
+            expected=decrypt_secret(account.external_id_encrypted)
+        except Exception:
+            return
+
+        if not hmac.compare_digest(expected.encode("utf-8"), external_id.encode("utf-8")):
+            return
+
+        AWS_CALLBACK_REGISTRY.registry_report(setup_id, account_id)
 
 
     # 다시 확인 - 저장된 role_arn 그대로 재검증 ([다시 확인] 버튼)

@@ -461,3 +461,10 @@ ALB는 떠 있는 동안 계속 과금된다 (같은 VPC에서 25개 서비스�
 - 다른 보안그룹 규칙이 Express 작업 보안그룹을 참조하면 서비스 삭제가 `DependencyViolation` 으로 끝나지 않는다. 참조를 없애면 몇 분 안에 `INACTIVE`.
 - 정상 서비스는 삭제 뒤 약 4~8분에 `INACTIVE`.
 - 위임 인프라 역할에서 `ecs:UpdateService`·`DescribeServices`, `cloudwatch:DescribeAlarms`, `ec2:GetSecurityGroupsForVpc` 등의 AccessDenied 가 보이지만 배포는 된다 (영향 미조사).
+
+
+## 스택 콜백 - 커스텀 리소스 (2026-12-20, 문서로만 확인 - 실제 AWS 미검증)
+- 응답 규칙(출처: CloudFormation "Custom resource request and response reference"): 모든 요청 종류(Create·Update·Delete)에 대해 `ResponseURL`(미리 서명된 S3 주소)로 JSON `Status`(`SUCCESS`|`FAILED`)·`RequestId`·`StackId`·`LogicalResourceId`·`PhysicalResourceId` 를 보내야 하고, 안 보내면 제한 시간까지 기다린다. 그래서 알림이 실패해도 항상 `SUCCESS` 를 보낸다.
+- `cfn-response` 모듈(`cfnresponse.send(event, context, cfnresponse.SUCCESS, {})`)은 함수 코드를 **`Code.ZipFile` 로 인라인**으로 쓸 때만 쓸 수 있다 (S3 에 둔 코드에는 없다). 템플릿은 `Runtime: python3.12` + `ZipFile` 이다.
+- Lambda 가 자기 계정 번호를 아는 방법: `context.invoked_function_arn.split(':')[4]`. 실행 역할은 `AWSLambdaBasicExecutionRole`(관리형)만 붙인다.
+- 아직 확인 안 된 것: 실제 스택에서 알림 → 번호 보관 → 번호 없는 연결 확인까지의 한 바퀴, 서버가 닿지 않을 때 스택이 정상 완료되는지, 스택 삭제가 걸리지 않는지.
