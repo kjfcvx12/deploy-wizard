@@ -104,7 +104,8 @@ export default function QuickConnect({ setup, onConnected }) {
       </Step>
 
       <Step num={2} title="AWS에서 스택 만들기">
-        <Button label="AWS에서 만들기" accessibilityLabel={`${label} AWS에서 만들기`} variant="primary" onPress={() => actions.open(setup.quick_create_url)} />
+        <Button label="AWS에서 만들기" accessibilityLabel={`${label} AWS에서 만들기`} variant="primary" onPress={() => { actions.open(setup.quick_create_url); start() }} />
+        <Para muted>위에 번호를 넣었다면 누르는 순간 연결 확인도 저절로 시작됩니다.</Para>
         <GuideError>{actions.error}</GuideError>
         <Para>열린 화면 맨 아래에서 IAM 리소스 생성 승인을 체크하고 [스택 생성]을 누릅니다. 이 승인은 링크로 미리 체크할 수 없어 직접 눌러야 합니다.</Para>
         <Para muted>이미 만든 {STACK_NAME} 스택이 있어서 "이미 존재합니다" 오류가 나면 아래 "{EXISTING_STACK_TITLE}" 안내를 따르세요.</Para>
@@ -116,7 +117,7 @@ export default function QuickConnect({ setup, onConnected }) {
           <Button label="연결 확인" accessibilityLabel={`${label} 연결 확인`} variant="primary" disabled={waiting || !valid} onPress={start} style={styles.flex} />
           {waiting && <Button label="그만 기다리기" accessibilityLabel={`${label} 그만 기다리기`} onPress={cancel} style={styles.flex} />}
         </View>
-        <Para muted>스택이 만들어지는 데 1~2분 걸립니다. 누르면 5초마다 최대 5분까지 알아서 확인합니다.</Para>
+        <Para muted>스택이 만들어지는 데 1~2분 걸립니다. 위에서 [AWS에서 만들기]를 누르면 이 확인이 저절로 시작되어 5초마다 최대 5분까지 기다립니다. 멈췄거나 번호를 나중에 넣었다면 여기서 직접 누르세요.</Para>
         <View accessibilityLiveRegion="polite">
           {state.phase === 'waiting' && <Para muted>{state.message}</Para>}
           {state.phase === 'error' && <Notice>{state.message}</Notice>}

@@ -513,6 +513,18 @@ describe('AWS 연결 안내 - 빠른 방법 (퀵 생성)', () => {
     expect(screen.getByText(/IAM 리소스 생성 승인을 체크하고 \[스택 생성\]을 누릅니다/)).toBeTruthy()
   })
 
+  test('AWS에서 만들기: 번호가 올바르면 열자마자 연결 확인도 저절로 시작하고, 번호가 없으면 열기만 한다', async () => {
+    accountApi.connectAws.mockResolvedValue(pending())
+    await guide({ setup: QSETUP })
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 AWS에서 만들기' }))
+    expect(accountApi.connectAws).not.toHaveBeenCalled()
+    await fireEvent.changeText(number(), '1234-5678-9012')
+    await fireEvent.press(screen.getByRole('button', { name: '운영 계정 AWS에서 만들기' }))
+    expect(Linking.openURL).toHaveBeenCalledWith(QUICK)
+    expect(accountApi.connectAws).toHaveBeenCalledWith(7, '123456789012')
+    expect(check()).toBeDisabled()
+  })
+
   test('열기가 거부되면 그 단계 안에 알린다', async () => {
     Linking.openURL.mockRejectedValueOnce(new Error('x'))
     await guide({ setup: QSETUP })
