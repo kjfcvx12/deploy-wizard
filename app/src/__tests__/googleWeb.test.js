@@ -1,4 +1,4 @@
-import { loadGoogleIdentity, renderGoogleButton, googleSignIn, googleSignOut, GIS_SRC, GIS_LOAD_ERROR_TEXT } from '../auth/google.web'
+import { loadGoogleIdentity, renderGoogleButton, watchGoogleButtonWidth, googleSignIn, googleSignOut, GIS_SRC, GIS_LOAD_ERROR_TEXT } from '../auth/google.web'
 
 // 스크립트를 붙이는 가짜 문서 - 붙인 스크립트의 onload·onerror 를 테스트가 직접 부른다
 const fakeDoc = (win = {}) => {
@@ -85,5 +85,71 @@ describe('web adapter functions', () => {
 
   it('googleSignOut never throws, even without a document', async () => {
     await expect(googleSignOut()).resolves.toBeUndefined()
+  })
+})
+
+describe('크기를 바꾸면 버튼을 다시 그린다', () => {
+  beforeEach(() => jest.useFakeTimers())
+  afterEach(() => jest.useRealTimers())
+
+  it('같은 클라이언트 ID 로 다시 그려도 initialize 는 한 번이고 가장 새 처리기를 쓴다', () => {
+    const gisId = { initialize: jest.fn(), renderButton: jest.fn() }
+    const first = jest.fn()
+    const second = jest.fn()
+    renderGoogleButton(gisId, {}, { client_id: 'same', onCredential: first })
+    renderGoogleButton(gisId, {}, { client_id: 'same', onCredential: second })
+    expect(gisId.initialize).toHaveBeenCalledTimes(1)
+    expect(gisId.renderButton).toHaveBeenCalledTimes(2)
+    gisId.initialize.mock.calls[0][0].callback({ credential: 'tok' })
+    expect(first).not.toHaveBeenCalled()
+    expect(second).toHaveBeenCalledWith('tok')
+  })
+
+  it('상자 너비가 달라졌을 때만 한 번 다시 그리고, 숨겨진 동안은 건너뛴다', () => {
+    const element = { clientWidth: 350 }
+    let notify = null
+    const disconnect = jest.fn()
+    class FakeObserver {
+      constructor(callback) { notify = callback }
+      observe() {}
+      disconnect() { disconnect() }
+    }
+    const redraw = jest.fn()
+    const stop = watchGoogleButtonWidth(element, redraw, { delay: 100, ResizeObserverClass: FakeObserver })
+
+    notify()
+    jest.advanceTimersByTime(100)
+    expect(redraw).not.toHaveBeenCalled()
+
+    element.clientWidth = 239
+    notify()
+    notify()
+    jest.advanceTimersByTime(100)
+    expect(redraw).toHaveBeenCalledTimes(1)
+
+    element.clientWidth = 0
+    notify()
+    jest.advanceTimersByTime(100)
+    element.clientWidth = 239
+    notify()
+    jest.advanceTimersByTime(100)
+    expect(redraw).toHaveBeenCalledTimes(1)
+
+    stop()
+    expect(disconnect).toHaveBeenCalled()
+  })
+
+  it('ResizeObserver 가 없으면 창의 resize 를 본다', () => {
+    const element = { clientWidth: 300 }
+    const listeners = {}
+    const win = { addEventListener: (name, fn) => { listeners[name] = fn }, removeEventListener: (name) => { delete listeners[name] } }
+    const redraw = jest.fn()
+    const stop = watchGoogleButtonWidth(element, redraw, { delay: 50, ResizeObserverClass: null, win })
+    element.clientWidth = 200
+    listeners.resize()
+    jest.advanceTimersByTime(50)
+    expect(redraw).toHaveBeenCalledTimes(1)
+    stop()
+    expect(listeners.resize).toBeUndefined()
   })
 })

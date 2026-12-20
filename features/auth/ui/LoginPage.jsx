@@ -5,7 +5,7 @@ import HelpButton from '@shared/ui/HelpButton.jsx'
 
 import { useAuth } from './AuthProvider.jsx'
 import { loginErrorText, safeNext } from './authLogic.js'
-import { loadGoogleIdentity, renderGoogleButton } from './googleIdentity.js'
+import { loadGoogleIdentity, renderGoogleButton, watchGoogleButtonWidth } from './googleIdentity.js'
 import { HELP_TOPICS, loginHelpLines } from './helpTopics.js'
 import { createCredentialHandler, loginViewState } from './loginView.js'
 
@@ -50,14 +50,18 @@ export default function LoginPage() {
   useEffect(() => {
     if (view.kind !== 'ready' || !clientId) return undefined
     let cancelled = false
+    let stopWatching = null
     setGisError('')
     loadGoogleIdentity()
       .then((gisId) => {
         if (cancelled || !buttonBox.current) return
-        renderGoogleButton(gisId, buttonBox.current, { client_id: clientId, onCredential: (credential) => handler.current(credential) })
+        const draw = () => renderGoogleButton(gisId, buttonBox.current, { client_id: clientId, onCredential: (credential) => handler.current(credential) })
+        draw()
+        // 창 크기를 바꾸면 버튼도 새 너비로 다시 그린다 (처음 너비 그대로면 좁은 화면에서 넘친다)
+        stopWatching = watchGoogleButtonWidth(buttonBox.current, () => { if (!cancelled && buttonBox.current) draw() })
       })
       .catch((e) => { if (!cancelled) setGisError(e.message) })
-    return () => { cancelled = true }
+    return () => { cancelled = true; stopWatching?.() }
   }, [view.kind, clientId, gisAttempt])
 
   return (

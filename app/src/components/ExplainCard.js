@@ -44,7 +44,8 @@ export default function ExplainCard({ explain, errorStep, errorMsg, hasResources
 
       <View style={styles.buttons}>
         <Button variant="primary" label="다시 배포" onPress={onRedeploy} disabled={busy} />
-        {hasResources && <Button variant="danger" label="만들어진 리소스 정리" onPress={onCleanup} disabled={busy} />}
+        {/* 아직 AWS 에 아무것도 안 만든 실패(클론·판별·빌드 단계)도 기록을 지울 수 있어야 한다 */}
+        <Button variant="danger" label={hasResources ? '만들어진 리소스 정리' : '이 기록 삭제'} onPress={onCleanup} disabled={busy} />
         <HelpButton {...EXPLAIN_CHOICE_HELP} style={styles.help} />
       </View>
     </View>

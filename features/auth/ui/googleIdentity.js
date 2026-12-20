@@ -94,3 +94,37 @@ export function gisButtonOptions(element) {
   if (Number.isFinite(box) && box > 0) options.width = Math.min(GIS_MAX_WIDTH, box)
   return options
 }
+
+// 지금 상자 너비로 그릴 버튼 너비 - 상자가 숨겨져 있거나 너비를 모르면 0
+const buttonWidth = (element) => gisButtonOptions(element).width ?? 0
+
+// 상자 너비가 바뀌면(창 크기 조절·화면 회전) 잠깐 기다렸다가 redraw 를 부른다 - 숨겨진 동안(너비 0)과 같은 너비는 건너뛴다. 해제 함수를 돌려준다
+export function watchGoogleButtonWidth(element, redraw, { delay = 150, ResizeObserverClass = globalThis.ResizeObserver, win = globalThis } = {}) {
+  let lastWidth = buttonWidth(element)
+  let timer = null
+
+  const check = () => {
+    const width = buttonWidth(element)
+    if (width === 0 || width === lastWidth) return
+    lastWidth = width
+    redraw()
+  }
+  const schedule = () => {
+    clearTimeout(timer)
+    timer = setTimeout(check, delay)
+  }
+
+  let observer = null
+  if (typeof ResizeObserverClass === 'function') {
+    observer = new ResizeObserverClass(schedule)
+    observer.observe(element)
+  } else {
+    win.addEventListener?.('resize', schedule)
+  }
+
+  return () => {
+    clearTimeout(timer)
+    observer?.disconnect()
+    win.removeEventListener?.('resize', schedule)
+  }
+}

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import './useAlias.mjs'
 
-const { GIS_SRC, GIS_LOAD_ERROR_TEXT, loadGoogleIdentity, renderGoogleButton, gisButtonTheme } = await import('../../features/auth/ui/googleIdentity.js')
+const { GIS_SRC, GIS_LOAD_ERROR_TEXT, loadGoogleIdentity, renderGoogleButton, gisButtonTheme, watchGoogleButtonWidth } = await import('../../features/auth/ui/googleIdentity.js')
 
 // 가짜 문서 - createElement·head.appendChild 를 기록한다
 const fakeDoc = () => {
@@ -176,4 +176,62 @@ test('renderGoogleButton retries initialize after it threw', () => {
   fail = false
   renderGoogleButton(gisId, {}, { client_id: 'r1', onCredential() {} })
   assert.equal(inits, 2)
+})
+
+// 창 크기를 바꾸면 상자 너비가 달라진 때만, 잠깐 기다린 뒤 한 번 다시 그린다 (숨겨진 동안은 건너뛴다)
+test('watchGoogleButtonWidth redraws once when the box width changes', async () => {
+  const element = { clientWidth: 350 }
+  let notify = null
+  let disconnected = false
+  class FakeObserver {
+    constructor(callback) { notify = callback }
+    observe() {}
+    disconnect() { disconnected = true }
+  }
+  let draws = 0
+  const stop = watchGoogleButtonWidth(element, () => { draws += 1 }, { delay: 5, ResizeObserverClass: FakeObserver })
+  const wait = () => new Promise((resolve) => setTimeout(resolve, 20))
+
+  notify()
+  await wait()
+  assert.equal(draws, 0)
+
+  element.clientWidth = 239
+  notify()
+  notify()
+  await wait()
+  assert.equal(draws, 1)
+
+  element.clientWidth = 0
+  notify()
+  await wait()
+  assert.equal(draws, 1)
+
+  element.clientWidth = 239
+  notify()
+  await wait()
+  assert.equal(draws, 1)
+
+  element.clientWidth = 600
+  notify()
+  await wait()
+  assert.equal(draws, 2)
+
+  stop()
+  assert.equal(disconnected, true)
+})
+
+// ResizeObserver 가 없으면 창의 resize 이벤트로 본다
+test('watchGoogleButtonWidth falls back to window resize', async () => {
+  const element = { clientWidth: 300 }
+  const listeners = {}
+  const win = { addEventListener: (name, fn) => { listeners[name] = fn }, removeEventListener: (name) => { delete listeners[name] } }
+  let draws = 0
+  const stop = watchGoogleButtonWidth(element, () => { draws += 1 }, { delay: 5, ResizeObserverClass: null, win })
+  element.clientWidth = 200
+  listeners.resize()
+  await new Promise((resolve) => setTimeout(resolve, 20))
+  assert.equal(draws, 1)
+  stop()
+  assert.equal('resize' in listeners, false)
 })
