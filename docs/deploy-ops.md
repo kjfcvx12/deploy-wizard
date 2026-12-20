@@ -80,7 +80,7 @@
 - [x] **D7(쿠키 nonce) 구현.** 완료(브랜치 `feat/github-d7-nonce`) - 단 **실제 GitHub 로 확인 안 됨 (P4)**. 설치를 시작하는 화면의 호스트와 GitHub App 의 Setup URL·Callback URL 호스트를 같게 맞춘다 (쿠키가 호스트에 묶인다)
 - [x] (2026-12-15 실제 확인) `AUTH_COOKIE_SECURE=true` 와 HTTPS 확인 (HTTP 로 들어오면 로그인 쿠키가 가지 않는다)
 - [x] (2026-12-15) `AWS_PROFILE` 비움 + 인스턴스 프로파일 연결 (`check_aws.py` 자격 확인은 서버에서 아직 안 돌렸다)
-- [ ] 사용자 등록 흐름 실제 확인 (실제 AWS 미검증): AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
+- [x] (2026-12-20 실제 확인: 조직 멤버 계정으로 템플릿 v8, 번호를 직접 입력하는 흐름. 번호 자동 입력(v9 콜백)은 아래 항목에서 따로) 사용자 등록 흐름 실제 확인: AWS 계정 등록 → 화면의 퀵 생성 링크 → 계정 번호 입력 → 자동 확인 → `verified` (`AWS_TEMPLATE_URL` 이 없으면 예전 수동 흐름: 템플릿 업로드 → ARN 붙여넣기)
 - [ ] (번호 자동 입력을 쓸 때) `.env` 에 `AWS_CALLBACK_URL=https://<도메인>/api/accounts/aws/callback` 을 넣고 `publish_template.py --yes` 로 **v9 템플릿**을 올린 뒤 `AWS_TEMPLATE_URL` 을 v9 로 바꾼다. 비우면 꺼지고 번호를 직접 넣는다. 실제 AWS(두 번째 계정, 공개 서버) 확인 전: 사용자 계정에서 서버로 가는 호출이라 localhost 로는 시험되지 않는다. 확인할 것: 번호 없이 `verified` 가 되는지, 서버가 꺼져 있어도 스택이 `CREATE_COMPLETE` 가 되는지, 스택 삭제가 걸리지 않는지
 - [ ] (퀵 생성을 쓸 때) 운영자가 자기 세션으로 `python scripts/publish_template.py --yes` 를 한 번 실행하고 출력된 `AWS_TEMPLATE_URL` 을 `.env` 에 넣는다 (실제 AWS 미검증). 이 스크립트를 돌리는 쪽에 `s3:CreateBucket`, `s3:PutBucketTagging`, `s3:PutBucketPublicAccessBlock`, `s3:PutBucketPolicy`, `s3:PutObject` 가 필요하다 - 서버의 인스턴스 역할에는 **필요 없다** (운영자 본인 세션에서 실행). 계정 수준 S3 퍼블릭 액세스 차단 설정이 켜져 있으면 `put_bucket_policy` 가 실패하니 그 설정을 먼저 확인한다
 - [x] (2026-12-15 서버 도메인에서 연결 성공, G 항목별 확인은 아님) GitHub 연결 실제 확인 (P4: `docs/github-notes.md` 의 "확인 안 됨" 항목 G1b·G2·G6·G10c·G11 기록)
