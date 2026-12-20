@@ -173,3 +173,4 @@ Promote to official (write a template) at **4 successes out of 5 repos** for the
 | 2026-12-21 | Connection revoke tested (stack deleted): deploy fails fast, nothing created; explain rule for denied delegated role added. Block stays verified (open). |
 | 2026-12-21 | Deploy-time AssumeRole denial now marks the block invalid (screen then shows [다시 확인]); unit-tested. |
 | 2026-12-21 | Stack callback (template v9) verified on real AWS via ssh tunnel + path-only relay: number-less verified, stack delete 35-46 s, create with server down 60 s. v9 published. |
+| 2026-12-21 | milestones.md cleanup: M6 row updated (2nd account 051323263116, v8/v9 verified), M9 -> done, M0/M1 marked optional, stale "next steps" (2026-10-07) replaced. Progress 94% (8.5/9). | docs only |
