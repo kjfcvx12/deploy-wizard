@@ -369,7 +369,7 @@ class Aws_Account_Service:
 
 
     # 파이프라인이 쓸 세션 - 연결된 계정 없으면 개발 세션 그대로 (M1~M5 동작 유지). HTTPException 은 던지지 않는다
-    # 켬 모드에서 verified 가 아닌 계정은 거절(cleanup=True 인 멈춤·삭제·작업 종료만 위 예외)
+    # 켬 모드에서 verified 가 아닌 계정은 거절(cleanup=True 인 멈춤·삭제·작업 종료만 위 예외). 역할 전환이 거부되면 블록을 invalid 로 바꾸고 그대로 올린다
     @staticmethod
     async def services_aws_account_build_session(db:AsyncSession, aws_account_id:int|None, cleanup:bool=False) -> boto3.Session:
         if aws_account_id is None:
@@ -384,7 +384,17 @@ class Aws_Account_Service:
             raise Aws_Binding_Error(MESSAGE_AWS_NOT_VERIFIED)
 
         external_id=decrypt_secret(account.external_id_encrypted)
-        return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
+
+        try:
+            return await asyncio.to_thread(get_assumed_session, account.role_arn, external_id)
+
+        except ClientError as e:
+            # 확정 거절(스택이 지워졌거나 신뢰 계정·ExternalId 가 바뀜) - 블록을 invalid 로 바꿔 화면이 [다시 확인]을 안내하게 한다. 일시 오류(스로틀·만료·5xx)는 건드리지 않는다
+            if e.response.get("Error", {}).get("Code") in ROLE_ASSUME_DENIED_CODES and account.status == "verified":
+                await Aws_Account_Crud.crud_aws_account_update(db, aws_account_id, {"status": "invalid", "last_error": Aws_Account_Service.services_aws_account_assume_error_text(e)})
+                await db.commit()
+
+            raise
 
 
     # 원격 빌더 전용 서버 세션 - 서버 자신의 계정으로 빌드 인스턴스(EC2)·작업 파일(S3)·STS 만 다룬다. 사용자 배포 세션과는 다르다

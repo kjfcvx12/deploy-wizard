@@ -815,3 +815,51 @@ def test_builder_session_helpers_delegate(monkeypatch):
     assert accounts_module.Aws_Account_Service.services_aws_account_builder_server_session() is server
     assert accounts_module.Aws_Account_Service.services_aws_account_builder_job_session(server, "arn:aws:iam::1:role/J") is job
     assert calls == [("arn:aws:iam::1:role/J", None, server)]
+
+
+# 배포 중 위임 역할 전환이 거부되면(스택 삭제 등) 블록을 invalid 로 바꾸고 오류는 그대로 올린다 (연결 회수 시험, 2026-12-21)
+@pytest.mark.asyncio
+async def test_build_session_marks_invalid_when_assume_denied(client, monkeypatch):
+    from botocore.exceptions import ClientError
+    from shared.database import AsyncSessionLocal
+
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "222222222222")
+    monkeypatch.setattr(accounts_module, "get_assumed_session", lambda role_arn, external_id: object())
+    a_id=(await client.post("/api/accounts/aws", json={"label": "x"})).json()["a_id"]
+    assert (await client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": "arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole"})).json()["status"] == "verified"
+
+    def denied(role_arn, external_id):
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "not authorized to perform sts:AssumeRole"}}, "AssumeRole")
+
+    monkeypatch.setattr(accounts_module, "get_assumed_session", denied)
+
+    with pytest.raises(ClientError):
+        async with AsyncSessionLocal() as db:
+            await accounts_module.Aws_Account_Service.services_aws_account_build_session(db, a_id)
+
+    row=[a for a in (await client.get("/api/accounts/aws")).json() if a["a_id"] == a_id][0]
+    assert row["status"] == "invalid" and "TrustedAwsAccountId" in row["last_error"]
+
+
+# 일시 오류(스로틀 등)는 블록 상태를 바꾸지 않는다
+@pytest.mark.asyncio
+async def test_build_session_keeps_verified_on_transient_error(client, monkeypatch):
+    from botocore.exceptions import ClientError
+    from shared.database import AsyncSessionLocal
+
+    monkeypatch.setattr(accounts_module, "get_account_id", lambda session: "222222222222")
+    monkeypatch.setattr(accounts_module, "get_assumed_session", lambda role_arn, external_id: object())
+    a_id=(await client.post("/api/accounts/aws", json={"label": "x"})).json()["a_id"]
+    await client.patch(f"/api/accounts/aws/{a_id}/role-arn", json={"role_arn": "arn:aws:iam::222222222222:role/DeployWizardCrossAccountRole"})
+
+    def throttled(role_arn, external_id):
+        raise ClientError({"Error": {"Code": "Throttling", "Message": "slow down"}}, "AssumeRole")
+
+    monkeypatch.setattr(accounts_module, "get_assumed_session", throttled)
+
+    with pytest.raises(ClientError):
+        async with AsyncSessionLocal() as db:
+            await accounts_module.Aws_Account_Service.services_aws_account_build_session(db, a_id)
+
+    row=[a for a in (await client.get("/api/accounts/aws")).json() if a["a_id"] == a_id][0]
+    assert row["status"] == "verified"
