@@ -169,3 +169,5 @@ Promote to official (write a template) at **4 successes out of 5 repos** for the
 | 2026-12-20 | Registration flow verified on real AWS with a second org member account (template v8, quick-connect -> verified). Early AccessDenied were operator mistakes (014 number entered; TrustedAwsAccountId edited to the new account). v9 callback still unverified. |
 | 2026-12-20 | AssumeRole AccessDenied hint (3 causes) on connect errors; GitHub connect notice shows repo count only, no name list (owner request). |
 | 2026-12-21 | docs/deploy-ops.md: registration-flow checklist item marked verified (v8 manual-number path); v9 callback item stays open. |
+| 2026-12-21 | Real deploy+delete on second account OK (running, HTTP 200, nothing in server account, clean delete). Found: first deploy in a fresh account failed because service-linked roles had not propagated; added 30 s settle wait + explain text fix. |
+| 2026-12-21 | Connection revoke tested (stack deleted): deploy fails fast, nothing created; explain rule for denied delegated role added. Block stays verified (open). |

@@ -54,6 +54,8 @@ STEP_ORDER=['cloning', 'analyzing', 'generating', 'building', 'pushing', 'provis
 LIVE_SNAPSHOT_FIELDS=('commit_sha', 'image_uri', 'repository_name', 'port', 'health_check_path', 'dockerfile', 'dockerfile_source', 'fix_count',
                       'language', 'support_level', 'app_dir', 'front_dir', 'back_port', 'back_health_path', 'error_step', 'error_msg', 'explain')
 STEP_LABELS={'cloning': '클론', 'analyzing': '판별', 'generating': 'Dockerfile', 'building': '빌드', 'pushing': '푸시', 'provisioning_db': 'DB 준비', 'deploying': '배포'}
+# 서비스 연결 역할을 방금 만들었을 때 AWS 에 반영되길 기다리는 시간(초) - 바로 서비스를 만들면 "Unable to assume the service linked role" 로 거절된다 (새 계정 첫 배포, 2026-12-21 실제 확인)
+SERVICE_LINKED_ROLE_SETTLE_SECONDS=30
 
 
 # 로그 버퍼 - git·docker 출력은 작업 스레드에서 오므로 모아 두었다가 비동기로 DB에 쓴다
@@ -195,6 +197,16 @@ class Deploy_Pipeline:
 
         async with AsyncSessionLocal() as db:
             return await Github_Service.services_github_token_by_g_id(db, github_installation_id)
+
+
+    # 서비스 연결 역할을 방금 만들었으면 반영될 때까지 잠깐 기다린다 - 만든 게 없으면 기다리지 않는다
+    @staticmethod
+    async def pipeline_service_linked_roles_settle(made_roles:list[str], buffer):
+        if not made_roles:
+            return
+
+        buffer.buffer_add(f"만든 역할이 AWS 에 반영되도록 {SERVICE_LINKED_ROLE_SETTLE_SECONDS}초 기다립니다")
+        await asyncio.sleep(SERVICE_LINKED_ROLE_SETTLE_SECONDS)
 
 
     # ECS 역할 ARN (M6) - 연결된 계정이면 그 계정의 역할, 없으면 None 이라 .env 값을 쓴다
@@ -770,6 +782,7 @@ class Deploy_Pipeline:
                 made_roles=await asyncio.to_thread(Express_Service.services_express_ensure_service_linked_roles, session)
                 if made_roles:
                     buffer.buffer_add(f"이 계정에 없던 서비스 연결 역할을 만들었습니다: {', '.join(made_roles)}")
+                await Deploy_Pipeline.pipeline_service_linked_roles_settle(made_roles, buffer)
                 since=datetime.now(timezone.utc)
                 created=await asyncio.to_thread(Express_Service.services_express_create, session, service_name, image_uri,
                                                 port, health_check_path, environment=environment,
